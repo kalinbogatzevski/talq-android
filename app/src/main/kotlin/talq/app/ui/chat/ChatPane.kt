@@ -57,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -235,10 +236,19 @@ fun ChatPane(
         vm.repo.start()
         onStopOrDispose { vm.repo.stop() }
     }
+    // Under the app lock the chat is not on screen: nothing counts as seen and its notifications still come.
+    // Read straight from the lock where it matters: at ON_RESUME the composition has not seen it yet.
+    val appLock = context.appContainer.appLock
+    val whatsNew = context.appContainer.whatsNew
+    val lockedState = appLock.locked.collectAsState()
+    val newsState = whatsNew.text.collectAsState()
+    // Covered by the lock or by What's new: not on screen.
+    fun covered() = appLock.locked.value || whatsNew.text.value != null
     // In front: its notifications come down and new ones for this tab stay quiet.
     LifecycleResumeEffect(token, vm.bucket) {
-        TalqNotifications.chatOpened(context, token, vm.bucket)
-        onPauseOrDispose { TalqNotifications.chatClosed(token, vm.bucket) }
+        val shown = !covered()
+        if (shown) TalqNotifications.chatOpened(context, token, vm.bucket)
+        onPauseOrDispose { if (shown) TalqNotifications.chatClosed(token, vm.bucket) }
     }
     LaunchedEffect(state.error, state.olderError, liveError) {
         if (listOf(state.error, state.olderError, liveError).any { it is TalkError.Unauthorized }) context.appContainer.onUnauthorized()
@@ -662,20 +672,24 @@ fun ChatPane(
         return ownList.layoutInfo.visibleItemsInfo.any { it.index == 0 && it.key == lowest }
     }
     LaunchedEffect(vm, lifecycleOwner, positioned, readingEnabled, window == null, state.saved) {
-        // Nothing the phone kept counts as seen.
+        // Nothing the phone kept counts as seen, nor anything under the app lock.
         if (!readingEnabled || !positioned || window != null || state.saved) return@LaunchedEffect
         // The list as it is laid out now, not as it was before a window.
         withFrameNanos { }
         withFrameNanos { }
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // The lock's state goes with what is seen, so the same messages count once it is lifted;
+            // the lock itself is read at the moment, as the state may lag at ON_RESUME.
             snapshotFlow {
-                if (showsNewest()) {
+                (lockedState.value || newsState.value != null) to if (showsNewest()) {
                     val roomLast = rooms.firstOrNull { it.token == vm.token }?.lastMessage?.id ?: 0L
                     Seen(readable(state.messages.lastOrNull()?.id ?: 0L), roomLast, settle = false)
                 } else {
                     Seen(readable(newestOnScreen), 0L, settle = true)
                 }
-            }.collect { seen -> if (seen.upTo > 0L) vm.onSeen(seen.upTo, seen.roomLast, seen.settle) }
+            }.collect { (shownLocked, seen) ->
+                if (!shownLocked && !covered() && seen.upTo > 0L) vm.onSeen(seen.upTo, seen.roomLast, seen.settle)
+            }
         }
     }
 

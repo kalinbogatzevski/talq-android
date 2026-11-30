@@ -1,6 +1,7 @@
 package talq.app
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -9,9 +10,22 @@ import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import talq.app.whatsnew.WhatsNewScreen
 import talq.app.nav.DeepLink
 import talq.app.net.NetLink
 import talq.app.nav.TalqRoot
@@ -28,7 +42,7 @@ class MainActivity : ComponentActivity() {
     private var escapeTaken = false
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_ESCAPE) {
+        if (keyCode == KeyEvent.KEYCODE_ESCAPE && !appContainer.appLock.locked.value) {
             // Held down: the first press decided.
             if (escapeTaken && event.repeatCount > 0) return true
             val escape = onEscape
@@ -58,7 +72,35 @@ class MainActivity : ComponentActivity() {
         setContent {
             TalqAppTheme(appContainer) {
                 ThemedSystemBars(this, TalqTheme.colors.isLight)
-                TalqRoot(appContainer)
+                // While locked the lock screen (LockActivity) is over this one; this plain cover only keeps
+                // the screens out of sight for the moment before it is. Read without the lifecycle, so it
+                // is current on the first frame back.
+                val locked by appContainer.appLock.locked.collectAsState()
+                // "What's new" after an update: over the app, under its lock.
+                val whatsNew by appContainer.whatsNew.text.collectAsStateWithLifecycle()
+                val covered = locked || whatsNew != null
+                val focus = LocalFocusManager.current
+                LaunchedEffect(covered) { if (covered) focus.clearFocus() }
+                Box(Modifier.fillMaxSize()) {
+                    Box(if (covered) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
+                        TalqRoot(appContainer)
+                    }
+                    whatsNew?.let { if (!locked) WhatsNewScreen(it, onDone = appContainer.whatsNew::dismiss) }
+                    if (locked) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(TalqTheme.colors.bgPrimary)
+                                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+                        )
+                    }
+                }
+            }
+        }
+        // With the lock on, the recent apps screen shows no picture of the app (Android 13 and later).
+        lifecycleScope.launch {
+            appContainer.appLock.enabled.collect { on ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setRecentsScreenshotEnabled(!on)
             }
         }
         holdFirstFrame()
@@ -70,12 +112,16 @@ class MainActivity : ComponentActivity() {
      * anything left to wait for. Never for the network, and never long; Android's start picture stays meanwhile.
      */
     private fun holdFirstFrame() {
-        if (appContainer.startKnown) return
+        // The app lock's setting too: no frame of the list before the lock that covers it.
+        val lockKnown = appContainer.appLock.known
+        val newsKnown = appContainer.whatsNew.known
+        if (appContainer.startKnown && lockKnown.value && newsKnown.value) return
         val content = findViewById<View>(android.R.id.content)
         val from = SystemClock.uptimeMillis()
         content.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
-                if (!appContainer.startKnown && SystemClock.uptimeMillis() - from < FIRST_FRAME_MILLIS) return false
+                val ready = appContainer.startKnown && lockKnown.value && newsKnown.value
+                if (!ready && SystemClock.uptimeMillis() - from < FIRST_FRAME_MILLIS) return false
                 content.viewTreeObserver.removeOnPreDrawListener(this)
                 return true
             }
@@ -91,6 +137,12 @@ class MainActivity : ComponentActivity() {
         appContainer.scope.launch {
             appContainer.organisation.refreshIfDue(online = appContainer.network.link.value == NetLink.Usable)
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Locked (away long enough, or since the start): the lock screen goes over this one.
+        appContainer.appLock.guard(this)
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -108,8 +108,8 @@ android {
         applicationId = "io.github.kalinbogatzevski.talq"
         minSdk = 26
         targetSdk = 36
-        versionCode = 35
-        versionName = "0.12.2"
+        versionCode = 36
+        versionName = "0.13.0"
         // Calls bring libwebrtc's native library (12 MB for arm64, 7 MB for 32-bit ARM, more
         // for x86). Phones and tablets are ARM; x86 builds would only serve emulators and a few
         // Chromebooks, at three times the size.
@@ -240,6 +240,35 @@ androidComponents {
                 ?: throw GradleException("The APK naming in app/build.gradle.kts needs updating for this Android Gradle Plugin.")
             named.outputFileName.set(output.versionName.map { "$stem-$it$suffix.apk" })
         }
+        // "What's new" after an update: this version's CHANGELOG.md section, as assets/whats_new.md.
+        val whatsNew = tasks.register<WhatsNewTask>("whatsNew${variant.name.replaceFirstChar { it.uppercase() }}") {
+            changelog.set(rootProject.layout.projectDirectory.file("CHANGELOG.md"))
+            version.set(android.defaultConfig.versionName ?: "")
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(whatsNew, WhatsNewTask::outputDir)
+    }
+}
+
+/** Writes the CHANGELOG.md section of [version] ("## <version>" up to the next "## ") to whats_new.md. */
+abstract class WhatsNewTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val changelog: RegularFileProperty
+
+    @get:Input
+    abstract val version: Property<String>
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun write() {
+        val lines = changelog.get().asFile.readLines()
+        val start = lines.indexOfFirst { it.trim() == "## ${version.get()}" }
+        val text = if (start < 0) "" else lines.drop(start + 1).takeWhile { !it.startsWith("## ") }.joinToString("\n").trim()
+        val dir = outputDir.get().asFile
+        dir.mkdirs()
+        dir.resolve("whats_new.md").writeText(text)
     }
 }
 

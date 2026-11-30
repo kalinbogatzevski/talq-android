@@ -159,6 +159,12 @@ class AppContainer(context: Context) {
     /** What the conversation list is sorted by on this phone (see [ListSortStore]); not tied to an account. */
     val listSort = ListSortStore(appContext, scope)
 
+    /** The app lock (the phone's own lock guards the app's screens). */
+    val appLock = talq.app.lock.AppLock(appContext, scope)
+
+    /** "What's new", once after an update. */
+    val whatsNew = talq.app.whatsnew.WhatsNew(appContext, scope)
+
     /** The message sound and the ringtone (Settings > Sounds); not tied to an account. */
     val sounds = SoundStore(appContext)
 

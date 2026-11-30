@@ -4,6 +4,7 @@ import talq.app.theme.ThemedSystemBars
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Parcelable
 import androidx.activity.ComponentActivity
@@ -11,8 +12,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -96,25 +100,63 @@ import talq.core.repo.TalkSession
 class ShareActivity : ComponentActivity() {
     private val vm: ShareViewModel by viewModels()
 
+    /** The share was cancelled on the lock screen: this screen is closing, no lock screen over it again. */
+    private var cancelledByLock = false
+
+    override fun onResume() {
+        super.onResume()
+        // It shows the conversations and sends as you: behind the app lock like the app's own screens.
+        if (!cancelledByLock && !isFinishing) appContainer.appLock.guard(this, share = true)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         vm.begin(intent)
+        // Back on the lock screen over this one cancels the share.
+        lifecycleScope.launch {
+            var first = true
+            appContainer.appLock.shareCancels.collect {
+                if (!first) {
+                    cancelledByLock = true
+                    finish()
+                }
+                first = false
+            }
+        }
+        // With the app lock on, no picture of this screen in recent apps (Android 13 and later).
+        lifecycleScope.launch {
+            appContainer.appLock.enabled.collect { on ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setRecentsScreenshotEnabled(!on)
+            }
+        }
         setContent {
             TalqAppTheme(appContainer) {
                 ThemedSystemBars(this, TalqTheme.colors.isLight)
+                // Locked: covered for the moment before the lock screen is over this one.
+                val locked by appContainer.appLock.locked.collectAsState()
+                Box(Modifier.fillMaxSize()) {
                 ShareScreen(
                     vm = vm,
                     onOpenApp = {
-                        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        startActivity(Intent(this@ShareActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         finish()
                     },
                     onSent = { token, threadId ->
-                        startActivity(DeepLink.toIntent(this, token, threadId.takeIf { it > 0 }))
+                        startActivity(DeepLink.toIntent(this@ShareActivity, token, threadId.takeIf { it > 0 }))
                         finish()
                     },
                     onClose = { finish() },
                 )
+                if (locked) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(TalqTheme.colors.bgPrimary)
+                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+                    )
+                }
+                }
             }
         }
     }

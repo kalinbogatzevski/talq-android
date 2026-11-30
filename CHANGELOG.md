@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.0
+
+- **App lock**: Settings > App lock > "Lock TalQ" asks for your fingerprint, face or phone PIN when TalQ comes
+  back after a while (immediately, or after 1, 5 or 15 minutes; 1 minute at first). It uses the phone's own
+  screen lock, so there is no extra PIN to remember, and it is offered only on a phone that has one. Calls still
+  ring and can be answered while TalQ is locked; sharing into TalQ from another app asks first too; nothing in
+  an open conversation counts as read under the lock, and on Android 13 and later the recent apps screen shows
+  no picture of TalQ while the lock is on.
+- **What's new**: after an update, TalQ shows the new version's changes once, before you carry on.
+
 ## 0.12.2
 
 - **Search finds people too**: typing two or more letters in the conversation search also lists, after your

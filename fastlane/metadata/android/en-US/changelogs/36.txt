@@ -1,0 +1,1 @@
+0.13.0: App lock: Settings > App lock asks for your fingerprint, face or phone PIN when TalQ comes back after a while (immediately, or after 1, 5 or 15 minutes). It uses the phone's own screen lock, so there is no extra PIN. Calls can still be answered while TalQ is locked. After an update, TalQ now shows what's new once.

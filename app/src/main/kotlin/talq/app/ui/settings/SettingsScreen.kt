@@ -295,6 +295,10 @@ fun SettingsScreen(
             SectionLabel("Sounds")
             SoundsSection()
 
+            Divider()
+            SectionLabel("App lock")
+            AppLockSection()
+
             // Android 14 and later can take full-screen access away (the user, or the store for
             // apps it does not see as calling apps): a call then only shows a notification, also
             // on the lock screen, and nothing else would say why.
