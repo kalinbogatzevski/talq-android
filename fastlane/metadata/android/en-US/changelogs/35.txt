@@ -1,0 +1,1 @@
+0.12.2: Search finds people too: two or more letters in the conversation search also list, after your conversations, the people on your server you have no chat with yet, under "Start a new chat". Tap one to start the chat.

@@ -175,6 +175,11 @@ class NewConversationModel : ViewModel() {
         done = null
     }
 
+    /** The list said [error] (a chat started from its search): it is not said again. */
+    fun consumeError() {
+        error = null
+    }
+
     /** Signed out: everything is forgotten; a conversation made for that account never opens. */
     fun signedOut() {
         account++

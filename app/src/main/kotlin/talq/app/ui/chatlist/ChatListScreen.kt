@@ -266,14 +266,31 @@ fun ChatListScreen(
     val lifeState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val inFront = lifeState.isAtLeast(Lifecycle.State.RESUMED)
     val newChatDone = newChat.done
+    // A chat started from the search's people: the search is done with once it opens, as on desktop.
+    var chatFromSearch by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(newChatDone, inFront) {
         if (newChatDone == null || !inFront) return@LaunchedEffect
         newChat.consumeDone()
         startingChat = false
+        // Only for a chat started from the search: one made in the "+" sheet leaves the search as it is.
+        if (chatFromSearch && !startingChat) query = ""
+        chatFromSearch = false
         focusManager.clearFocus()
         onOpenRoom(newChatDone.token, null)
         newChatDone.notice?.let { sayAnywhere(context, it) }
     }
+    // The sheet shows its own failures; one started from the search's people is said here.
+    // Said once and cleared: the model's error is state, and the list is composed anew on every return.
+    val newChatError = newChat.error
+    LaunchedEffect(newChatError, chatFromSearch, startingChat) {
+        if (newChatError != null && chatFromSearch && !startingChat) {
+            chatFromSearch = false
+            newChat.consumeError()
+            say(newChatError)
+        }
+    }
+    // People without a chat yet, after the conversations (SearchPeople.kt).
+    val people = rememberSearchPeople(session, query, rooms, enabled = live && session.checked)
     // Back empties the field first (the keyboard, when up, takes the first Back itself).
     BackHandler(enabled = query.isNotEmpty()) {
         query = ""
@@ -435,6 +452,7 @@ fun ChatListScreen(
                         enabled = session.checked,
                         onClick = {
                             newChat.reset()
+                            chatFromSearch = false
                             startingChat = true
                         },
                     ) {
@@ -507,7 +525,8 @@ fun ChatListScreen(
                         onAction = { scope.launch { session.rooms.refresh() } },
                     )
 
-                rooms.isEmpty() ->
+                // No conversations, but the search found people: the list below shows them.
+                rooms.isEmpty() && !(searching && people.isNotEmpty()) ->
                     MessagePane(
                         title = "No conversations yet",
                         detail = "Conversations you join on your server show up here.",
@@ -626,6 +645,22 @@ fun ChatListScreen(
                         }
                         if (showArchived) {
                             items(shownArchived, key = { "a:" + it.token }) { room -> roomItem(room) }
+                        }
+                    }
+                    // "x:" and "p:" cannot meet a room token ([a-z0-9] only).
+                    if (searching && people.isNotEmpty()) {
+                        item(key = "x:people") { StartChatHeader() }
+                        items(people, key = { "p:" + it.key }) { person ->
+                            StartChatRow(
+                                session, person,
+                                running = newChat.work == NewChatWork.Person(person.key),
+                                enabled = !newChat.busy,
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    chatFromSearch = true
+                                    newChat.openOneToOne(session, person)
+                                },
+                            )
                         }
                     }
                 }

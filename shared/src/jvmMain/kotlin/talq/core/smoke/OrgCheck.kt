@@ -1,6 +1,8 @@
 package talq.core.smoke
 
 import talq.core.org.BrandPayload
+import talq.core.org.DesktopKeys
+import talq.core.org.PAYLOAD_SIZE
 import talq.core.org.tool.appTrustsHomeKey
 import java.nio.file.attribute.AclFileAttributeView
 import kotlin.io.encoding.Base64
@@ -9,6 +11,7 @@ import talq.core.org.BRAND_MAGIC
 import talq.core.typing.clientHello
 import talq.core.typing.clientHelloStatus
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import talq.core.org.orgFlowAllowed
@@ -184,6 +187,24 @@ object OrgCheck {
         )
     }
 
+    /**
+     * [p] as the writer wrote it before the desktop-only keys existed, built here key by key (plain
+     * ASCII values, nothing to escape): a brand without those keys must keep exactly these bytes.
+     */
+    private fun payloadOfBefore(p: BrandPayload): ByteArray {
+        val keys = buildList {
+            add("'v':1"); add("'id':'${p.id}'"); add("'issued':${p.issued}"); add("'name':'${p.name}'")
+            p.welcome?.let { add("'welcome':'$it'") }
+            add("'server':'${p.server}'")
+            p.erp?.let { add("'erp':'$it'") }
+            add("'accent':'#" + p.accent.toString(16).padStart(6, '0').uppercase() + "'")
+            p.theme?.let { add("'theme':'$it'") }
+            add("'logo':'LOGO'")
+        }
+        val head = ("{" + keys.joinToString(",") + ",'pad':'").replace('\'', '"').replace("LOGO", Base64.Default.encode(p.logoPng))
+        return (head + "0".repeat(PAYLOAD_SIZE - head.length - 2) + "\"}").encodeToByteArray()
+    }
+
     private fun testBrandFile() {
         println("brand file and payload")
         val d = deriveKeys("0123456789ABCDEF")
@@ -249,6 +270,15 @@ object OrgCheck {
 
         check("payload: round trip", parseBrandPayload(encodePayload(sample))?.let { it.name == sample.name && it.accent == sample.accent && it.logoPng.contentEquals(sample.logoPng) } == true)
         check("payload: padded size", encodePayload(sample).size == 163_840)
+        val bare = sample.copy(welcome = null, erp = null, theme = null)
+        check("payload: no desktop keys, the bytes of before",
+            encodePayload(sample).contentEquals(payloadOfBefore(sample)) && encodePayload(bare).contentEquals(payloadOfBefore(bare)) &&
+                encodePayload(sample, DesktopKeys()).contentEquals(payloadOfBefore(sample)))
+        val fixedNonce = ByteArray(12) { 0x5A }
+        val plainFile = writeBrandFile(sample, d, seed, fixedNonce)
+        check("file: no desktop keys, the same bytes for the same seed and nonce",
+            plainFile.contentEquals(writeBrandFile(sample, d, seed, fixedNonce, DesktopKeys())) &&
+                (openBrandFile(plainFile, d, trusted) as? Opened.Ok)?.payloadBytes?.contentEquals(payloadOfBefore(sample)) == true)
         check("payload: bidi name", parseBrandPayload(encodePayload(sample.copy(name = "A" + '‮' + "b"))) == null)
         check("payload: line break", parseBrandPayload(encodePayload(sample.copy(welcome = "a" + '\n' + "b"))) == null)
         check("payload: long name", parseBrandPayload(encodePayload(sample.copy(name = "x".repeat(41)))) == null)
@@ -320,11 +350,13 @@ object OrgCheck {
             check("tool: keygen refuses a second key", runCatching { BrandOps.keygen(home, pass) }.isFailure)
             val trusted = mapOf(keyId to pubHex)
 
-            fun brandDir(name: String, server: String): Path {
+            // [extra]: more keys, written with ' for ", starting with a comma.
+            fun brandDir(name: String, server: String, extra: String = ""): Path {
                 val dir = Files.createDirectories(root.resolve("src").resolve(name.filter { it.isLetterOrDigit() }))
                 Files.writeString(
                     dir.resolve("brand.json"),
-                    """{"name":"$name","welcome":"Welcome","server":"$server","erp":"https://erp.example.com","accent":"#0A3D91","theme":"vivid"}""",
+                    """{"name":"$name","welcome":"Welcome","server":"$server","erp":"https://erp.example.com","accent":"#0A3D91","theme":"vivid"""" +
+                        extra.replace('\'', '"') + "}",
                 )
                 Files.write(dir.resolve("logo.png"), png(300, 200))
                 return dir
@@ -420,6 +452,47 @@ object OrgCheck {
             check("tool: wrong passphrase refused", runCatching {
                 BrandOps.issue(home, brandDir("Third Org", "https://third.example.com"), "a wrong passphrase".toCharArray(), now = 3_000)
             }.isFailure)
+
+            // The keys only TalQ for desktop reads: written into the payload, never in "crit", and the app opens the file.
+            check("tool: a brand.json without desktop keys writes the payload of before", before.payloadBytes.contentEquals(payloadOfBefore(before.payload)))
+            val hpbList = listOf("https://hpb1.example.com", "https://hpb2.example.com:8443/standalone-signaling")
+            val desk = BrandOps.issue(home, brandDir("Desk Co", "https://desk.example.com",
+                ",'cti':'https://cti.example.com','hpb':['" + hpbList.joinToString("','") + "'],'updates':'https://cloud.example.org/talq/latest.json'"),
+                pass, now = 5_000)
+            val deskCode = (parseInviteCode(activeRecords(home.records).first { it.fileId == desk.fileId }.code) as CodeInput.Valid).symbols
+            fun deskOpened() = openBrandFile(Files.readAllBytes(home.staged.resolve(desk.fileId + ".bin")), deriveKeys(deskCode), trusted)
+            fun payloadJson(o: Opened) = (o as? Opened.Ok)?.let { Json.parseToJsonElement(it.payloadBytes.decodeToString()).jsonObject }
+            val deskFile = deskOpened()
+            val deskJson = payloadJson(deskFile)
+            check("tool: desktop keys, the app's parser opens the file", deskFile is Opened.Ok && deskFile.payload.name == "Desk Co")
+            check("tool: desktop keys in the payload",
+                deskJson?.get("cti")?.jsonPrimitive?.content == "https://cti.example.com" &&
+                    deskJson["hpb"]?.jsonArray?.map { it.jsonPrimitive.content } == hpbList &&
+                    deskJson["updates"]?.jsonPrimitive?.content == "https://cloud.example.org/talq/latest.json")
+            check("tool: desktop keys never in crit", deskJson != null && "crit" !in deskJson)
+            BrandOps.update(home, desk.brandId, pass, now = 5_000)
+            val updatedJson = payloadJson(deskOpened())
+            check("tool: update keeps the desktop keys",
+                updatedJson != null && listOf("cti", "hpb", "updates").all { updatedJson[it] != null && updatedJson[it] == deskJson?.get(it) })
+            // A bad value is refused by the key's name, without the value; each case a fresh name and host.
+            val badValues = listOf(
+                "cti" to ",'cti':'http://cti.example.com'",
+                "cti" to ",'cti':5",
+                "hpb" to ",'hpb':[" + (1..17).joinToString(",") { "'https://hpb$it.example.com'" } + "]",
+                "hpb" to ",'hpb':['https://hpb.example.com','https://192.0.2.1']",
+                "updates" to ",'updates':'https://updates.example.com/latest.json?v=%zz'",
+            )
+            for ((i, case) in badValues.withIndex()) {
+                val (key, extra) = case
+                val refusal = runCatching {
+                    BrandOps.issue(home, brandDir("Bad Case $i", "https://bad$i.example.com", extra), pass, now = 5_100)
+                }.exceptionOrNull()?.message.orEmpty()
+                check("tool: bad \"$key\" refused by name (case ${i + 1})",
+                    "\"$key\"" in refusal && "example.com" !in refusal && "192.0.2.1" !in refusal, refusal)
+            }
+            check("tool: the same folder issues once the value is right", runCatching {
+                BrandOps.issue(home, brandDir("Bad Case 0", "https://bad0.example.com", ",'cti':'https://cti.example.com'"), pass, now = 5_100)
+            }.isSuccess)
         } finally {
             root.toFile().deleteRecursively()
         }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.2
+
+- **Search finds people too**: typing two or more letters in the conversation search also lists, after your
+  conversations, the people on your server you have no chat with yet, under "Start a new chat". Tap one to
+  start the chat; the search is cleared once it opens.
+
 ## 0.12.1
 
 - **Calls start faster**: answering a call, or joining one that runs, takes about 4 s instead of 6. While a call

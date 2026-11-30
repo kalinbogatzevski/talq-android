@@ -1,6 +1,8 @@
 package talq.core.org.tool
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import talq.core.org.BRAND_FILE_SIZE
@@ -10,11 +12,14 @@ import talq.core.org.aesGcmSeal
 import talq.core.org.brandAad
 import talq.core.org.BrandPayload
 import talq.core.org.CodeInput
+import talq.core.org.DESKTOP_HPB_MAX
+import talq.core.org.DesktopKeys
 import talq.core.org.Opened
 import talq.core.org.THEME_GROUNDS
 import talq.core.org.TRUSTED_BRAND_KEYS
 import talq.core.org.accentFor
 import talq.core.org.accentWarnings
+import talq.core.org.canonicalOrgServer
 import talq.core.org.deriveKeys
 import talq.core.org.ed25519NewSeed
 import talq.core.org.ed25519PublicKey
@@ -23,6 +28,7 @@ import talq.core.org.formatInviteCode
 import talq.core.org.keyIdOf
 import talq.core.org.newInviteSymbols
 import talq.core.org.openBrandFile
+import talq.core.org.orgErp
 import talq.core.org.parseBrandPayload
 import talq.core.org.parseInviteCode
 import talq.core.org.strongRandom
@@ -53,8 +59,10 @@ import kotlin.system.exitProcess
  *   shared\build\brandtool\brandtool.cmd publish-dir <talq-brands checkout>
  *   (any command: --home <folder> instead of %USERPROFILE%\.talq-android)
  *
- * brand.json: {"name", "welcome"?, "server", "erp"?, "accent": "#RRGGBB", "theme"?}. The tool gives a
- * brand a random id at its first issue (written beside it as brand.id).
+ * brand.json: {"name", "welcome"?, "server", "erp"?, "accent": "#RRGGBB", "theme"?, "cti"?, "hpb"?, "updates"?}.
+ * The last three are read by TalQ for desktop only (the app ignores them): "cti" and "updates" one
+ * https address each, "hpb" a list of at most 16. The tool gives a brand a random id at its first
+ * issue (written beside it as brand.id).
  */
 internal class BrandHome(val root: Path) {
     val keyFile: Path = root.resolve("brand-signing").resolve("ed25519.key")
@@ -129,8 +137,8 @@ internal object BrandOps {
                 "this folder carries brand $brandId's brand.id (its folder is $known); remove brand.id to issue a new brand"
             }
         }
-        val payload = payloadFrom(home, dir, brandId, now)
-        val issued = writeNewCode(home, payload, seed)
+        val content = payloadFrom(home, dir, brandId, now)
+        val issued = writeNewCode(home, content, seed)
         if (!Files.exists(idFile)) Files.writeString(idFile, brandId + "\n")
         home.registerSource(brandId, dir)
         seed.fill(0)
@@ -144,8 +152,8 @@ internal object BrandOps {
         val codes = activeRecords(home.records).filter { it.brandId == brandId }
         check(codes.isNotEmpty()) { "brand $brandId has no code in use" }
         val issued = maxOf(now, lastIssued(home, brandId) + 1)
-        val payload = payloadFrom(home, dir, brandId, issued)
-        for (r in codes) writeFile(home, payload, symbolsOf(r.code), seed)
+        val content = payloadFrom(home, dir, brandId, issued)
+        for (r in codes) writeFile(home, content, symbolsOf(r.code), seed)
         seed.fill(0)
         return codes.map { it.fileId }
     }
@@ -154,8 +162,8 @@ internal object BrandOps {
     fun rotate(home: BrandHome, brandId: String, passphrase: CharArray, now: Long): Issued {
         val seed = seed(home, passphrase)
         val dir = home.sourceOf(brandId) ?: error("unknown brand $brandId")
-        val payload = payloadFrom(home, dir, brandId, maxOf(now, lastIssued(home, brandId)))
-        val issued = writeNewCode(home, payload, seed)
+        val content = payloadFrom(home, dir, brandId, maxOf(now, lastIssued(home, brandId)))
+        val issued = writeNewCode(home, content, seed)
         seed.fill(0)
         return issued
     }
@@ -227,16 +235,16 @@ internal object BrandOps {
 
     private fun symbolsOf(code: String): String = (parseInviteCode(code) as? CodeInput.Valid)?.symbols ?: error("a broken record")
 
-    private fun writeNewCode(home: BrandHome, payload: BrandPayload, seed: ByteArray): Issued {
+    private fun writeNewCode(home: BrandHome, content: BrandContent, seed: ByteArray): Issued {
         val symbols = newInviteSymbols { strongRandom(it) }
-        val fileId = writeFile(home, payload, symbols, seed)
-        appendRecord(home.records, CodeRecord(Instant.now().toString(), payload.id, fileId, formatInviteCode(symbols)))
-        return Issued(payload.id, fileId)
+        val fileId = writeFile(home, content, symbols, seed)
+        appendRecord(home.records, CodeRecord(Instant.now().toString(), content.payload.id, fileId, formatInviteCode(symbols)))
+        return Issued(content.payload.id, fileId)
     }
 
-    private fun writeFile(home: BrandHome, payload: BrandPayload, symbols: String, seed: ByteArray): String {
+    private fun writeFile(home: BrandHome, content: BrandContent, symbols: String, seed: ByteArray): String {
         val derived = deriveKeys(symbols)
-        val file = writeBrandFile(payload, derived, seed, strongRandom(12))
+        val file = writeBrandFile(content.payload, derived, seed, strongRandom(12), content.desktop)
         Files.createDirectories(home.staged)
         Files.write(home.staged.resolve(derived.fileIdHex + ".bin"), file)
         return derived.fileIdHex
@@ -249,9 +257,16 @@ internal object BrandOps {
             else (openBrandFile(Files.readAllBytes(f), deriveKeys(symbolsOf(r.code)), home.trusted()) as? Opened.Ok)?.payload?.issued
         }.maxOrNull() ?: 0L
 
-    /** The brand in [dir] as a payload, through every gate: the app's rules and the look-alike rules. No signing path skips it. */
-    private fun payloadFrom(home: BrandHome, dir: Path, brandId: String, issued: Long): BrandPayload {
+    /** What one brand file carries: the payload the app reads and the keys only desktop reads. */
+    private class BrandContent(val payload: BrandPayload, val desktop: DesktopKeys)
+
+    /**
+     * The brand in [dir] as a payload, through every gate: the desktop keys' rules, the app's rules and
+     * the look-alike rules. No signing path skips it.
+     */
+    private fun payloadFrom(home: BrandHome, dir: Path, brandId: String, issued: Long): BrandContent {
         val o = Json.parseToJsonElement(Files.readString(dir.resolve("brand.json"))) as? JsonObject ?: error("brand.json is not an object")
+        val desktop = desktopKeys(o)
         fun text(k: String): String? = (o[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
         val accent = text("accent")?.takeIf { Regex("#[0-9A-Fa-f]{6}").matches(it) }?.substring(1)?.toInt(16)
             ?: error("brand.json needs \"accent\": \"#RRGGBB\"")
@@ -264,13 +279,52 @@ internal object BrandOps {
             logoPng = prepareLogo(dir.resolve("logo.png")),
         )
         // The app's own rules decide: a brand the phone would refuse is never written.
-        checkNotNull(parseBrandPayload(encodePayload(payload))) {
+        checkNotNull(parseBrandPayload(encodePayload(payload, desktop))) {
             "brand.json breaks a rule (name at most 40, welcome at most 80, plain single-line text, https server and ERP " +
                 "with an ASCII host, theme one of ember warm vivid paper system)"
         }
         check(singleScript(payload.name)) { "the name mixes writing systems (for example Latin and Cyrillic letters)" }
         refuseLookAlikes(home, payload)
-        return payload
+        return BrandContent(payload, desktop)
+    }
+
+    /**
+     * brand.json's desktop-only keys, checked at least as strictly as TalQ for desktop reads them: it
+     * drops a value it does not accept, so a value let through here could vanish unnoticed. "cti" and
+     * "updates": the ERP address rules ([orgErp]) plus printable ASCII only and a well-formed `%` escape
+     * in the query or fragment. "hpb": a list of at most [DESKTOP_HPB_MAX] addresses by the server rules
+     * ([canonicalOrgServer]); an empty list is the same as none. A key that is there must be right: a
+     * wrong type is refused, not skipped. Messages name the key, never the value (an address may carry
+     * a token).
+     */
+    private fun desktopKeys(o: JsonObject): DesktopKeys {
+        fun textOf(e: JsonElement, what: String): String =
+            (e as? JsonPrimitive)?.takeIf { it.isString }?.content ?: error("brand.json $what must be a text value (an https address)")
+        fun address(key: String): String? = o[key]?.let { e ->
+            textOf(e, "\"$key\"").takeIf { desktopAddress(it) }
+                ?: error("brand.json \"$key\" is not an address an organisation may set ($ADDRESS_RULES)")
+        }
+        val hpb = o["hpb"]?.let { e ->
+            val list = e as? JsonArray ?: error("brand.json \"hpb\" must be a list of https addresses")
+            check(list.size <= DESKTOP_HPB_MAX) { "brand.json \"hpb\" has ${list.size} addresses; at most $DESKTOP_HPB_MAX" }
+            list.mapIndexed { i, item ->
+                canonicalOrgServer(textOf(item, "\"hpb\" entry ${i + 1}"))
+                    ?: error("brand.json \"hpb\" entry ${i + 1} is not a server address ($SERVER_RULES)")
+            }
+        }.orEmpty()
+        return DesktopKeys(cti = address("cti"), hpb = hpb, updates = address("updates"))
+    }
+
+    private const val ADDRESS_RULES = "https, a lowercase ASCII host with a dot, not an IP, xn--, localhost or .local, " +
+        "an optional port, printable ASCII, no user part or trailing slash"
+    private const val SERVER_RULES = "https, a lowercase ASCII host with a dot, not an IP, xn--, localhost or .local, " +
+        "an optional port and plain path, no user part, query, fragment or trailing slash"
+
+    /** [orgErp]'s rules and desktop's stricter ones: printable ASCII only, and every `%` from the first `?` or `#` on followed by two hex digits. */
+    private fun desktopAddress(text: String): Boolean {
+        if (orgErp(text) == null || !text.all { it.code in 0x21..0x7E }) return false
+        val from = text.indexOfFirst { it == '?' || it == '#' }
+        return from < 0 || !Regex("%(?![0-9A-Fa-f]{2})").containsMatchIn(text.substring(from))
     }
 
     /** The logo as a 512 x 512 PNG (letterboxed, transparent), which also drops anything else the file carried. */
