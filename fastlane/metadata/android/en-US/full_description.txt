@@ -15,7 +15,7 @@ TalQ is a native client for Nextcloud Talk, built with Kotlin and Jetpack Compos
 <li>Folders, the same as in TalQ for desktop, kept in sync through your own Nextcloud Files if you turn that on.</li>
 <li>Sort, filter and search the list. Unread counts with mentions marked, and a grey count for what is muted.</li>
 <li>Start chats and groups; see who is in a group, and as a moderator add and remove members.</li>
-<li>Your own status, and the presence of the people you chat with.</li>
+<li>Your own status and picture, and the presence of the people you chat with.</li>
 <li>The list and the newest messages of your last chats open at once, and can be read offline.</li>
 </ul>
 

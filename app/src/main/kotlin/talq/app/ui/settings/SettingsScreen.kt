@@ -83,7 +83,8 @@ import talq.app.push.PushStatus
 import talq.app.shift.ErpLink
 import talq.app.shift.ShiftStatusService
 import talq.app.theme.TalqTheme
-import talq.app.ui.common.Avatar
+import talq.app.ui.status.OwnPictureActions
+import talq.app.ui.status.OwnPictureAvatar
 import talq.app.ui.common.StatusDisc
 import talq.app.ui.common.WAITING_FOR_SERVER
 import talq.core.repo.TalkSession
@@ -160,18 +161,15 @@ fun SettingsScreen(
             }
         }
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(scroll)) {
-            // Your own status is set from the conversation list's header, not here.
+            // Your own status is set from the conversation list's header, not here. The own picture is changed both
+            // there (in the status sheet) and here: without the server's user status app there is no sheet.
             SectionLabel("Account")
+            val ownPicture = context.appContainer.ownPicture
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Avatar(
-                    url = session.client.userAvatarUrl(session.user.userId, 128, !TalqTheme.colors.isLight),
-                    authorization = session.client.authorizationHeader,
-                    name = session.user.displayName.ifEmpty { session.user.userId },
-                    size = 52.dp,
-                )
+                OwnPictureAvatar(session, ownPicture, 52.dp)
                 Spacer(Modifier.width(12.dp))
                 Column {
                     Text(
@@ -180,6 +178,11 @@ fun SettingsScreen(
                     )
                     Text(session.user.userId, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
                 }
+            }
+            // Nothing is sent for an account the server has not answered for yet.
+            if (session.checked) {
+                // The buttons' words in line with the name above.
+                OwnPictureActions(ownPicture, Modifier.padding(start = 68.dp, bottom = 4.dp))
             }
             SettingRow("Server", session.client.serverUrl.removePrefix("https://"))
             SettingRow("Talk version", session.capabilities.talkVersion.ifEmpty { "unknown" })

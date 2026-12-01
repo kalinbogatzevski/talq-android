@@ -3,7 +3,7 @@
 TalQ for Android is a client for **your own Nextcloud server**. Its developer runs no server
 for it and collects nothing: no analytics, no advertising, no trackers, no crash reports.
 
-This text is about version 0.12.1.
+This text is about version 0.13.3.
 
 ## What stays on the phone
 
@@ -67,6 +67,8 @@ leave the phone; the rest is kept as it is.
   which they cannot be removed is not sent unless you tap "Send original". A video that is not made
   smaller may keep the name its camera gave to its picture and sound formats, which can name the maker.
 - **Sound files** in the MP4 family (M4A and the like) that name a place are cleaned in the same way.
+- **Your own picture**: the photo you pick for it is always saved anew, square and small, without its
+  location and camera details, whatever its kind.
 - **Sent as they are**: all of these while "Original" is on, and the one file you tap "Send original"
   for; other kinds of pictures (PNG, GIF, WebP, AVIF, raw files of a camera); other kinds of
   videos that are not made smaller (AVI, MPEG-TS, FLV, WMV); other sound files; and all other files.
@@ -83,6 +85,9 @@ leave the phone; the rest is kept as it is.
   waits on the server, which sends it.
 - **Your status** is read from the server; the app changes it only when you save it, and reading chats
   does not show you as online. While you are in a call your server may show that by itself.
+- **Your picture**: when you change it, the app sends your server the photo you picked, made square and
+  smaller on the phone (see above); "Remove picture" asks your server to delete it. Your server shows it to
+  others like any picture set in Nextcloud. The photo is not kept on the phone.
 - **Folders** stay on the phone unless you turn on "Keep my folders in sync" (with an organisation it
   starts on). Then one small hidden file, `.talq-folders.json`, in your own Nextcloud Files holds their
   names, their order, whether they are open and, by room code, which conversations are in them.
@@ -174,8 +179,8 @@ leave the phone; the rest is kept as it is.
   account. The encryption keys stay in the Android Keystore, with nothing left for them to open.
 - It cannot take back: files you saved, or opened or shared with another app; a conversation you put
   on your home screen yourself (it loses its name and picture and is switched off); and what is on
-  your server: messages, files, your status, the folders file, and scheduled messages, which are still
-  sent.
+  your server: messages, files, your status, your picture, the folders file, and scheduled messages,
+  which are still sent.
 - If your server no longer accepts the app password, for example because you removed the phone there,
   the app signs out by itself as soon as it finds out, in use or as it starts, and deletes the same.
   Android's own "Clear storage" for the app removes what the app keeps.

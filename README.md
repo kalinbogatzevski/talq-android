@@ -47,7 +47,7 @@ Some features show only where your server has them.
   and tried again when the app is back online, or waits for Retry.
 - **Members of a group**: who is in it, with presence and roles; moderators add people, groups and
   teams, remove them, and make or unmake moderators.
-- **Your own status**, shown and set at the top of the list.
+- **Your own status and picture**, shown and set at the top of the list (the picture also in Settings).
 - **Voice messages**: touch and hold the microphone to record, let go to send.
 - **Files** you pick, photograph, drop or paste wait above the message box until you send them; other
   apps can share into TalQ. Photos (JPEG, HEIC) and videos (MP4, MOV, 3GP, Matroska, WebM) lose their

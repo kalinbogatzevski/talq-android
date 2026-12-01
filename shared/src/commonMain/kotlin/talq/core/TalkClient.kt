@@ -2,6 +2,8 @@ package talq.core
 
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.request
@@ -9,6 +11,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.content.TextContent
@@ -52,6 +55,7 @@ import talq.core.model.UserInfo
 import talq.core.net.TalkJson
 import talq.core.net.asArray
 import talq.core.net.asObject
+import talq.core.net.asText
 import talq.core.net.arr
 import talq.core.net.strings
 import talq.core.net.int
@@ -975,6 +979,130 @@ class TalkClient(
         }
     }
 
+    // ---------------------------------------------------------------- own picture (web routes, not OCS)
+
+    /**
+     * Make [image] the user's own picture: `POST /index.php/avatar/` with the file as the form part `files[]`, as the
+     * server's own settings page sends it (there is no OCS route for this). The server takes JPEG or PNG only, at most
+     * 20 MB, and only an EXACTLY square image: it does not crop. It applies an EXIF orientation itself.
+     *
+     * Only the body says it worked (`{"status":"success"}`): the server answers some refusals with 200 too. Throws
+     * [TalkError.Forbidden] when the server, or the web server in front of it, refuses the route (a 401 that is not
+     * Nextcloud's own JSON too: only Nextcloud's own 401 is [TalkError.Unauthorized]); [TalkError.Http] with the
+     * server's words when it refused the picture (its HTTP status, 200 included; `notsquare` for a picture that is
+     * not square); the usual errors otherwise.
+     */
+    suspend fun setOwnAvatar(image: ByteArray, mimeType: String = "image/jpeg") {
+        val name = if (mimeType == "image/png") "avatar.png" else "avatar.jpg"
+        val form = MultiPartFormDataContent(
+            formData {
+                append(
+                    // The server reads the part as a list (`files['error'][0]`): the name ends in "[]".
+                    "files[]",
+                    image,
+                    Headers.build {
+                        append(HttpHeaders.ContentType, mimeType)
+                        // Without a file name PHP takes the part for a plain field, not for a file.
+                        append(HttpHeaders.ContentDisposition, "filename=\"$name\"")
+                    },
+                )
+            },
+        )
+        val r = webRaw(HttpMethod.Post, "avatar/", form)
+        if (r.status !in 200..299) throw webError(r)
+        val answer = r.json.asObject()
+        if (answer?.str("status") == "success") return
+        val words = r.message.ifEmpty { answer?.get("data").asText().orEmpty() }
+        throw TalkError.Http(r.status, words.ifEmpty { "no success in the answer" })
+    }
+
+    /**
+     * Remove the user's own picture: `DELETE /index.php/avatar/`; the server then makes its default one again. `[]`
+     * when it is done. Throws like [setOwnAvatar].
+     */
+    suspend fun removeOwnAvatar() {
+        val r = webRaw(HttpMethod.Delete, "avatar/")
+        if (r.status !in 200..299) throw webError(r)
+        // A page that is not JSON (a sign-in or network login page answered with 200) is not taken for "removed".
+        if (r.json == null) throw TalkError.Protocol("not JSON (HTTP ${r.status})")
+        if (r.message.isNotEmpty()) throw TalkError.Http(r.status, r.message)
+    }
+
+    /**
+     * Whether [userId]'s picture is one they set, not the letter picture the server makes: the `X-NC-IsCustomAvatar`
+     * header of the smallest one. Null when the server sends no such header.
+     */
+    suspend fun hasCustomAvatar(userId: String): Boolean? {
+        val response = try {
+            http.request(userAvatarUrl(userId, 64)) {
+                method = HttpMethod.Get
+                header("OCS-APIRequest", "true")
+                header("Authorization", authorizationHeader)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            throw TalkError.Network(e)
+        }
+        val status = response.status.value
+        if (status !in 200..299) throw errorFor(status, "")
+        return when (response.headers["X-NC-IsCustomAvatar"]?.trim()) {
+            "1" -> true
+            "0" -> false
+            else -> null
+        }
+    }
+
+    /** A web route's answer: the status and the body read as JSON (null when it is not JSON). */
+    private class WebResponse(val status: Int, val json: JsonElement?) {
+        /** `data.message`, the words the web routes give with a refusal; empty without. */
+        val message: String get() = json.asObject()?.obj("data")?.str("message").orEmpty()
+    }
+
+    /**
+     * The error for a web route's answer that is not a success. Nextcloud's own 401 is a JSON object (asked for with
+     * `Accept: application/json`); a 401 without one comes from something in front of the server, such as a web
+     * server rule on the route, and says nothing about the password. It is a refusal ([TalkError.Forbidden]), so it
+     * never signs the user out.
+     */
+    private fun webError(r: WebResponse): TalkError =
+        if (r.status == 401 && r.json.asObject() == null) TalkError.Forbidden("HTTP 401 without Nextcloud's answer")
+        else errorFor(r.status, r.message)
+
+    /**
+     * One request to a web route (`/index.php/<path>`), with the same headers as [ocsRaw]: with `OCS-APIRequest` the
+     * server lets a request signed in with the app password past its CSRF check. Returns the answer for ANY status;
+     * only transport failures throw. A body that is not JSON (a web server's own error page) is not kept.
+     */
+    private suspend fun webRaw(method: HttpMethod, path: String, body: OutgoingContent? = null): WebResponse {
+        val response = try {
+            http.request("$serverUrl/index.php/${path.trimStart('/')}") {
+                this.method = method
+                header("OCS-APIRequest", "true")
+                header("Accept", "application/json")
+                header("Authorization", authorizationHeader)
+                if (body != null) setBody(body)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            throw TalkError.Network(e)
+        }
+        val text = try {
+            response.bodyAsText()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            throw TalkError.Network(e)
+        }
+        val json = if (text.isBlank()) null else try {
+            TalkJson.parseToJsonElement(text)
+        } catch (e: Exception) {
+            null
+        }
+        return WebResponse(response.status.value, json)
+    }
+
     // ---------------------------------------------------------------- image URLs (send [authorizationHeader])
 
     /** Conversation avatar. [avatarVersion] busts the 24 h cache when the avatar changes. */
@@ -983,7 +1111,10 @@ class TalkClient(
             (if (avatarVersion.isNotEmpty()) "?v=${avatarVersion.encodeURLParameter()}" else "")
 
     fun userAvatarUrl(userId: String, size: Int = 64, dark: Boolean = false): String =
-        "$serverUrl/index.php/avatar/${seg(userId)}/$size" + if (dark) "/dark" else ""
+        userAvatarPrefix(userId) + "$size" + if (dark) "/dark" else ""
+
+    /** What every URL of [userId]'s picture ([userAvatarUrl], any size, light or dark) starts with. */
+    fun userAvatarPrefix(userId: String): String = "$serverUrl/index.php/avatar/${seg(userId)}/"
 
     /** Preview of a shared file; [fileId] is the `id` of a `file` rich object. */
     fun filePreviewUrl(fileId: String, width: Int = 480, height: Int = 480): String =

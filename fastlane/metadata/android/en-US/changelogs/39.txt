@@ -1,0 +1,1 @@
+0.13.3: Change or remove your own picture from the status sheet or Settings > Account. TalQ sends the middle square of the photo, upright, without its location. Where your server doesn't allow it, TalQ says so once and stops offering it.

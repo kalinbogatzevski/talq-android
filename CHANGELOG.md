@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.3
+
+- **Your own picture**: change it from TalQ. Tap your name at the top of the conversation list (where your server
+  has statuses), or go to Settings > Account, and choose "Change picture" to pick a photo. TalQ sends the middle
+  square of it, upright and small, without its location or camera details. "Remove picture" goes back to the
+  server's default picture. Your new picture shows in TalQ at once; other people may keep seeing your old one for a
+  while (in a browser for up to a day). Where your server doesn't allow changing the picture, TalQ says so once and
+  stops offering it.
+
 ## 0.13.2
 
 - **A shared screen fills the phone turned sideways**: in a call where someone shares their screen, turning the

@@ -61,6 +61,8 @@ import talq.app.ui.room.RoomWaitingScreen
 import talq.app.ui.room.TabRequest
 import talq.app.ui.settings.DiagnosticsScreen
 import talq.app.ui.settings.SettingsScreen
+import talq.app.ui.status.LocalOwnPicturePicker
+import talq.app.ui.status.rememberOwnPicturePicker
 import talq.core.repo.TalkSession
 
 /** How often the account behind the saved list is checked again while the server is not reached, in front. */
@@ -80,9 +82,14 @@ fun TalqRoot(container: AppContainer) {
     // Here, whatever is on screen: a photo taken while Android had ended the app is not lost with the screen it was
     // asked for on.
     val pickers = rememberAttachPickers(container)
+    val picturePicker = rememberOwnPicturePicker(container)
     when {
         current is SessionState.SignedOut || session != null -> {
-            CompositionLocalProvider(LocalPicturesFromPhone provides (session?.checked == false), LocalAttachPickers provides pickers) {
+            CompositionLocalProvider(
+                LocalPicturesFromPhone provides (session?.checked == false),
+                LocalAttachPickers provides pickers,
+                LocalOwnPicturePicker provides picturePicker,
+            ) {
                 TalqNavHost(container, session.takeIf { current !is SessionState.SignedOut })
             }
             // Android 13+: asks once, after sign-in, whether notifications may be shown.

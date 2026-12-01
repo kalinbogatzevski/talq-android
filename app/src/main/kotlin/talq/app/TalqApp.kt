@@ -69,6 +69,7 @@ import talq.app.push.UnifiedPushRegistrar
 import talq.app.share.ChatShortcuts
 import talq.app.shift.ShiftStatusService
 import talq.app.sound.SoundStore
+import talq.app.status.OwnPictureController
 import talq.app.status.OwnStatusController
 import talq.app.typing.TypingPresence
 import talq.app.ui.chat.ComposerDrafts
@@ -189,6 +190,9 @@ class AppContainer(context: Context) {
     /** The user's own status: read after sign-in and on coming to the front, set in Settings (see [OwnStatusController]). */
     val ownStatus = OwnStatusController(scope)
 
+    /** The user's own picture: changed or removed from the status sheet and Settings (see [OwnPictureController]). */
+    val ownPicture = OwnPictureController(appContext, scope) { onUnauthorized() }
+
     /** The one call this phone can be in (see [CallController]). */
     val calls = CallController(appContext, this)
 
@@ -268,6 +272,7 @@ class AppContainer(context: Context) {
         scope.launch { shift.run(sessionState) }
         scope.launch { folders.run(sessionState) }
         scope.launch { ownStatus.run(sessionState) }
+        scope.launch { ownPicture.run(sessionState) }
         scope.launch { drafts.run(sessionState) }
         scope.launch { runSilencedUnread(sessionState, notifyLevels, network) }
         network.start(::onNetworkUsable)
@@ -550,6 +555,7 @@ class AppContainer(context: Context) {
             // is uploaded at sign-out. It sends nothing itself. The folder files stay on the device.
             folders.signedOut()
             ownStatus.signedOut()
+            ownPicture.signedOut()
             typing.signedOut()
             // Leave a running call while the account still works (after the revoke, leaving answers 401).
             ringer.signedOut()
@@ -622,6 +628,7 @@ class AppContainer(context: Context) {
                 // First, before the session closes: the folder sync stops and sends nothing more.
                 folders.signedOut()
                 ownStatus.signedOut()
+                ownPicture.signedOut()
                 typing.abort()
                 ringer.signedOut()
                 calls.abort()

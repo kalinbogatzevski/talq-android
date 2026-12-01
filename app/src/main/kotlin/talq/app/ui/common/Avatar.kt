@@ -24,6 +24,7 @@ import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import talq.app.appContainer
 import talq.app.theme.AvatarFills
 
 /**
@@ -96,16 +97,27 @@ fun authorizedImage(
         }
         .build()
 
-/** [authorizedImage] for a picture on screen: from the phone alone where [LocalPicturesFromPhone] says so. */
+/**
+ * [authorizedImage] for a picture on screen: from the phone alone where [LocalPicturesFromPhone] says so. The user's own
+ * picture, once they changed it, carries the change's number in its memory key
+ * ([OwnPictureController.versionOf][talq.app.status.OwnPictureController.versionOf]): a
+ * request that differs, so the picture on screen is loaded again (its old copies were dropped). Every other request
+ * stays exactly as it was.
+ */
 @Composable
 fun rememberPicture(url: String, authorization: String, memoryKey: String? = null): ImageRequest {
     val context = LocalContext.current
     val fromPhone = LocalPicturesFromPhone.current
-    return remember(url, authorization, memoryKey, fromPhone) {
-        val image = authorizedImage(context, url, authorization, memoryKey)
+    val version = context.appContainer.ownPicture.versionOf(url)
+    return remember(url, authorization, memoryKey, fromPhone, version) {
+        var image = authorizedImage(context, url, authorization, memoryKey)
+        if (version != 0) image = image.newBuilder().memoryCacheKeyExtra(OWN_PICTURE_VERSION, version.toString()).build()
         if (fromPhone) image.newBuilder().networkCachePolicy(CachePolicy.DISABLED).build() else image
     }
 }
+
+/** The memory-key extra of the own picture's version (see [rememberPicture]). */
+private const val OWN_PICTURE_VERSION = "talq.ownPicture"
 
 /**
  * The memory-cache key of a picture's thumbnail: its preview URL, set as the exact key by the chat

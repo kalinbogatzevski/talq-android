@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import talq.app.appContainer
 import talq.app.status.ClearAfter
 import talq.app.status.OwnStatusController
 import talq.app.status.OwnStatusUi
@@ -65,6 +66,7 @@ import talq.app.ui.common.presenceColor
 import talq.app.ui.common.presenceWord
 import talq.core.model.OwnStatus
 import talq.core.model.StatusType
+import talq.core.repo.TalkSession
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -143,13 +145,15 @@ fun OwnStatusReadout(ui: OwnStatusUi, modifier: Modifier = Modifier) {
  * with "Clear after", "Clear message" and Save. Patterned on TalQ for desktop's StatusPopover, but
  * nothing is sent until Save (or "Clear message", which saves with the message emptied); only
  * what changed is sent. The sheet closes once the server has taken it; a refusal is shown under
- * the field and the sheet stays.
+ * the field and the sheet stays. Above the status: the own picture with "Change picture" and
+ * "Remove picture" ([OwnPictureActions]), which act at once and leave the sheet open.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OwnStatusSheet(controller: OwnStatusController, onDismiss: () -> Unit) {
+fun OwnStatusSheet(controller: OwnStatusController, session: TalkSession, onDismiss: () -> Unit) {
     val colors = TalqTheme.colors
     val context = LocalContext.current
+    val ownPicture = context.appContainer.ownPicture
     val ui by controller.ui.collectAsStateWithLifecycle()
     val saving by controller.saving.collectAsStateWithLifecycle()
     val choices = statusChoices(ui)
@@ -190,6 +194,25 @@ fun OwnStatusSheet(controller: OwnStatusController, onDismiss: () -> Unit) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(bottom = 12.dp),
         ) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OwnPictureAvatar(session, ownPicture, 56.dp)
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        session.user.displayName.ifEmpty { session.user.userId },
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        // In line with the buttons' words under it.
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                    OwnPictureActions(ownPicture)
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 6.dp), color = colors.divider)
             Text(
                 "Status",
                 style = MaterialTheme.typography.titleMedium,

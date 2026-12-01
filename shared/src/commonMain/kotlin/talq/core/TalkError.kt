@@ -20,7 +20,10 @@ sealed class TalkError(message: String, cause: Throwable? = null) : Exception(me
     /** 5xx from the server. */
     class Server(val status: Int, val detail: String = "") : TalkError("Server error $status ($detail)")
 
-    /** Any other non-success status (400, 412 lobby, 413 too long, 429 ...). */
+    /**
+     * Any other non-success status (400, 412 lobby, 413 too long, 429 ...), or a refusal a web route answers with a
+     * 2xx status (see [TalkClient.setOwnAvatar]).
+     */
     class Http(val status: Int, val detail: String = "") : TalkError("HTTP $status ($detail)")
 
     /** The server answered with something that is not the documented shape. */

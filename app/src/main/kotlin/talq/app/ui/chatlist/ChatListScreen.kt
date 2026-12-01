@@ -685,7 +685,7 @@ fun ChatListScreen(
             say = say,
         )
     }
-    if (editingStatus && statusUi.available) OwnStatusSheet(ownStatus) { editingStatus = false }
+    if (editingStatus && statusUi.available) OwnStatusSheet(ownStatus, session) { editingStatus = false }
     if (startingChat && session.checked) NewConversationSheet(session, newChat) { startingChat = false }
 }
 
