@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import talq.core.FileShareOptions
 import talq.core.TalkError
+import talq.core.ClientRef
 import talq.core.TalkFiles
 import talq.core.UploadResume
 import talq.core.UploadedFile
@@ -196,7 +197,7 @@ class FileOutbox internal constructor(
         val title = threadTitle.trim()
         val thread = if (title.isEmpty()) threadId.coerceAtLeast(0) else 0L
         val names = FileNames.unique(files.map { FileNames.sanitize(it.name) })
-        val keys = files.map { TalkFiles.randomHex(64) }
+        val keys = files.map { ClientRef.make() }
         val batch = Batch(CompletableDeferred())
         if (title.isEmpty()) batch.topic.complete(thread)
         val created = files.mapIndexed { i, f ->

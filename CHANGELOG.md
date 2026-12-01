@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.1
+
+- **Which app sent a message**: touch and hold a message, and under its text the menu says which app sent it,
+  for example "Sent with TalQ Android 0.13.1" or "Sent with TalQ desktop 1.0.3". Messages from other apps, and
+  from TalQ before this version, say "Sent with another app or an older TalQ".
+
 ## 0.13.0
 
 - **App lock**: Settings > App lock > "Lock TalQ" asks for your fingerprint, face or phone PIN when TalQ comes

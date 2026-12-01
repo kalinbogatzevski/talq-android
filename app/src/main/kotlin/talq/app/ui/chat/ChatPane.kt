@@ -58,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import talq.core.ClientRef
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -1235,6 +1236,13 @@ internal fun MessageActionsSheet(
                 color = colors.textSecondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 4.dp),
+            )
+            // Which app sent it (talq.core.ClientRef). Older TalQ versions did not say.
+            Text(
+                text = ClientRef.label(message.referenceId)?.let { "Sent with $it" } ?: "Sent with another app or an older TalQ",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textMuted,
                 modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 10.dp),
             )
             if (canReact) {

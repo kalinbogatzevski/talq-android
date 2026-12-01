@@ -14,7 +14,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import talq.core.TalkError
-import talq.core.TalkFiles
+import talq.core.ClientRef
 import talq.core.TalkClient
 import talq.core.model.ChatMessage
 import talq.core.model.statusAndCode
@@ -90,7 +90,7 @@ data class UnsentText(
     companion object {
         /** A text never posted yet, to be kept until the account's session can take it up (`TalkSession.keepUnsent`). */
         fun fresh(token: String, text: String, threadId: Long, createdAt: Long): UnsentText =
-            UnsentText(token, TalkFiles.randomHex(64), text, threadId, createdAt = createdAt)
+            UnsentText(token, ClientRef.make(), text, threadId, createdAt = createdAt)
     }
 }
 
@@ -206,7 +206,7 @@ internal class TextOutbox(private val session: TalkSession, val token: String) {
 
     fun send(text: String, replyTo: ChatMessage?, threadId: Long, threadTitle: String, silent: Boolean): String {
         val message = OutboxMessage(
-            TalkFiles.randomHex(64), text, replyTo, threadId, OutboxStatus.SENDING, threadTitle = threadTitle, silent = silent,
+            ClientRef.make(), text, replyTo, threadId, OutboxStatus.SENDING, threadTitle = threadTitle, silent = silent,
         )
         val entry = Entry(message, createdAt = session.wall(), knownNewest = session.newestKnown(token), lastActivity = session.now())
         change { it + entry }
