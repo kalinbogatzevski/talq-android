@@ -1,11 +1,15 @@
 package talq.app.ui.call
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
 import android.provider.Settings
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -49,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -58,12 +64,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import org.webrtc.RendererCommon
@@ -395,108 +406,151 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
         ((downSince != null && now - downSince > if (receiving == MediaConnection.New) NOTHING_OFFERED_MS else NOTHING_ARRIVES_MS) ||
             (receiving == MediaConnection.Connected && peer?.audio == true && !hears))
     val compact = landscape()
+    val people = participants.size + 1
+    // Answered, their sound or picture not here yet (about a second): said, not a running 0:00.
+    val connecting = !call.isGroup && state is CallState.Active && peerSends &&
+        receiving != MediaConnection.Connected && !cantHear
+    val line = when {
+        connecting -> if (call.incoming) "Connecting…" else "Answered · connecting…"
+        else -> stateLine(state, peer?.displayName ?: call.title, now, call.isGroup) +
+            if (call.isGroup && state is CallState.Active) " · $people people" else ""
+    }
+    // Problems (amber) first, then the plain notices.
+    val problems = buildList {
+        if (cantHear) add("Can't hear them")
+        audioProblem?.takeIf { !ended }?.let { add(it) }
+        if (camera && cameraFailed && !ended) add("The camera could not be used")
+    }
+    val lines = problems.map { it to colors.amber } + buildList {
+        if (!staged && peer?.audio == false && !ended) add("Their microphone is off" to colors.textSecondary)
+        sessionNotice?.takeIf { !ended }?.let { add(it to colors.textSecondary) }
+        notice?.let { add(it to colors.textSecondary) }
+    }
+    fun toggleCamera() {
+        when {
+            camera -> calls.setCamera(false)
+            CallActivity.granted(context, Manifest.permission.CAMERA) -> calls.setCamera(true)
+            else -> cameraPermission.launch(Manifest.permission.CAMERA)
+        }
+    }
+    // Landscape with a shared screen: the screen fills the window, the rest comes over it on a tap.
+    val fullScreenSharer = sharer?.takeIf { staged && compact }
+    // Shown when that starts, so it is clear they are there.
+    var controlsShown by remember(fullScreenSharer != null) { mutableStateOf(true) }
 
     Box(Modifier.fillMaxSize()) {
-        if (remoteShown) {
-            VideoView(remote, egl = call.engine, mirror = false, fill = true, overlay = false, modifier = Modifier.fillMaxSize())
-        }
-        Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            val people = participants.size + 1
-            // Answered, their sound or picture not here yet (about a second): said, not a running 0:00.
-            val connecting = !call.isGroup && state is CallState.Active && peerSends &&
-                receiving != MediaConnection.Connected && !cantHear
-            val line = when {
-                connecting -> if (call.incoming) "Connecting…" else "Answered · connecting…"
-                else -> stateLine(state, peer?.displayName ?: call.title, now, call.isGroup) +
-                    if (call.isGroup && state is CallState.Active) " · $people people" else ""
-            }
-            if (staged) {
-                Spacer(Modifier.height(8.dp))
-                Text(call.title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, maxLines = 1)
-                Text(line, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
-                Spacer(Modifier.height(8.dp))
-            } else {
-                Spacer(Modifier.height(if (remoteShown || compact) 16.dp else 72.dp))
-                if (!remoteShown) {
-                    when {
-                        peer != null && call.isGroup -> PersonPicture(call, peer, size = if (compact) 72 else 120)
-                        call.isGroup -> Avatar(
-                            call.account.client.roomAvatarUrl(call.token, call.account.rooms.room(call.token)?.avatarVersion.orEmpty(), !colors.isLight),
-                            call.account.client.authorizationHeader,
-                            call.title,
-                            size = if (compact) 72.dp else 120.dp,
-                        )
-                        else -> Avatar(
-                            call.account.client.userAvatarUrl(call.peerUserId.orEmpty(), 256),
-                            call.account.client.authorizationHeader,
-                            call.title,
-                            size = if (compact) 72.dp else 120.dp,
-                        )
-                    }
-                    Spacer(Modifier.height(if (compact) 8.dp else 20.dp))
+        if (fullScreenSharer != null) {
+            HiddenSystemBars()
+            var touches by remember { mutableIntStateOf(0) }
+            // Shown through an accessibility service (a screen reader, Switch Access, Voice Access):
+            // they stay until hidden the same way.
+            var heldOpen by remember { mutableStateOf(false) }
+            val readerOn = touchExplorationOn()
+            val shownFor = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
+                CONTROLS_SHOWN_MS, containsIcons = true, containsText = true, containsControls = true,
+            ) ?: CONTROLS_SHOWN_MS
+            // They go a while after they were shown or last touched; they stay while the audio outputs are
+            // open, and while a screen reader is on or a service showed them: moving through them that way
+            // is no touch, and they would go from under its focus. The screen's own action hides them then.
+            LaunchedEffect(controlsShown, touches, choosingOutput, shownFor, readerOn, heldOpen) {
+                if (controlsShown && !choosingOutput && !readerOn && !heldOpen) {
+                    delay(shownFor)
+                    controlsShown = false
                 }
-                val name = if (call.isGroup) call.title else peer?.displayName?.takeIf { it.isNotBlank() } ?: call.title
-                Text(name, style = MaterialTheme.typography.headlineSmall, color = colors.textPrimary)
-                if (call.isGroup && peer != null) {
-                    Text("with ${peer.displayName}", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+            }
+            // A new problem line brings them up, so it is seen.
+            var problemsSeen by remember { mutableStateOf(problems) }
+            LaunchedEffect(problems) {
+                if (problems.any { it !in problemsSeen }) {
+                    controlsShown = true
+                    touches++
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(line, style = MaterialTheme.typography.bodyLarge, color = colors.textSecondary)
+                problemsSeen = problems
             }
-            val lines = buildList {
-                if (cantHear) add("Can't hear them" to colors.amber)
-                audioProblem?.takeIf { !ended }?.let { add(it to colors.amber) }
-                if (camera && cameraFailed && !ended) add("The camera could not be used" to colors.amber)
-                if (!staged && peer?.audio == false && !ended) add("Their microphone is off" to colors.textSecondary)
-                sessionNotice?.takeIf { !ended }?.let { add(it to colors.textSecondary) }
-                notice?.let { add(it to colors.textSecondary) }
+            FullScreenShare(
+                call, fullScreenSharer, participants, videos, onPick = { pickedScreen = it },
+                controlsShown = controlsShown,
+                onTap = { assisted ->
+                    controlsShown = !controlsShown
+                    heldOpen = assisted && controlsShown
+                },
+                onTouch = { touches++ },
+                top = {
+                    Text(call.title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(line, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+                    NoticeLines(lines)
+                },
+                bottom = {
+                    Spacer(Modifier.height(12.dp))
+                    CallButtons(call, mic, camera, hasCamera, output, canChooseOutput = outputs.size > 1, onCamera = { toggleCamera() }, onChooseOutput = { choosingOutput = true })
+                    Spacer(Modifier.height(12.dp))
+                },
+            )
+        } else {
+            if (remoteShown) {
+                VideoView(remote, egl = call.engine, mirror = false, fill = true, overlay = false, modifier = Modifier.fillMaxSize())
             }
-            for ((text, ink) in lines) {
-                Spacer(Modifier.height(4.dp))
-                Text(text, style = MaterialTheme.typography.bodyMedium, color = ink, textAlign = TextAlign.Center)
-            }
-            if (staged) {
-                Spacer(Modifier.height(8.dp))
-                val s = sharer
-                if (s != null) {
-                    ScreenStage(call, s, participants, videos, compact, onPick = { pickedScreen = it }, modifier = Modifier.weight(1f).fillMaxWidth())
+            Column(
+                Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (staged) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(call.title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, maxLines = 1)
+                    Text(line, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+                    Spacer(Modifier.height(8.dp))
                 } else {
-                    PeopleGrid(call, participants, videos, Modifier.weight(1f).fillMaxWidth())
-                }
-                Spacer(Modifier.height(12.dp))
-            } else {
-                Spacer(Modifier.weight(1f))
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                RoundButton(
-                    if (mic) Icons.Filled.Mic else Icons.Filled.MicOff, if (mic) "Mute" else "Unmute",
-                    fill = if (mic) colors.bgSecondary else colors.textPrimary, iconTint = if (mic) colors.textPrimary else colors.bgPrimary,
-                ) { calls.setMicrophone(!mic) }
-                if (hasCamera) {
-                    RoundButton(
-                        if (camera) Icons.Filled.Videocam else Icons.Filled.VideocamOff, if (camera) "Camera off" else "Camera on",
-                        fill = if (camera) colors.textPrimary else colors.bgSecondary, iconTint = if (camera) colors.bgPrimary else colors.textPrimary,
-                    ) {
+                    Spacer(Modifier.height(if (remoteShown || compact) 16.dp else 72.dp))
+                    if (!remoteShown) {
                         when {
-                            camera -> calls.setCamera(false)
-                            CallActivity.granted(context, Manifest.permission.CAMERA) -> calls.setCamera(true)
-                            else -> cameraPermission.launch(Manifest.permission.CAMERA)
+                            peer != null && call.isGroup -> PersonPicture(call, peer, size = if (compact) 72 else 120)
+                            call.isGroup -> Avatar(
+                                call.account.client.roomAvatarUrl(call.token, call.account.rooms.room(call.token)?.avatarVersion.orEmpty(), !colors.isLight),
+                                call.account.client.authorizationHeader,
+                                call.title,
+                                size = if (compact) 72.dp else 120.dp,
+                            )
+                            else -> Avatar(
+                                call.account.client.userAvatarUrl(call.peerUserId.orEmpty(), 256),
+                                call.account.client.authorizationHeader,
+                                call.title,
+                                size = if (compact) 72.dp else 120.dp,
+                            )
                         }
+                        Spacer(Modifier.height(if (compact) 8.dp else 20.dp))
                     }
+                    val name = if (call.isGroup) call.title else peer?.displayName?.takeIf { it.isNotBlank() } ?: call.title
+                    Text(name, style = MaterialTheme.typography.headlineSmall, color = colors.textPrimary)
+                    if (call.isGroup && peer != null) {
+                        Text("with ${peer.displayName}", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(line, style = MaterialTheme.typography.bodyLarge, color = colors.textSecondary)
                 }
-                if (camera) RoundButton(Icons.Filled.Cameraswitch, "Switch camera", colors.bgSecondary) { call.engine.switchCamera() }
-                if (outputs.size > 1) RoundButton(outputIcon(output), "Audio output", colors.bgSecondary) { choosingOutput = true }
-                RoundButton(Icons.Filled.CallEnd, if (call.isGroup) "Leave" else "Hang up", colors.danger, size = 64) { calls.hangUp() }
+                NoticeLines(lines)
+                if (staged) {
+                    Spacer(Modifier.height(8.dp))
+                    val s = sharer
+                    if (s != null) {
+                        ScreenStage(call, s, participants, videos, onPick = { pickedScreen = it }, modifier = Modifier.weight(1f).fillMaxWidth())
+                    } else {
+                        PeopleGrid(call, participants, videos, Modifier.weight(1f).fillMaxWidth())
+                    }
+                    Spacer(Modifier.height(12.dp))
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                CallButtons(call, mic, camera, hasCamera, output, canChooseOutput = outputs.size > 1, onCamera = { toggleCamera() }, onChooseOutput = { choosingOutput = true })
+                Spacer(Modifier.height(if (compact) 12.dp else 32.dp))
             }
-            Spacer(Modifier.height(if (compact) 12.dp else 32.dp))
         }
-        if (previewShown) {
+        // Over a full-window share only together with the controls: it would cover the screen.
+        if (previewShown && (fullScreenSharer == null || controlsShown)) {
             VideoView(
                 call.engine.localVideo, egl = call.engine, mirror = front, fill = true, overlay = true,
-                modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp).width(96.dp).height(128.dp)
+                modifier = Modifier.align(Alignment.TopEnd)
+                    .then(if (fullScreenSharer != null) Modifier.safeDrawingPadding() else Modifier.statusBarsPadding())
+                    .padding(16.dp).width(96.dp).height(128.dp)
                     .clip(RoundedCornerShape(12.dp)),
             )
         }
@@ -566,6 +620,47 @@ private fun outputName(o: AudioOutput): String = when (o.kind) {
 
 // ---------------------------------------------------------------- parts
 
+/** The call's round buttons: microphone, camera, switch camera, audio output, hang up. */
+@Composable
+private fun CallButtons(
+    call: CallController.ActiveCall,
+    mic: Boolean,
+    camera: Boolean,
+    hasCamera: Boolean,
+    output: AudioOutput?,
+    canChooseOutput: Boolean,
+    onCamera: () -> Unit,
+    onChooseOutput: () -> Unit,
+) {
+    val calls = LocalContext.current.appContainer.calls
+    val colors = TalqTheme.colors
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+        RoundButton(
+            if (mic) Icons.Filled.Mic else Icons.Filled.MicOff, if (mic) "Mute" else "Unmute",
+            fill = if (mic) colors.bgSecondary else colors.textPrimary, iconTint = if (mic) colors.textPrimary else colors.bgPrimary,
+        ) { calls.setMicrophone(!mic) }
+        if (hasCamera) {
+            RoundButton(
+                if (camera) Icons.Filled.Videocam else Icons.Filled.VideocamOff, if (camera) "Camera off" else "Camera on",
+                fill = if (camera) colors.textPrimary else colors.bgSecondary, iconTint = if (camera) colors.bgPrimary else colors.textPrimary,
+                onClick = onCamera,
+            )
+        }
+        if (camera) RoundButton(Icons.Filled.Cameraswitch, "Switch camera", colors.bgSecondary) { call.engine.switchCamera() }
+        if (canChooseOutput) RoundButton(outputIcon(output), "Audio output", colors.bgSecondary, onClick = onChooseOutput)
+        RoundButton(Icons.Filled.CallEnd, if (call.isGroup) "Leave" else "Hang up", colors.danger, size = 64) { calls.hangUp() }
+    }
+}
+
+/** The lines under the call's state, each in its own colour. */
+@Composable
+private fun NoticeLines(lines: List<Pair<String, Color>>) {
+    for ((text, ink) in lines) {
+        Spacer(Modifier.height(4.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = ink, textAlign = TextAlign.Center)
+    }
+}
+
 @Composable
 private fun landscape(): Boolean = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
@@ -604,6 +699,48 @@ private fun KeepScreenOn() {
 }
 
 /**
+ * Hides the status and navigation bars while shown (a swipe from an edge brings them back for a
+ * moment) and shows them again when it leaves.
+ */
+@Composable
+private fun HiddenSystemBars() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = view.context.findActivity()?.window ?: return@DisposableEffect onDispose {}
+        val bars = WindowCompat.getInsetsController(window, view)
+        val behavior = bars.systemBarsBehavior
+        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            bars.show(WindowInsetsCompat.Type.systemBars())
+            bars.systemBarsBehavior = behavior
+        }
+    }
+}
+
+/** Whether touch exploration (a screen reader such as TalkBack) is on; follows it being turned on or off. */
+@Composable
+private fun touchExplorationOn(): Boolean {
+    val context = LocalContext.current
+    val manager = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+    var on by remember(manager) { mutableStateOf(manager?.isTouchExplorationEnabled == true) }
+    DisposableEffect(manager) {
+        if (manager == null) return@DisposableEffect onDispose {}
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { on = it }
+        manager.addTouchExplorationStateChangeListener(listener)
+        on = manager.isTouchExplorationEnabled
+        onDispose { manager.removeTouchExplorationStateChangeListener(listener) }
+    }
+    return on
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/**
  * A libwebrtc video track in a SurfaceView. [overlay] puts it above another video view (the
  * own preview over the other person's picture). The engine disposes a track only a moment
  * after it stops offering it, so this view lets go of it first.
@@ -637,6 +774,9 @@ private fun VideoView(track: VideoTrack?, egl: WebRtcEngine, mirror: Boolean, fi
 private const val ENDED_SHOWN_MS = 2_000L
 private const val SETTINGS_SHOWN_MS = 6_000L
 private const val NOTHING_ARRIVES_MS = 5_000L
+
+/** How long the controls over a full-window share stay up after they were shown or last touched. */
+private const val CONTROLS_SHOWN_MS = 4_000L
 
 /** Answered, their media not offered yet: a desktop callee needs 3-4 s to publish (measured 2026-11-28). */
 private const val NOTHING_OFFERED_MS = 12_000L

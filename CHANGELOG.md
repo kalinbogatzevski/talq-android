@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.2
+
+- **A shared screen fills the phone turned sideways**: in a call where someone shares their screen, turning the
+  phone sideways now shows the screen over the whole display, without the status bar. Tap it to show the call's
+  name, the people and the buttons for a few seconds; tap again to hide them. Pinch to zoom works as before.
+- **Starting a group call puts you in it at once**: no ringing tone while you wait for the others to join.
+- **Cameras under a shared screen**: the people under a shared screen show their cameras (small) instead of
+  their pictures, when the camera is on.
+- **Shared screens from TalQ for desktop show on the phone again** (with TalQ for desktop 1.0.6 or later).
+
 ## 0.13.1
 
 - **Which app sent a message**: touch and hold a message, and under its text the menu says which app sent it,

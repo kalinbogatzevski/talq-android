@@ -1,0 +1,1 @@
+0.13.2: Turn the phone sideways and a shared screen fills it; cameras show next to a shared screen; starting a group call puts you in it at once; shared screens from TalQ for desktop show again (with desktop 1.0.6).

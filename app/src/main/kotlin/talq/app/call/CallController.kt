@@ -516,9 +516,10 @@ class CallController(context: Context, private val container: AppContainer) {
                 }
             }
         })
-        // The caller hears ringing until someone joins: one-to-one calls placed here, and group
-        // calls started here (joining a call that runs already rings nothing).
-        val withRingback = !r.incoming && (oneToOne || !room.hasCall)
+        // The caller hears ringing until the other person answers: one-to-one calls placed here
+        // only. Starting a group call puts the caller in the call at once, as other meeting apps
+        // do: no ringing, "Waiting for others" until someone joins.
+        val withRingback = !r.incoming && oneToOne
         // start()/answer() return once set up; the call goes on in the session.
         callScope.launch { if (r.incoming) session.answer(r.video) else session.start(r.video) }
         // The signaling client lives until the session has left everything.

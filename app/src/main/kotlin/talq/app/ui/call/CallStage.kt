@@ -7,6 +7,7 @@ import android.view.TextureView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -43,6 +46,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,9 +54,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -76,7 +91,8 @@ import java.util.concurrent.TimeUnit
 /*
  * The call screen's middle when more than one other person is in the call, or someone shares a
  * screen: tiles by count (2 stacked, 3-4 in two columns, 5 and more in a scrolling grid of two
- * columns), and a shared screen on top with the people as a strip under it. Tiles and the screen
+ * columns), and a shared screen on top with the people as a strip under it (in landscape the
+ * screen fills the whole window and the rest comes over it on a tap). Tiles and the screen
  * are drawn on TextureViews (libwebrtc's EglRenderer): unlike a SurfaceView they clip, scroll and
  * scale with the rest of the screen. Each camera tile asks for the simulcast layer its height
  * deserves (`substreamFor`); a tile that leaves the screen, and every camera while a screen is
@@ -193,8 +209,8 @@ private fun NameLabel(p: CallParticipant, modifier: Modifier) {
 
 /**
  * A shared screen on top, the people as a strip of small pictures under it. Pinch to zoom (up to
- * 4x) and drag; a double tap goes back to the whole screen. [landscape]: the screen alone, a tap
- * shows the strip. Several shares at once: chips above switch between them.
+ * 4x) and drag; a double tap goes back to the whole screen. Several shares at once: chips above
+ * switch between them. In landscape the call screen shows [FullScreenShare] instead.
  */
 @Composable
 fun ScreenStage(
@@ -202,83 +218,236 @@ fun ScreenStage(
     sharer: CallParticipant,
     participants: List<CallParticipant>,
     videos: Map<SubscriberKey, VideoTrack>,
-    landscape: Boolean,
     onPick: (String) -> Unit,
     modifier: Modifier,
 ) {
     val colors = TalqTheme.colors
     val track = videos[SubscriberKey(sharer.sid, StreamKind.Screen)]
-    var stripShown by remember { mutableStateOf(!landscape) }
-    // Every camera at its lowest while a screen is shown: the strip shows pictures, not video.
-    LaunchedEffect(participants.map { it.sid }) {
-        for (p in participants) call.session.setSubstream(p.sid, 0)
-    }
+    LowestCameras(call, participants)
     Column(modifier) {
-        val sharers = participants.filter { it.sharing }
-        if (sharers.size > 1) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (s in sharers) {
-                    FilterChip(
-                        selected = s.sid == sharer.sid,
-                        onClick = { onPick(s.sid) },
-                        label = { Text(s.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.ScreenShare, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    )
-                }
-            }
-        }
+        SharerChips(sharer, participants, onPick, Modifier.padding(bottom = 4.dp))
         Box(
             Modifier.weight(1f).fillMaxWidth().clipToBounds().background(colors.bgPrimary),
             contentAlignment = Alignment.Center,
         ) {
-            if (track != null) ZoomableScreen(track, call.engine.eglBase, onTap = { if (landscape) stripShown = !stripShown })
-            Text(
-                "${sharer.displayName}'s screen",
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.textSecondary,
-                modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
-                    .clip(RoundedCornerShape(8.dp)).background(colors.bgPrimary.copy(alpha = 0.72f)).padding(horizontal = 8.dp, vertical = 3.dp),
+            if (track != null) ZoomableScreen(track, call.engine.eglBase)
+            ScreenLabel(sharer, Modifier.align(Alignment.TopStart).padding(8.dp))
+        }
+        PeopleStrip(call, participants, videos, Modifier.padding(top = 8.dp))
+    }
+}
+
+/**
+ * A shared screen over the whole window (landscape): fitted, with the zoom, drag and double tap
+ * of [ScreenStage]. A tap shows or hides the call's controls over it on a scrim: [top] (the
+ * call's name, state and notices) with the sharer chips (or whose screen it is), the people strip
+ * and [bottom] (the call's buttons). [onTap] shows or hides them: on a tap, on Enter, Space or a
+ * D-pad centre while the screen has the keyboard focus, and with `assisted` true when an
+ * accessibility service asked for it (the screen's click action). [onTouch] hears every press and
+ * key anywhere on it, also on the controls, without taking it.
+ */
+@Composable
+fun FullScreenShare(
+    call: CallController.ActiveCall,
+    sharer: CallParticipant,
+    participants: List<CallParticipant>,
+    videos: Map<SubscriberKey, VideoTrack>,
+    onPick: (String) -> Unit,
+    controlsShown: Boolean,
+    onTap: (assisted: Boolean) -> Unit,
+    onTouch: () -> Unit,
+    top: @Composable ColumnScope.() -> Unit,
+    bottom: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = TalqTheme.colors
+    val track = videos[SubscriberKey(sharer.sid, StreamKind.Screen)]
+    val touch by rememberUpdatedState(onTouch)
+    LowestCameras(call, participants)
+    Box(
+        Modifier.fillMaxSize().background(colors.bgPrimary).pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) touch()
+                }
+            }
+        }.onPreviewKeyEvent {
+            if (it.type == KeyEventType.KeyDown) touch()
+            false
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (track != null) {
+            ZoomableScreen(
+                track, call.engine.eglBase, onTap = { onTap(false) },
+                modifier = Modifier.semantics {
+                    contentDescription = "${sharer.displayName}'s screen"
+                    onClick(label = if (controlsShown) "Hide call controls" else "Show call controls") {
+                        onTap(true)
+                        true
+                    }
+                }.onKeyEvent {
+                    // Not clickable(): that would take the taps the zoom's own detector handles.
+                    val activates = it.key == Key.Enter || it.key == Key.NumPadEnter ||
+                        it.key == Key.Spacebar || it.key == Key.DirectionCenter
+                    if (activates && it.type == KeyEventType.KeyUp) onTap(false)
+                    activates
+                }.focusable(),
             )
         }
-        if (!landscape || stripShown) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                for (p in participants) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(64.dp)) {
-                        Box(
-                            Modifier.size(52.dp).clip(RoundedCornerShape(26.dp))
-                                .then(if (p.speaking) Modifier.border(3.dp, colors.amber, RoundedCornerShape(26.dp)) else Modifier),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            PersonPicture(call, p, size = 48)
-                            if (!p.audio) {
-                                Icon(
-                                    Icons.Filled.MicOff, contentDescription = "Microphone off", tint = colors.danger,
-                                    modifier = Modifier.align(Alignment.BottomEnd).size(16.dp).clip(RoundedCornerShape(8.dp)).background(colors.bgPrimary),
-                                )
-                            }
-                        }
-                        Text(p.displayName, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+        val featured = featuredCamera(participants, videos)
+        if (!controlsShown) {
+            // As in other meeting apps: with the controls hidden, the person speaking (else the
+            // first camera that is on) floats small in a corner over the shared screen. It takes
+            // no touches: a tap or a pinch on it reaches the screen under it.
+            featured?.let { (person, camera) ->
+                val shape = RoundedCornerShape(10.dp)
+                Box(
+                    Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(12.dp)
+                        .size(160.dp, 90.dp).clip(shape).background(colors.bgSecondary)
+                        .then(if (person.speaking) Modifier.border(3.dp, colors.amber, shape) else Modifier),
+                ) {
+                    VideoTexture(camera, call.engine.eglBase, fill = true, modifier = Modifier.fillMaxSize())
+                    Text(
+                        person.displayName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)
+                            .clip(RoundedCornerShape(6.dp)).background(colors.bgPrimary.copy(alpha = 0.72f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
+        if (controlsShown) {
+            // Nothing here handles touches but the controls themselves: a tap or a pinch
+            // anywhere else reaches the screen under the scrim.
+            Box(Modifier.fillMaxSize().background(colors.bgPrimary.copy(alpha = SCRIM_ALPHA)).safeDrawingPadding().padding(horizontal = 24.dp)) {
+                Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    top()
+                    Spacer(Modifier.height(8.dp))
+                    if (participants.count { it.sharing } > 1) SharerChips(sharer, participants, onPick) else ScreenLabel(sharer, Modifier)
+                }
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    PeopleStrip(call, participants, videos)
+                    bottom()
                 }
             }
         }
     }
 }
 
-/** A screen fitted into the space (its own aspect ratio), with pinch to zoom, drag and double tap. */
+/**
+ * The camera to float over a full-window share: whoever speaks now, else whoever spoke last, else
+ * the first person whose camera is on; null when no camera is on.
+ */
 @Composable
-private fun ZoomableScreen(track: VideoTrack, egl: EglBase, onTap: () -> Unit) {
+private fun featuredCamera(participants: List<CallParticipant>, videos: Map<SubscriberKey, VideoTrack>): Pair<CallParticipant, VideoTrack>? {
+    val withCamera = participants.mapNotNull { p -> videos[SubscriberKey(p.sid, StreamKind.Camera)]?.takeIf { p.video }?.let { p to it } }
+    val speaking = withCamera.firstOrNull { it.first.speaking }?.first?.sid
+    var lastSpeaker by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(speaking) { if (speaking != null) lastSpeaker = speaking }
+    return withCamera.firstOrNull { it.first.sid == (speaking ?: lastSpeaker) } ?: withCamera.firstOrNull()
+}
+
+/** Every camera at its lowest while a screen is shown: the strip and the corner show them small. */
+@Composable
+private fun LowestCameras(call: CallController.ActiveCall, participants: List<CallParticipant>) {
+    LaunchedEffect(participants.map { it.sid }) {
+        for (p in participants) call.session.setSubstream(p.sid, 0)
+    }
+}
+
+/** One chip per person sharing a screen, to pick which one is shown; nothing when only one shares. */
+@Composable
+private fun SharerChips(sharer: CallParticipant, participants: List<CallParticipant>, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
+    val sharers = participants.filter { it.sharing }
+    if (sharers.size < 2) return
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).then(modifier), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (s in sharers) {
+            FilterChip(
+                selected = s.sid == sharer.sid,
+                onClick = { onPick(s.sid) },
+                label = { Text(s.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.ScreenShare, contentDescription = null, modifier = Modifier.size(16.dp)) },
+            )
+        }
+    }
+}
+
+/** "Name's screen", on a small dark label. */
+@Composable
+private fun ScreenLabel(sharer: CallParticipant, modifier: Modifier) {
+    val colors = TalqTheme.colors
+    Text(
+        "${sharer.displayName}'s screen",
+        style = MaterialTheme.typography.labelMedium,
+        color = colors.textSecondary,
+        modifier = modifier.clip(RoundedCornerShape(8.dp)).background(colors.bgPrimary.copy(alpha = 0.72f)).padding(horizontal = 8.dp, vertical = 3.dp),
+    )
+}
+
+/**
+ * Everyone else as a scrolling row with names, a frame while they speak: a person whose camera is
+ * on shows it, small (the lowest layer, see [LowestCameras]); anyone else shows their picture.
+ */
+@Composable
+private fun PeopleStrip(
+    call: CallController.ActiveCall,
+    participants: List<CallParticipant>,
+    videos: Map<SubscriberKey, VideoTrack>,
+    modifier: Modifier = Modifier,
+) {
+    val colors = TalqTheme.colors
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).then(modifier),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        for (p in participants) {
+            val camera = videos[SubscriberKey(p.sid, StreamKind.Camera)]?.takeIf { p.video }
+            val shape = if (camera != null) RoundedCornerShape(10.dp) else RoundedCornerShape(26.dp)
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(if (camera != null) 128.dp else 64.dp)) {
+                Box(
+                    (if (camera != null) Modifier.size(128.dp, 72.dp) else Modifier.size(52.dp)).clip(shape)
+                        .background(colors.bgSecondary)
+                        .then(if (p.speaking) Modifier.border(3.dp, colors.amber, shape) else Modifier),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (camera != null) {
+                        VideoTexture(camera, call.engine.eglBase, fill = true, modifier = Modifier.fillMaxSize())
+                    } else {
+                        PersonPicture(call, p, size = 48)
+                    }
+                    if (!p.audio) {
+                        Icon(
+                            Icons.Filled.MicOff, contentDescription = "Microphone off", tint = colors.danger,
+                            modifier = Modifier.align(Alignment.BottomEnd).size(16.dp).clip(RoundedCornerShape(8.dp)).background(colors.bgPrimary),
+                        )
+                    }
+                }
+                Text(p.displayName, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/**
+ * A screen fitted into the space (its own aspect ratio), with pinch to zoom, drag and double tap.
+ * [onTap]: a single tap ([modifier] can describe it for accessibility services).
+ */
+@Composable
+private fun ZoomableScreen(track: VideoTrack, egl: EglBase, modifier: Modifier = Modifier, onTap: () -> Unit = {}) {
+    val tap by rememberUpdatedState(onTap)
     var aspect by remember(track) { mutableFloatStateOf(16f / 9f) }
     var scale by remember(track) { mutableFloatStateOf(1f) }
     var offset by remember(track) { mutableStateOf(Offset.Zero) }
     BoxWithConstraints(
-        Modifier.fillMaxSize()
+        modifier.fillMaxSize()
             .pointerInput(track) {
                 detectTapGestures(
-                    onTap = { onTap() },
+                    onTap = { tap() },
                     onDoubleTap = {
                         scale = 1f
                         offset = Offset.Zero
@@ -391,3 +560,6 @@ class VideoTextureView(context: Context, shared: EglBase.Context, private val fi
 }
 
 private const val MAX_ZOOM = 4f
+
+/** How much the controls over a full-window share darken it. */
+private const val SCRIM_ALPHA = 0.6f
