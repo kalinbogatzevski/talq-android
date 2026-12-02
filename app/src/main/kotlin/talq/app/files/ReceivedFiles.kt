@@ -2,6 +2,7 @@ package talq.app.files
 
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
+import android.content.ContentUris
 import android.content.ClipData
 import android.content.ComponentName
 import android.content.ContentValues
@@ -235,18 +236,42 @@ class ReceivedFiles(
         }
     }
 
-    /** This app already put a file of [local]'s name and size into Downloads (it sees only its own). */
+    /**
+     * A copy of exactly [local] is already in Downloads: same name, same size AND the same bytes
+     * (SHA-256). Name and size alone are not enough for an app someone is about to install: another
+     * APK of the same name and size, sent earlier, would be installed in its place. Only entries this
+     * app put there are visible to it; reading them back is cheap next to a download.
+     */
     @RequiresApi(Build.VERSION_CODES.Q)
     private suspend fun inDownloads(local: File): Boolean = withContext(Dispatchers.IO) {
         runCatching {
+            val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val ids = ArrayList<Long>()
             context.contentResolver.query(
-                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                collection,
                 arrayOf(MediaStore.MediaColumns._ID),
                 "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.SIZE} = ? AND ${MediaStore.MediaColumns.IS_PENDING} = 0",
                 arrayOf(local.name, local.length().toString()),
                 null,
-            )?.use { it.moveToFirst() } ?: false
+            )?.use { c -> while (c.moveToNext()) ids += c.getLong(0) }
+            if (ids.isEmpty()) return@runCatching false
+            val want = local.inputStream().use { sha256(it) }
+            ids.any { id ->
+                context.contentResolver.openInputStream(ContentUris.withAppendedId(collection, id))
+                    ?.use { sha256(it).contentEquals(want) } ?: false
+            }
         }.getOrDefault(false)
+    }
+
+    private fun sha256(input: java.io.InputStream): ByteArray {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            digest.update(buffer, 0, n)
+        }
+        return digest.digest()
     }
 
     private fun send(file: RichObject, local: File) {

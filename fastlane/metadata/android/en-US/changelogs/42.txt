@@ -1,0 +1,1 @@
+0.13.6: "Next: <topic>" now stays above the message box until you tap it or close it with its x, instead of coming and going as you scroll. Tapping the same APK again reuses the copy in Downloads only when its contents are identical.

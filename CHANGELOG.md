@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.6
+
+- **"Next: <topic>" stays until you use it**: the shortcut to the next topic with unread messages no longer comes and
+  goes as you scroll. It stays above the message box until you tap it or close it with its x; after closing it, it
+  comes back when something new arrives in another topic.
+- **Installing an APK from a chat checks the copy in Downloads**: tapping the same APK again reuses the copy already in
+  Downloads only when it has exactly the same contents, never just the same name and size.
+
 ## 0.13.5
 
 - **Tapping an app (APK) sent in a chat**: TalQ puts it in Downloads and opens the Downloads list, so one more tap

@@ -2,6 +2,7 @@ package talq.app.ui.room
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
@@ -62,13 +64,17 @@ import talq.core.repo.OutboxStatus
 private const val MAX_TITLE = 200
 
 /**
- * "Next: <topic> (n) ->": the shortcut to the next tab with something unread, shown above the
- * composer while the user is at the bottom of the open tab.
+ * "Next: <topic> (n) ->  x": the shortcut to the next tab with something unread, shown above the
+ * composer until it is tapped ([onClick]) or closed with its x ([onClose]).
  */
 @Composable
-fun NextUnreadPill(chip: StripChip, onClick: () -> Unit) {
+fun NextUnreadPill(chip: StripChip, onClick: () -> Unit, onClose: () -> Unit) {
     val colors = TalqTheme.colors
-    Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp), contentAlignment = Alignment.CenterEnd) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Row(
             modifier = Modifier
                 .clip(CircleShape)
@@ -92,6 +98,16 @@ fun NextUnreadPill(chip: StripChip, onClick: () -> Unit) {
             }
             Spacer(Modifier.width(6.dp))
             Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = colors.accentSoftInk, modifier = Modifier.size(16.dp))
+        }
+        Spacer(Modifier.width(4.dp))
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(colors.accentSoft)
+                .clickable(role = Role.Button, onClickLabel = "Hide", onClick = onClose)
+                .padding(8.dp),
+        ) {
+            Icon(Icons.Filled.Close, contentDescription = "Hide the next unread topic", tint = colors.accentSoftInk, modifier = Modifier.size(16.dp))
         }
     }
 }

@@ -423,6 +423,19 @@ fun RoomHostScreen(
         val at = chips.indexOfFirst { it.tab == shown }
         if (at < 0) null else (chips.drop(at + 1) + chips.take(at)).firstOrNull { it.unread.any && (!it.muted || it.unread.direct) }
     }
+    // The pill stays until it is tapped or closed with its X, wherever the chat is scrolled: it used to
+    // show only at the very bottom of the open tab, so it came and went while reading. A close holds
+    // until something new arrives in another tab: the unread total of the other tabs (the ones the pill
+    // can lead to) rises above what it was at the close. Reading elsewhere lowers that mark with it.
+    val otherUnread = remember(chips, shown) {
+        chips.filter { it.tab != shown && it.unread.any && (!it.muted || it.unread.direct) }
+            .sumOf { it.unread.count.coerceAtLeast(1) }
+    }
+    var nextClosedAt by rememberSaveable(token) { mutableStateOf(-1) }
+    LaunchedEffect(otherUnread) {
+        if (nextClosedAt >= 0 && otherUnread < nextClosedAt) nextClosedAt = otherUnread
+    }
+    val nextShown = nextUnread != null && (nextClosedAt < 0 || otherUnread > nextClosedAt)
 
     val scope = rememberCoroutineScope()
     // "@" suggestions in a draft topic's box (a tab's own box has its view model's).
@@ -784,9 +797,13 @@ fun RoomHostScreen(
                             // whole chat shows it by itself).
                             alsoUnsent = if (shown != RoomTab.General) emptyList()
                             else whole.outbox.filter { it.threadId == 0L && it.threadTitle.isNotEmpty() },
-                            aboveComposer = { atBottom ->
-                                if (atBottom && hasTopics && nextUnread != null) {
-                                    NextUnreadPill(nextUnread) { vm.select(nextUnread.tab) }
+                            aboveComposer = { _ ->
+                                if (hasTopics && nextShown && nextUnread != null) {
+                                    NextUnreadPill(
+                                        nextUnread,
+                                        onClick = { vm.select(nextUnread.tab) },
+                                        onClose = { nextClosedAt = otherUnread },
+                                    )
                                 }
                                 if (direct == null) TypingLine(typists)
                             },
