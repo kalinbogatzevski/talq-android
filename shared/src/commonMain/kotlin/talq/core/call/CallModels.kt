@@ -71,6 +71,9 @@ data class SubscriberKey(val sid: String, val kind: StreamKind)
  * Someone else in the call, as the call screen shows them. [audio] / [video] = what they send (their
  * flags, mute messages and data-channel status); [camera] / [screen] = the state of what we receive
  * from them ([MediaConnection.New] while there is nothing); [sharing] = they share a screen now.
+ * [peer] = a one-to-one call's other person, the session its rules follow; every other session in a
+ * one-to-one call is another device (theirs or this user's own) and never stands for them. Always
+ * false in a group call.
  */
 data class CallParticipant(
     val sid: String,
@@ -82,6 +85,7 @@ data class CallParticipant(
     val camera: MediaConnection,
     val sharing: Boolean,
     val screen: MediaConnection,
+    val peer: Boolean = false,
 )
 
 /** A status message one person's client sent on its data channel (audioOn, speaking, ...). */

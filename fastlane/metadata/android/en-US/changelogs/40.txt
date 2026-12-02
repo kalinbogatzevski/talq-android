@@ -1,0 +1,1 @@
+0.13.4: In a call between two people, every device shows: the other person's computer and phone, and your own other devices (camera only, no sound). Switching between speaker and earpiece no longer unmutes your microphone. A shared screen the phone cannot show is no longer asked for every 10 seconds.

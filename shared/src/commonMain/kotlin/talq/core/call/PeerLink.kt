@@ -5,8 +5,8 @@ import kotlinx.serialization.json.JsonObject
 
 /**
  * Someone else in the call, as [CallSession]'s loop keeps them: owned by the loop only (no locks).
- * One per signaling session. A one-to-one call holds at most one (the adopted peer); a group call
- * one per person in the call.
+ * One per signaling session in the call: in a group call one per person, in a one-to-one call the
+ * adopted peer plus any other device in the call (of either person).
  */
 internal class PeerLink(val sid: String) {
     var userId: String = ""
@@ -36,6 +36,20 @@ internal class PeerLink(val sid: String) {
     /** Subscribers rebuilt for this person so far (each failure asks again, 8 times at most). */
     var rebuilds: Int = 0
 
+    /** Their camera subscriber has connected at least once (kept across rebuilds and a lost session). */
+    var cameraArrived: Boolean = false
+
+    /**
+     * One-to-one: this session of the other person was passed over for another of theirs whose
+     * media came while this one's never had, although the server said it sends some (see
+     * CallSession.followMediaSender). It is not taken as the other person again, nor counted as a
+     * device they are on, until its own camera connects.
+     */
+    var passedOver: Boolean = false
+
+    /** This user's own other device: received, but its sound is not played (CallSession.silenceOwnDevices). */
+    var ownDevice: Boolean = false
+
     /** The media server's handle id (the offer's `sid`) per kind, while a subscriber is set up. */
     val handle: HashMap<StreamKind, String> = HashMap()
 
@@ -59,7 +73,7 @@ internal class PeerLink(val sid: String) {
         stallJobs.clear()
     }
 
-    fun participant(): CallParticipant = CallParticipant(
+    fun participant(peer: Boolean): CallParticipant = CallParticipant(
         sid = sid,
         userId = userId,
         displayName = name.ifEmpty { userId }.ifEmpty { "Guest" },
@@ -69,5 +83,6 @@ internal class PeerLink(val sid: String) {
         camera = state[StreamKind.Camera] ?: MediaConnection.New,
         sharing = sharing,
         screen = state[StreamKind.Screen] ?: MediaConnection.New,
+        peer = peer,
     )
 }

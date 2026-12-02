@@ -62,9 +62,15 @@ import kotlin.concurrent.Volatile
  *
  * One-to-one rules (only in [CallMode.OneToOne]): 60 s without the other person ends an outgoing
  * call; the other person's session leaving waits 28 s for them to come back; a hang-up hint ends
- * the call at once and one is sent on hanging up. Group rules: nobody else in the call for 60 s
- * ends it ([CallEndReason.Alone]); a moderator ending it for everyone ends it
- * ([CallEndReason.EndedForEveryone]); people come and go without ending anything.
+ * the call at once and one is sent on hanging up. These rules follow ONE session of the other
+ * person (the adopted peer). Every other session in the call (the other person's second device,
+ * this user's own other device) is received as in a group call, as TalQ desktop and the web client
+ * do, but it never counts as the other person: it neither answers the call nor ends it. The rules
+ * move to another session of theirs whose media comes while the adopted one's never has. In every
+ * call this user's own other devices are received without their sound (see silenceOwnDevices). Group
+ * rules: nobody else in the call for 60 s ends it ([CallEndReason.Alone]); a moderator ending it
+ * for everyone ends it ([CallEndReason.EndedForEveryone]); people come and go without ending
+ * anything.
  *
  * Every end (whoever ended it) leaves the call, the room and the conversation and closes the
  * signaling and the media; [hangUp] waits for that. Nothing logged carries an SDP, a ticket,
@@ -142,6 +148,7 @@ class CallSession(
         data object ReenteredRoom : Input
         data class JoinListed(val peers: List<CallPeer>) : Input
         data class OfferRetry(val sid: String, val generation: Int) : Input
+        data class ScreenRetry(val sid: String, val generation: Int) : Input
         data class Stall(val sid: String, val kind: StreamKind, val handle: String) : Input
         data class Substream(val sid: String, val substream: Int) : Input
         data class Peers(val peers: List<CallPeer>) : Input
@@ -171,6 +178,12 @@ class CallSession(
     @Volatile private var setupJob: Job? = null
     @Volatile private var hpb: HpbConnection? = null
     @Volatile private var iceServers: List<IceServer> = emptyList()
+
+    /**
+     * This user's id as the signaling server names a session's user: the hello's from the settings,
+     * then whatever our own roster row says ("" for a guest: then no session counts as our own).
+     */
+    @Volatile private var ownUser = ""
     @Volatile private var ncSession: String? = null
     @Volatile private var joinSent = false
     @Volatile private var joinJob: Job? = null
@@ -231,8 +244,11 @@ class CallSession(
     /** Our publisher was offered before the join was confirmed and has no answer yet. */
     private var earlyOffer = false
 
-    /** One-to-one: the adopted peer's session (at most one link there). */
-    private val peerSid: String? get() = if (oneToOne != null) links.keys.firstOrNull() else null
+    /**
+     * One-to-one: the adopted peer's session, the one the one-to-one rules follow. Not "the first
+     * link": another device in the call has a link too, and may have had it first.
+     */
+    private var peerSid: String? = null
 
     /** Calls: in a one-to-one call rings the other person and waits up to 60 s for them. */
     suspend fun start(video: Boolean) = begin(video, outgoing = true)
@@ -316,6 +332,7 @@ class CallSession(
                 return
             }
             iceServers = settings.iceServers
+            ownUser = settings.helloUserId
             // Not with the settings request: on a server session that is new, two requests at once
             // can end in two sessions, and the call must be joined in the conversation's.
             val entered = cs.async { client.joinRoomSession(token) }
@@ -367,10 +384,12 @@ class CallSession(
             Input.ReenteredRoom -> postJoin(lastJoinSilent)
             is Input.JoinListed -> joinListed(input.peers)
             is Input.OfferRetry -> offerRetry(input.sid, input.generation)
+            is Input.ScreenRetry -> screenRetry(input.sid, input.generation)
             is Input.Stall -> links[input.sid]?.let { l ->
                 // An offer whose media never connects (the backend may trickle no candidates at all).
                 if (l.handle[input.kind] == input.handle && l.state[input.kind] != MediaConnection.Connected) {
-                    resubscribe(l, input.kind, "receiving media did not connect")
+                    if (input.kind == StreamKind.Screen) screenStalled(l, input.handle)
+                    else resubscribe(l, input.kind, "receiving media did not connect")
                 }
             }
             is Input.Substream -> links[input.sid]?.let { l ->
@@ -480,7 +499,7 @@ class CallSession(
         // meanwhile went to that publisher directly (engine.setLocalAudio / setLocalVideo).
         if (pubSid == null) publish()
         for (l in links.values) requestCamera(l)
-        if (links.isEmpty() || links.values.any { waitingForMedia(it) }) startTimer(TimerKind.Poll, FIRST_POLL_MS)
+        if (pollWanted()) startTimer(TimerKind.Poll, FIRST_POLL_MS)
         // A group call: nobody else for a minute from the confirmed join (a slow join must not count).
         if (oneToOne == null && links.isEmpty()) startTimer(TimerKind.Alone, ALONE_MS)
         refreshState()
@@ -540,6 +559,12 @@ class CallSession(
         inCall[u.sessionId] = u.inCall
         val inTheCall = u.inCall and CallFlags.IN_CALL != 0
         if (u.sessionId == ownId) {
+            // Our own row names this user as the server names everyone's sessions: a device of ours
+            // listed before this row is silenced now.
+            if (u.userId.isNotEmpty() && u.userId != ownUser) {
+                ownUser = u.userId
+                silenceOwnDevices()
+            }
             if (u.permissions != 0) ownPermissions(PublishRights.of(u.permissions))
             if (joinSent && inTheCall) joinConfirmed("the signaling server lists us")
             else if (joined && !inTheCall) end(CallEndReason.Failed, "the server took this phone out of the call")
@@ -559,20 +584,31 @@ class CallSession(
         flagsChanged(link, u.inCall, known = true)
     }
 
-    /** Someone new in a group call (or the one-to-one peer adopted): a tile, our mute state, their media. */
+    /**
+     * Someone new in a group call, the one-to-one peer adopted (set [peerSid] first), or another
+     * device in a one-to-one call: a tile, our mute state, their media.
+     */
     private fun newLink(sid: String): PeerLink {
         val l = PeerLink(sid)
         l.number = ++linksMade
         l.userId = sessionUser[sid].orEmpty()
         l.name = sessionName[sid].orEmpty()
-        l.wantedSubstream = if (oneToOne != null) 2 else 1
+        val peer = oneToOne != null && sid == peerSid
+        l.wantedSubstream = if (peer) 2 else 1
         links[sid] = l
         cancelTimer(TimerKind.Alone)
-        cancelTimer(TimerKind.NoAnswer)
+        // Another device in a one-to-one call is no answer: only the other person ends the wait for them.
+        if (oneToOne == null || peer) cancelTimer(TimerKind.NoAnswer)
         // Their client learns what is off here from the flags and from these.
         if (!micOn) send(sid, "mute", signal(sid, "mute", "", payload = buildJsonObject { put("name", "audio") }))
         if (!camOn) send(sid, "mute", signal(sid, "mute", "", payload = buildJsonObject { put("name", "video") }))
-        log(if (oneToOne != null) "the other person is in the call" else "someone joined the call (${links.size} others)")
+        log(
+            when {
+                oneToOne == null -> "someone joined the call (${links.size} others)"
+                peer -> "the other person is in the call"
+                else -> "another device is in the call (${who(l)})"
+            },
+        )
         publishParticipants()
         // Answered: the state says so now (the ringing tone stops), not only once their media is offered.
         refreshState()
@@ -583,6 +619,9 @@ class CallSession(
     private fun dropLink(l: PeerLink, why: String) {
         log(why)
         l.cancelJobs()
+        // Leaving the call keeps the signaling session: a request still open to them must not take the
+        // first offer of their next share as its answer (and that share's fresh budget with it).
+        screenAsks.remove(l.sid)
         for (kind in l.handle.keys.toList()) engine.closeSubscriber(SubscriberKey(l.sid, kind))
         links.remove(l.sid)
         publishParticipants()
@@ -625,27 +664,55 @@ class CallSession(
     private fun waitingForMedia(l: PeerLink): Boolean =
         l.handle[StreamKind.Camera] == null && l.flags and (CallFlags.WITH_AUDIO or CallFlags.WITH_VIDEO) != 0
 
+    /** Nobody to be in the call with yet: one-to-one, the other person (another device does not count). */
+    private fun nobodyYet(): Boolean = if (oneToOne != null) peerSid == null else links.isEmpty()
+
+    /**
+     * `GET call/{token}` is polled while nobody is there or someone's media has not come. One-to-one it
+     * only ever finds the other person, so only they keep it going, not another device.
+     */
+    private fun pollWanted(): Boolean =
+        if (oneToOne != null) peerSid.let { it == null || links[it]?.let { l -> waitingForMedia(l) } == true }
+        else links.isEmpty() || links.values.any { waitingForMedia(it) }
+
     /**
      * The first full roster after a lost signaling session (this server sends everyone in the call
-     * with each update): people who went meanwhile sent no leave this session could see.
+     * with each update): people who went meanwhile sent no leave this session could see. The
+     * one-to-one peer goes by its own rules: moved to another session of theirs (followMovedPeer, run
+     * before this), or gone, which [peerLeft] handles as any leave.
      */
     private fun reconcileAfterReset(users: List<HpbUser>) {
         if (!reconcileRoster || !joined || users.isEmpty()) return
         reconcileRoster = false
         val present = users.filter { it.inCall and CallFlags.IN_CALL != 0 }.map { it.sessionId }.toSet()
-        for (l in links.values.toList()) if (l.sid !in present) dropLink(l, "someone left while the connection was lost")
+        for (l in links.values.toList()) if (l.sid != peerSid && l.sid !in present) dropLink(l, "someone left while the connection was lost")
+        // Their hang-up hint, their leave and their row all went to the lost session: not in this list
+        // means gone. Without this the link stayed, the call looked active (mediaUp only checks what we
+        // send) and their media was asked for 60 times from a session that no longer exists. peerLeft
+        // takes over another device of theirs still in the call, or waits the grace; a row only missing
+        // for a moment is adopted again by the next update, within that grace.
+        if (oneToOne != null) peerSid?.takeIf { it !in present }?.let { peerLeft("the other person left while the connection was lost") }
     }
 
     // ---------------------------------------------------------------- the one-to-one peer
 
     private fun oneToOneRow(u: HpbUser, inTheCall: Boolean) {
-        if (sessionUser[u.sessionId] != peerUserId) return
-        val peer = peerSid
-        when {
-            peer == null -> if (inTheCall && u.sessionId !in goneSessions) adopt(u.sessionId, u.inCall, known = true)
-            u.sessionId == peer -> if (inTheCall) links[peer]?.let { flagsChanged(it, u.inCall, known = true) }
+        if (sessionUser[u.sessionId] == peerUserId) {
+            val peer = peerSid
+            if (peer == null && inTheCall && mayAdopt(u.sessionId)) {
+                adopt(u.sessionId, u.inCall, known = true)
+                return
+            }
+            if (u.sessionId == peer) {
+                if (inTheCall) links[peer]?.let { flagsChanged(it, u.inCall, known = true) }
                 else peerLeft("the other person left the call")
+                return
+            }
         }
+        // Every other session in the call (the other person's second device, this user's own other
+        // device) is received as in a group call. Seen live: a phone that joined a one-to-one call
+        // late showed one of the other person's two devices and never asked for the rest.
+        groupRow(u, inTheCall)
     }
 
     /**
@@ -674,11 +741,13 @@ class CallSession(
             for (kind in l.handle.keys.toList()) engine.closeSubscriber(SubscriberKey(l.sid, kind))
         }
         links.remove(old)
+        screenAsks.remove(old)
+        peerSid = null
         peerGone = true
         startTimer(TimerKind.PeerGrace, PEER_GRACE_MS)
         // Already in the call on another session (a second device): take that one at once.
         val other = inCall.entries.firstOrNull { (sid, flags) ->
-            sid != old && sid !in goneSessions && sessionUser[sid] == peerUserId && flags and CallFlags.IN_CALL != 0
+            sid != old && mayAdopt(sid) && sessionUser[sid] == peerUserId && flags and CallFlags.IN_CALL != 0
         }
         if (other != null) {
             if (name.isNotEmpty()) sessionName.getOrPut(other.key) { name }
@@ -706,16 +775,21 @@ class CallSession(
         cancelTimer(TimerKind.JoinCheck)
         log("listed in the call; waiting for the signaling server")
         startTimer(TimerKind.JoinDeadline, LONG_JOIN_DEADLINE_MS)
-        if (links.isEmpty()) startTimer(TimerKind.Poll, POLL_MS)
+        if (nobodyYet()) startTimer(TimerKind.Poll, POLL_MS)
     }
 
     /** The other person found by polling `GET call/{token}` (they were in the call before us). */
     private fun oneToOnePeers(list: List<CallPeer>) {
         if (peerSid != null) return
         val row = list.firstOrNull { it.actorType == "users" && it.actorId == peerUserId } ?: return
-        val sid = ncToHpb[row.ncSessionId]?.takeIf { it !in goneSessions }
-            ?: sessionUser.entries.filter { it.value == peerUserId && it.key !in goneSessions }.singleOrNull()?.key
-            ?: return
+        // The row names a session we know: that one or none. A passed-over device is not taken back,
+        // and no other session of theirs (perhaps not even in the call) is guessed in its place.
+        val mapped = ncToHpb[row.ncSessionId]
+        val sid = if (mapped != null) {
+            mapped.takeIf { mayAdopt(it) } ?: return
+        } else {
+            sessionUser.entries.filter { it.value == peerUserId && mayAdopt(it.key) }.singleOrNull()?.key ?: return
+        }
         if (row.displayName.isNotEmpty()) sessionName.getOrPut(sid) { row.displayName }
         // The poll has no flags: assume audio until the signaling server says otherwise.
         val flags = inCall[sid]?.takeIf { it != 0 } ?: (CallFlags.IN_CALL or CallFlags.WITH_AUDIO)
@@ -728,11 +802,61 @@ class CallSession(
             cancelTimer(TimerKind.PeerGrace)
         }
         cancelTimer(TimerKind.Poll)
-        val l = newLink(sid)
+        peerSid = sid
+        // Received already as another device in the call: from now on the one the rules follow.
+        val l = links[sid]?.also {
+            cancelTimer(TimerKind.NoAnswer)
+            log("the other person is in the call")
+        } ?: newLink(sid)
         if (l.name.isEmpty()) l.name = peerUserId
         flagsChanged(l, flags, known)
+        // The peer mark moved; flagsChanged does not publish when REST flags meet flags the server gave.
+        publishParticipants()
         refreshState()
     }
+
+    /**
+     * [sid] may be taken as the other person (and counts as a device they are on): it did not leave
+     * the room, and it was not passed over for never bringing media ([followMediaSender]) unless its
+     * camera has connected since.
+     */
+    private fun mayAdopt(sid: String): Boolean = sid !in goneSessions && links[sid]?.passedOver != true
+
+    /**
+     * One-to-one: [l], another session of the other person, brings their camera while the adopted
+     * session never has: an idle device whose flags claim media it never sends, or the half of a
+     * reconnect that was left behind (TalQ desktop re-points the same way). From now on the rules
+     * follow [l]: it counts as the answer, and its hang-up hint and its leaving end the call. The old
+     * session stays as another device, passed over when it claimed media (see [mayAdopt]). The
+     * caller publishes.
+     */
+    private fun followMediaSender(l: PeerLink) {
+        if (oneToOne == null || sessionUser[l.sid] != peerUserId) return
+        val old = peerSid
+        if (old == null) {
+            // In the grace after the device we followed went: their camera arriving from another of
+            // their devices is them, before a roster row (which a quiet call may not send) says so.
+            if (peerGone && l.sid !in goneSessions) adopt(l.sid, l.flags, known = l.flagsKnown)
+            return
+        }
+        if (l.sid == old) return
+        val adopted = links[old]
+        if (adopted?.cameraArrived == true) return
+        // Passed over only when the server said it sends something (an idle device's claim, never
+        // made good): a session that honestly sends nothing (listening only) is still a device they
+        // are on, and their hanging up on [l] follows them there as before.
+        if (adopted != null && adopted.flagsKnown && adopted.flags and (CallFlags.WITH_AUDIO or CallFlags.WITH_VIDEO) != 0) {
+            adopted.passedOver = true
+        }
+        peerSid = l.sid
+        cancelTimer(TimerKind.NoAnswer)
+        log("their media comes from another of their devices; following that one")
+    }
+
+    /** [sid] is the only session of the other person whose camera (and sound) arrive here now. */
+    private fun onlyPeerMedia(sid: String): Boolean =
+        links[sid]?.state?.get(StreamKind.Camera) == MediaConnection.Connected &&
+            links.values.none { it.sid != sid && sessionUser[it.sid] == peerUserId && it.state[StreamKind.Camera] == MediaConnection.Connected }
 
     // ---------------------------------------------------------------- receiving
 
@@ -750,7 +874,10 @@ class CallSession(
         log("asked for ${whose(l)} media (${l.offerRequests})")
         // The backend refuses it until the other side publishes: ask again until an offer comes.
         // A retry from an earlier request is recognised by its generation and dropped.
-        val generation = ++l.offerGeneration
+        retryOfferLater(l, ++l.offerGeneration)
+    }
+
+    private fun retryOfferLater(l: PeerLink, generation: Int) {
         val cs = callScope ?: return
         l.retryJob?.cancel()
         l.retryJob = cs.launch {
@@ -762,7 +889,14 @@ class CallSession(
     private fun offerRetry(sid: String, generation: Int) {
         val l = links[sid] ?: return
         if (generation != l.offerGeneration) return
-        if (l.handle[StreamKind.Camera] == null && l.offerRequests < MAX_OFFER_REQUESTS) sendRequestOffer(l) else l.offerRequested = false
+        if (l.handle[StreamKind.Camera] != null || l.offerRequests >= MAX_OFFER_REQUESTS) {
+            l.offerRequested = false
+            return
+        }
+        // Signaling down: only the wait starts again, nothing is sent or counted. The socket keeps what
+        // is sent for its resume, so every request made meanwhile would go out together on its return,
+        // and each makes the media server build their subscriber anew.
+        if (!signalingUp) retryOfferLater(l, generation) else sendRequestOffer(l)
     }
 
     /** Every offer is a new media-server handle: a new subscriber, answered with that offer's sid. */
@@ -784,6 +918,10 @@ class CallSession(
             l.sentSubstream = -1
         } else {
             l.sharing = true
+            // An offer this side asked for ends that request; any other one starts (or announces
+            // again) a share, with a fresh budget of requests.
+            val ask = screenAsks[l.sid]
+            if (ask != null && ask.waiting) ask.waiting = false else screenAsks.remove(l.sid)
         }
         startStall(l, kind, s.sid)
         publishParticipants()
@@ -797,6 +935,14 @@ class CallSession(
         }
         send(l.sid, "answer", signal(l.sid, "answer", s.sid, roomType = kind.roomType, payload = sdpPayload("answer", answer)))
         log("${whose(l)} ${kind.name.lowercase()} offered, answered")
+        if (kind == StreamKind.Screen && !takesMedia(answer)) {
+            // libwebrtc turned the offer down: Android's hardware H264 decoders take packetization
+            // mode 1 only, and the media server offers a screen without an H264 fmtp when its
+            // sender's offer had none (TalQ desktop before 1.0.6). Asking again brings the same
+            // offer, so nothing is asked until the share changes.
+            l.stallJobs.remove(StreamKind.Screen)?.cancel()
+            log("${whose(l)} screen comes in a format this phone cannot show")
+        }
         l.early.remove(s.sid)?.forEach { remoteCandidate(key, it) }
         // Desktop's rejoin lesson: a screen offer from someone whose camera is not here asks for it too.
         if (kind == StreamKind.Screen) requestCamera(l)
@@ -819,13 +965,94 @@ class CallSession(
         engine.addRemoteCandidate(key, text, c.str("sdpMid").ifEmpty { null }, c.int("sdpMLineIndex"))
     }
 
+    /**
+     * Screen requests to one sharer: sent since their share started or their screen last connected,
+     * the newest one's generation, an offer awaited; [held] = the handle already given a second wait.
+     */
+    private class ScreenAsk {
+        var sent = 0
+        var generation = 0
+        var waiting = false
+        var held: String? = null
+    }
+
+    /** Owned by the loop: screen requests per sharing session (see [askScreen]). */
+    private val screenAsks = HashMap<String, ScreenAsk>()
+
     /** [l]'s screen share ended: its subscriber goes. */
     private fun screenEnded(l: PeerLink) {
         l.sharing = false
         l.stallJobs.remove(StreamKind.Screen)?.cancel()
         if (l.handle.remove(StreamKind.Screen) != null) engine.closeSubscriber(SubscriberKey(l.sid, StreamKind.Screen))
         l.state.remove(StreamKind.Screen)
+        screenAsks.remove(l.sid)
         publishParticipants()
+    }
+
+    /**
+     * Asks [l]'s publisher for their screen again, after its subscriber failed or never started (it
+     * is closed by then). Without a `sid`: with the current offer's sid the server updates that
+     * media-server handle in place (configure with update) and offers on it again, which only a
+     * client that keeps its peer connection can take (the web client sends the sid only to
+     * renegotiate a working connection); this engine answers every offer on a new peer connection,
+     * whose ICE and DTLS that handle would not know. So each request makes the media server drop
+     * the subscriber's handle and join on a new one: at most [MAX_SCREEN_REQUESTS] per share (renewed
+     * when their screen connects or a share starts), and while no offer comes, asked again after
+     * [OFFER_RETRY_MS] within that budget.
+     */
+    private fun askScreen(l: PeerLink, why: String) {
+        if (!l.sharing) return
+        val ask = screenAsks.getOrPut(l.sid) { ScreenAsk() }
+        if (ask.sent >= MAX_SCREEN_REQUESTS) {
+            ask.waiting = false
+            log("$why; no more screen requests until their share starts again")
+            return
+        }
+        ask.sent++
+        ask.waiting = true
+        send(l.sid, "requestoffer", requestOffer(l.sid, StreamKind.Screen.roomType))
+        log("asked for ${whose(l)} screen (${ask.sent})")
+        retryScreenLater(l, ++ask.generation)
+    }
+
+    private fun retryScreenLater(l: PeerLink, generation: Int) {
+        val cs = callScope ?: return
+        l.stallJobs.remove(StreamKind.Screen)?.cancel()
+        l.stallJobs[StreamKind.Screen] = cs.launch {
+            delay(OFFER_RETRY_MS)
+            inbox.send(Input.ScreenRetry(l.sid, generation))
+        }
+    }
+
+    /**
+     * [l]'s screen ([handle]) did not connect within [SUBSCRIBER_STALL_MS] of its offer. Nothing under
+     * way (the backend may trickle no candidates at all): asked again. ICE under way: one more wait
+     * first, as each request rebuilds the subscriber on the media server and one torn down every 10 s
+     * while still pairing may never connect (TalQ desktop's screen rebuild loop); libwebrtc mostly
+     * reports Failed before the second wait ends, and that asks again by itself.
+     */
+    private fun screenStalled(l: PeerLink, handle: String) {
+        if (l.state[StreamKind.Screen] == MediaConnection.Connecting) {
+            val ask = screenAsks.getOrPut(l.sid) { ScreenAsk() }
+            if (ask.held != handle) {
+                ask.held = handle
+                log("receiving ${whose(l)} screen: still connecting")
+                startStall(l, StreamKind.Screen, handle)
+                return
+            }
+        }
+        resubscribe(l, StreamKind.Screen, "receiving their screen did not connect")
+    }
+
+    /** No screen offer came after a request: asked again, within the budget. */
+    private fun screenRetry(sid: String, generation: Int) {
+        val l = links[sid] ?: return
+        val ask = screenAsks[sid] ?: return
+        if (generation != ask.generation || !ask.waiting || l.handle[StreamKind.Screen] != null) return
+        // Signaling down: as offerRetry, only the wait starts again. Requests queued for the resume would
+        // come back as offers one after another, the later ones taken as a new share with a new budget:
+        // the rebuild churn this budget is there to stop.
+        if (!signalingUp) retryScreenLater(l, generation) else askScreen(l, "no screen offer came")
     }
 
     private fun startStall(l: PeerLink, kind: StreamKind, handle: String) {
@@ -854,7 +1081,14 @@ class CallSession(
                         // A working connection earns a fresh budget (desktop does the same): a long
                         // meeting must not use up a flaky person's rebuilds for good.
                         l.rebuilds = 0
-                        if (kind == StreamKind.Camera) selectStream(l)
+                        if (kind == StreamKind.Camera) {
+                            l.cameraArrived = true
+                            l.passedOver = false
+                            followMediaSender(l)
+                            selectStream(l)
+                        }
+                        // Their screen arrived: its requests start over.
+                        if (kind == StreamKind.Screen) screenAsks.remove(l.sid)
                     }
                     MediaConnection.Failed -> resubscribe(l, kind, "receiving media failed")
                     else -> Unit
@@ -897,7 +1131,7 @@ class CallSession(
                 l.offerRequested = false
                 requestCamera(l)
             }
-            StreamKind.Screen -> if (l.sharing) send(l.sid, "requestoffer", requestOffer(l.sid, StreamKind.Screen.roomType))
+            StreamKind.Screen -> askScreen(l, why)
         }
     }
 
@@ -926,7 +1160,8 @@ class CallSession(
                 // The edges first (a leaver is only there), then everyone in the call.
                 roster(e.changed)
                 roster(e.users)
-                if (oneToOne != null) followMovedPeer(e.users) else reconcileAfterReset(e.users)
+                if (oneToOne != null) followMovedPeer(e.users)
+                reconcileAfterReset(e.users)
             }
             is HpbInbound.RoomJoined -> for (j in e.entries) {
                 goneSessions -= j.sessionId
@@ -940,12 +1175,15 @@ class CallSession(
                 }
             }
             is HpbInbound.RoomLeft -> {
-                val peer = peerSid
-                if (peer != null && peer in e.sessionIds) peerLeft("the other person left the conversation")
+                // Gone for good first: the one-to-one failover must not take a session leaving in
+                // the same event.
                 for (sid in e.sessionIds) {
-                    if (oneToOne == null) links[sid]?.let { dropLink(it, "someone left the conversation") }
                     inCall.remove(sid)
                     goneSessions += sid
+                }
+                for (sid in e.sessionIds) {
+                    if (sid == peerSid) peerLeft("the other person left the conversation")
+                    else links[sid]?.let { dropLink(it, "someone left the conversation") }
                 }
             }
             is HpbInbound.Signal -> signalIn(e)
@@ -1069,12 +1307,22 @@ class CallSession(
 
     private fun oneToOneHangup(from: String) {
         if (!isPeerSession(from)) return
+        // Another session of theirs still in the call; one passed over for never bringing media is no
+        // device they are on (without this the call followed it and stayed "active" with nobody).
         val elsewhere = inCall.entries.any { (sid, flags) ->
-            sid != from && sid !in goneSessions && sessionUser[sid] == peerUserId && flags and CallFlags.IN_CALL != 0
+            sid != from && mayAdopt(sid) && sessionUser[sid] == peerUserId && flags and CallFlags.IN_CALL != 0
         }
-        // They hung up on one device but are still in the call on another: follow them.
-        if (elsewhere && from == peerSid) peerLeft("the other person left on one device")
-        else if (!elsewhere) end(CallEndReason.PeerHungUp, "the other person hung up")
+        when {
+            !elsewhere -> end(CallEndReason.PeerHungUp, "the other person hung up")
+            // They hung up on one device but are still in the call on another: follow them.
+            from == peerSid -> peerLeft("the other person left on one device")
+            // Not the adopted session, but the only one of theirs whose media arrives here (the adopted
+            // one brought media once and has none now: the half of a reconnect left behind). Taken as
+            // from the other person, and nothing of theirs carries the call to follow. A device of theirs
+            // still joining at that moment is not waited for; TalQ desktop ends on a hint from any of
+            // their devices.
+            onlyPeerMedia(from) -> end(CallEndReason.PeerHungUp, "the other person hung up on the device that carried the call")
+        }
     }
 
     private fun isPeerSession(sid: String): Boolean = sid.isNotEmpty() && (sid == peerSid || sessionUser[sid] == peerUserId)
@@ -1144,6 +1392,8 @@ class CallSession(
             l.offerRequested = false
             l.sentSubstream = -1
         }
+        // The old session's screen requests are void.
+        screenAsks.clear()
         publishParticipants()
         signalingDropped = false
         pubRebuildPending = false
@@ -1152,7 +1402,7 @@ class CallSession(
         cancelTimer(TimerKind.Republish)
         engine.rebuild()
         awaitingRoomAck = true
-        reconcileRoster = oneToOne == null
+        reconcileRoster = true
     }
 
     /** What we send. A failed publisher is replaced (Reconnecting meanwhile, 45 s at most). */
@@ -1269,7 +1519,7 @@ class CallSession(
         setState(
             when {
                 !joined -> CallState.Connecting
-                links.isEmpty() -> if (outgoing || oneToOne == null) CallState.WaitingForPeer else CallState.Connecting
+                nobodyYet() -> if (outgoing || oneToOne == null) CallState.WaitingForPeer else CallState.Connecting
                 mediaUp() -> CallState.Active(activeSince ?: now().also { activeSince = it })
                 else -> CallState.Connecting
             },
@@ -1277,7 +1527,30 @@ class CallSession(
     }
 
     private fun publishParticipants() {
-        _participants.value = links.values.map { it.participant() }
+        silenceOwnDevices()
+        _participants.value = links.values.map { it.participant(peer = it.sid == peerSid) }
+    }
+
+    /**
+     * This user's own other devices in the call (desktop, web, a second phone) are received for their
+     * picture, as TalQ desktop and the web client do, but their sound is not played: it is this user's
+     * own microphone, mostly in the same room, and played here it closes an echo loop (that
+     * microphone, this speaker, that microphone again) no echo canceller covers, as each knows only its
+     * own playback. Run with every publish and when our own row names us, so a session whose user, or
+     * this user, becomes known late is silenced then. Only a session of this user's is: never the
+     * other person, and never one whose user is not known ("" never matches).
+     */
+    private fun silenceOwnDevices() {
+        val me = ownUser
+        if (me.isEmpty()) return
+        for (l in links.values) {
+            val user = sessionUser[l.sid].orEmpty()
+            val own = user == me && user != peerUserId && l.sid != peerSid
+            if (own == l.ownDevice) continue
+            l.ownDevice = own
+            engine.setSubscriberAudio(l.sid, !own)
+            log(if (own) "${whose(l)} sound is not played: another device of this user" else "${whose(l)} sound is played")
+        }
     }
 
     // ---------------------------------------------------------------- local side
@@ -1387,7 +1660,7 @@ class CallSession(
                 }
                 startTimer(TimerKind.JoinCheck, POLL_MS)
             }
-            TimerKind.Poll -> if ((joined || joinDeadlineExtended) && (links.isEmpty() || links.values.any { waitingForMedia(it) })) {
+            TimerKind.Poll -> if ((joined || joinDeadlineExtended) && pollWanted()) {
                 callScope?.launch {
                     try {
                         inbox.send(Input.Peers(client.callPeers(token)))
@@ -1452,8 +1725,8 @@ class CallSession(
     }
 
     /** Who a link is in the call log: never a name or an id. */
-    private fun who(l: PeerLink): String = if (oneToOne != null) "them" else "person ${l.number}"
-    private fun whose(l: PeerLink): String = if (oneToOne != null) "their" else "person ${l.number}'s"
+    private fun who(l: PeerLink): String = if (oneToOne != null && l.sid == peerSid) "them" else "person ${l.number}"
+    private fun whose(l: PeerLink): String = if (oneToOne != null && l.sid == peerSid) "their" else "person ${l.number}'s"
 
     /** Ends the call once (the first reason wins) and tears everything down beside the caller. */
     private fun end(reason: CallEndReason, why: String) {
@@ -1573,12 +1846,19 @@ class CallSession(
         const val PEER_GRACE_MS = 28_000L
         const val SUBSCRIBER_STALL_MS = 10_000L
         const val MAX_SUBSCRIBER_REBUILDS = 8
+        /** Screen requests per share (each rebuilds the media server's subscriber). */
+        const val MAX_SCREEN_REQUESTS = 3
         const val REPUBLISH_GAP_MS = 5_000L
         const val MAX_EARLY_CANDIDATES = 16
 
         const val VIDEO_NOT_ALLOWED = "Video isn't allowed here"
         const val REFUSED_NOTICE = "The server refused your audio and video"
         const val GAVE_UP_NOTICE = "Your audio and video couldn't be sent"
+
+        /** [sdp] takes some audio or video: a section turned down has port 0 (`m=video 0 ...`). */
+        fun takesMedia(sdp: String): Boolean = sdp.lineSequence().any { line ->
+            (line.startsWith("m=audio ") || line.startsWith("m=video ")) && line.substringAfter(' ').substringBefore(' ') != "0"
+        }
 
         fun noticeFor(r: PublishRights): String? = when {
             !r.any -> "You can only listen here"

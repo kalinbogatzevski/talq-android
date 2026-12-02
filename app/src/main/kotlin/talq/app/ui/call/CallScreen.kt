@@ -354,7 +354,11 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
     // One other person (or nobody yet): the one-to-one layout. More, or a shared screen: the stage.
     var pickedScreen by remember { mutableStateOf<String?>(null) }
     val sharer = shownScreen(participants, videos, pickedScreen)
-    val peer = participants.singleOrNull()
+    // One-to-one: only the session the call follows is the other person. Another device (this user's
+    // own desktop while the call still rings, or theirs in the grace after the adopted one left) may
+    // be the only participant, and must not be shown as the person called: their name, their camera
+    // full screen, their microphone.
+    val peer = if (call.isGroup) participants.singleOrNull() else participants.firstOrNull { it.peer }
     val remote = peer?.let { videos[SubscriberKey(it.sid, StreamKind.Camera)] }
     val receiving = peer?.camera ?: MediaConnection.New
     val audioProblem by call.engine.audioProblem.collectAsStateWithLifecycle()

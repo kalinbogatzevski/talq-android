@@ -574,6 +574,7 @@ object SmokeMain {
         override fun closePublisher() {}
         override suspend fun answerSubscriber(key: SubscriberKey, offerSdp: String, iceServers: List<IceServer>): String = CANNED_SDP
         override fun closeSubscriber(key: SubscriberKey) {}
+        override fun setSubscriberAudio(sid: String, enabled: Boolean) {}
         override fun addRemoteCandidate(key: SubscriberKey?, candidate: String, sdpMid: String?, sdpMLineIndex: Int) {}
         override fun setLocalAudio(enabled: Boolean) {}
         override fun setLocalVideo(enabled: Boolean) {}

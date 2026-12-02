@@ -59,6 +59,13 @@ interface MediaEngine {
     fun closeSubscriber(key: SubscriberKey)
 
     /**
+     * Plays ([enabled], as every session starts) or silences the sound of [sid]'s subscribers: those there now
+     * and those made later (every offer is a new subscriber), also after [rebuild]. Their video is
+     * not touched.
+     */
+    fun setSubscriberAudio(sid: String, enabled: Boolean)
+
+    /**
      * A candidate from the backend. [key] null = for the publisher. A candidate can arrive before
      * its connection's remote description: the engine keeps it until then.
      */

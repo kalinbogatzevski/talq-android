@@ -166,6 +166,12 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
     @Volatile private var subs: Map<SubscriberKey, Sub> = emptyMap()
     @Volatile private var playRemote = true
 
+    /**
+     * Sessions whose sound is not played ([setSubscriberAudio]); replaced as a whole under lock. Kept
+     * across [rebuild]: the call keeps the same sessions, only their subscribers are new.
+     */
+    @Volatile private var silenced: Set<String> = emptySet()
+
     // Under lock.
     private var pubRemoteSet = false
     private val pubPending = ArrayList<IceCandidate>()
@@ -338,6 +344,20 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
         return answer.description
     }
 
+    override fun setSubscriberAudio(sid: String, enabled: Boolean) {
+        synchronized(lock) { silenced = if (enabled) silenced - sid else silenced + sid }
+        for (s in subs.values) if (s.key.sid == sid) applyRemoteAudio(s)
+        // A track arriving meanwhile (onTrack) may have read the old set: the worker applies it again
+        // after both. Each change and each new track ends with such a pass, and the worker runs them
+        // in order, so the last call on a track always reads the final state.
+        onWorker { for (s in subs.values) if (s.key.sid == sid) applyRemoteAudio(s) }
+    }
+
+    /** [s]'s sound plays unless the call is on hold or it is a session the call silenced. */
+    private fun applyRemoteAudio(s: Sub) {
+        runCatching { s.audio?.setEnabled(playRemote && s.key.sid !in silenced) }
+    }
+
     override fun closeSubscriber(key: SubscriberKey) {
         val old = synchronized(lock) {
             val s = subs[key] ?: return
@@ -388,7 +408,11 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
     /** Plays (true) or silences (false) what everyone else sends, e.g. while on hold. */
     fun setRemoteAudio(enabled: Boolean) {
         playRemote = enabled
-        for (s in subs.values) runCatching { s.audio?.setEnabled(enabled) }
+        // Back from hold, a silenced session stays silent.
+        for (s in subs.values) applyRemoteAudio(s)
+        // Once more on the worker, after any pass queued there (onTrack, setSubscriberAudio) that may
+        // have read the old playRemote: the last pass on each track then reads the final state.
+        onWorker { for (s in subs.values) applyRemoteAudio(s) }
     }
 
     /** Coalesced: only the last state 250 ms after the last switch reaches the camera. */
@@ -603,10 +627,16 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
         sendStatus(if (speaking) "speaking" else "stoppedSpeaking")
     }
 
-    /** Worker thread. Audio "arrives" unless connected camera subscribers all went quiet for 5 s. */
+    /**
+     * Worker thread. Audio "arrives" unless connected camera subscribers all went quiet for 5 s. A
+     * silenced session is left out: its packets are not heard, and must not hide that nothing comes
+     * from anyone who is.
+     */
     private fun refreshAudioArrives() {
         val now = SystemClock.elapsedRealtime()
-        val connected = subs.values.filter { it.key.kind == StreamKind.Camera && _subscribers.value[it.key] == MediaConnection.Connected }
+        val connected = subs.values.filter {
+            it.key.kind == StreamKind.Camera && it.key.sid !in silenced && _subscribers.value[it.key] == MediaConnection.Connected
+        }
         _audioArrives.value = connected.isEmpty() || connected.any { it.lastPackets < 0 || now - it.lastGrowth < AUDIO_SILENCE_MS }
     }
 
@@ -836,7 +866,9 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
                 is VideoTrack -> _remoteVideos.update { if (subs[s.key] === s) it + (s.key to track) else it }
                 is AudioTrack -> {
                     s.audio = track
-                    runCatching { track.setEnabled(playRemote) }
+                    applyRemoteAudio(s)
+                    // Once more after any setSubscriberAudio that ran beside this callback (see there).
+                    onWorker { if (subs[s.key] === s) applyRemoteAudio(s) }
                 }
                 else -> Unit
             }

@@ -118,11 +118,20 @@ class CallTelecom(context: Context, private val scope: CoroutineScope) {
                             }
                         }
                     }
-                    // The app's own mute is the truth; a mute from a headset or car is passed on.
+                    // The app's own mute is the truth; a mute from a headset or car is passed on, but
+                    // only as a CHANGE of the system's mute state. The app never tells the system about
+                    // its own mute, so the system keeps saying "unmuted", and on Android 14 and later
+                    // core-telecom hands on every report the system makes without dropping repeats: a
+                    // repeat of "unmuted" (as on a switch between speaker and earpiece) unmuted a call the
+                    // user had muted here. The starting point is the system's state when the call starts,
+                    // so a microphone mute left on by something else is not taken over either.
                     val muting = launch {
-                        var first = true
+                        var last = audio?.isMicrophoneMute ?: false
                         isMuted.collect { muted ->
-                            if (first) first = false else listener.onSystemMute(muted)
+                            if (muted != last) {
+                                last = muted
+                                listener.onSystemMute(muted)
+                            }
                         }
                     }
                     launch {

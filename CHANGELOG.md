@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.13.4 (unreleased)
+
+- **Everyone's devices show in a call between two people**: when the other person was in the call from two devices
+  (say their computer and their phone), you saw only one of them, and your own computer in the same call did not show
+  either. Now every device in the call shows. Your own other devices show their camera but you do not hear them, so
+  they cannot echo.
+- **Switching between speaker and phone keeps the microphone muted**: in a call you had muted, switching the sound
+  between the speaker and the phone's earpiece turned the microphone back on.
+- **A shared screen the phone cannot show is asked for less**: the phone asked for it again every 10 seconds for as
+  long as it was shared; now it stops after a few tries.
+
 ## 0.13.3
 
 - **Your own picture**: change it from TalQ. Tap your name at the top of the conversation list (where your server
