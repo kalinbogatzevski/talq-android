@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.13.4 (unreleased)
+## 0.13.4
 
 - **Everyone's devices show in a call between two people**: when the other person was in the call from two devices
   (say their computer and their phone), you saw only one of them, and your own computer in the same call did not show
