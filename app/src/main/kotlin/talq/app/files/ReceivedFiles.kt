@@ -1,5 +1,6 @@
 package talq.app.files
 
+import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ComponentName
@@ -194,7 +195,11 @@ class ReceivedFiles(
 
     private fun uriOf(local: File): Uri = FileProvider.getUriForFile(context, Staging.authority(context), local)
 
-    private fun view(file: RichObject, local: File) {
+    private suspend fun view(file: RichObject, local: File) {
+        if (isApk(file)) {
+            installFromDownloads(file, local)
+            return
+        }
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uriOf(local), mimeOf(file))
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -203,6 +208,45 @@ class ReceivedFiles(
         } catch (e: ActivityNotFoundException) {
             notice.value = FileNotice("No app on this phone can open ${label(file)}.", offerSave = file)
         }
+    }
+
+    private fun isApk(file: RichObject): Boolean =
+        mimeOf(file) == APK_MIME || file.name.endsWith(".apk", ignoreCase = true)
+
+    /**
+     * An app (APK). Android's installer silently refuses an install started by an app that does not
+     * hold REQUEST_INSTALL_PACKAGES, and Google Play allows that permission only to app stores and
+     * the like, so opening it from here showed nothing. Instead it goes into Downloads and the
+     * Downloads list opens: one tap there installs it (as with the branded build's updates). Below
+     * Android 10 there is no permission-free Downloads, so the user saves it with the picker.
+     */
+    private suspend fun installFromDownloads(file: RichObject, local: File) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            notice.value = FileNotice("To install ${label(file)}, save it, then open it from your files.", offerSave = file)
+            return
+        }
+        // Tapped again: the copy already in Downloads, not "name (1).apk".
+        if (!inDownloads(local)) export(file, local)
+        notice.value = FileNotice("${label(file)} is in Downloads: tap it there to install it.")
+        try {
+            context.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: ActivityNotFoundException) {
+            // The notice says where it is.
+        }
+    }
+
+    /** This app already put a file of [local]'s name and size into Downloads (it sees only its own). */
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private suspend fun inDownloads(local: File): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            context.contentResolver.query(
+                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                arrayOf(MediaStore.MediaColumns._ID),
+                "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.SIZE} = ? AND ${MediaStore.MediaColumns.IS_PENDING} = 0",
+                arrayOf(local.name, local.length().toString()),
+                null,
+            )?.use { it.moveToFirst() } ?: false
+        }.getOrDefault(false)
     }
 
     private fun send(file: RichObject, local: File) {
@@ -269,5 +313,6 @@ class ReceivedFiles(
     private companion object {
         const val TAG = "TalqFiles"
         const val KEEP_MS = 14L * 24 * 60 * 60 * 1000
+        const val APK_MIME = "application/vnd.android.package-archive"
     }
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.5
+
+- **Tapping an app (APK) sent in a chat**: TalQ puts it in Downloads and opens the Downloads list, so one more tap
+  installs it. Before, nothing happened, and the APK had to be saved and found with a file manager.
+
 ## 0.13.4
 
 - **Everyone's devices show in a call between two people**: when the other person was in the call from two devices
