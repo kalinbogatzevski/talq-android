@@ -86,7 +86,9 @@ import talq.app.call.CallActivity
 import talq.app.call.CallController
 import talq.app.call.WebRtcEngine
 import talq.app.theme.TalqTheme
+import talq.app.net.NetTransport
 import talq.app.ui.common.Avatar
+import talq.app.ui.common.StatusDisc
 import talq.core.call.CallEndReason
 import talq.core.call.CallState
 import talq.core.call.MediaConnection
@@ -351,6 +353,17 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
     val front by call.engine.frontCamera.collectAsStateWithLifecycle()
     val hears by call.engine.audioArrives.collectAsStateWithLifecycle()
     val cameraFailed by call.engine.cameraFailed.collectAsStateWithLifecycle()
+    val phoneNetwork by container.network.transport.collectAsStateWithLifecycle()
+    val mediaNetwork by call.engine.mediaNetwork.collectAsStateWithLifecycle()
+    val sending by call.engine.publisher.collectAsStateWithLifecycle()
+    val signals by call.engine.signalQuality.collectAsStateWithLifecycle()
+    // What the call's media goes over while it is connected (a broken path keeps naming the old
+    // network); the phone's network otherwise, and "none" always wins.
+    val network = when {
+        phoneNetwork == NetTransport.None -> NetTransport.None
+        sending == MediaConnection.Connected && mediaNetwork != null -> mediaNetwork!!
+        else -> phoneNetwork
+    }
     // One other person (or nobody yet): the one-to-one layout. More, or a shared screen: the stage.
     var pickedScreen by remember { mutableStateOf<String?>(null) }
     val sharer = shownScreen(participants, videos, pickedScreen)
@@ -405,6 +418,8 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
         }
     }
     val peerSends = peer?.let { it.audio || it.video } == true
+    // One-to-one: how the other person's sound and picture arrive, beside the network (tiles show it in a group).
+    val peerSignal = peer?.sid?.let { signals[it] }?.takeIf { !call.isGroup }
     val downSince = receivingDownSince
     val cantHear = !call.isGroup && state is CallState.Active && peerSends &&
         ((downSince != null && now - downSince > if (receiving == MediaConnection.New) NOTHING_OFFERED_MS else NOTHING_ARRIVES_MS) ||
@@ -482,6 +497,7 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
                 top = {
                     Text(call.title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(line, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+                    if (!ended) NetworkLine(network, peerSignal)
                     NoticeLines(lines)
                 },
                 bottom = {
@@ -502,6 +518,7 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
                     Spacer(Modifier.height(8.dp))
                     Text(call.title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, maxLines = 1)
                     Text(line, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+                    if (!ended) NetworkLine(network, peerSignal)
                     Spacer(Modifier.height(8.dp))
                 } else {
                     Spacer(Modifier.height(if (remoteShown || compact) 16.dp else 72.dp))
@@ -530,6 +547,7 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(line, style = MaterialTheme.typography.bodyLarge, color = colors.textSecondary)
+                    if (!ended) NetworkLine(network, peerSignal)
                 }
                 NoticeLines(lines)
                 if (staged) {
@@ -579,6 +597,33 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
             }
         }
     }
+}
+
+/**
+ * The network the call uses, on its own line under the state line: a painted disc in its colour and
+ * its name, so a change from Wi-Fi to mobile data shows as it happens. Narrow, so it stays clear of
+ * the own picture in the top corner.
+ */
+@Composable
+private fun NetworkLine(net: NetTransport, signal: Int?) {
+    val colors = TalqTheme.colors
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+        StatusDisc(networkColor(net, colors))
+        Spacer(Modifier.width(6.dp))
+        Text(net.word, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary, maxLines = 1)
+        if (signal != null) {
+            Spacer(Modifier.width(12.dp))
+            SignalBars(signal)
+        }
+    }
+}
+
+/** Wi-Fi and a cable green, mobile data amber, anything else the accent, no network red. */
+private fun networkColor(net: NetTransport, colors: talq.app.theme.TalqColors) = when (net) {
+    NetTransport.Wifi, NetTransport.Ethernet -> colors.online
+    NetTransport.Mobile -> colors.amber
+    NetTransport.Other -> colors.accent
+    NetTransport.None -> colors.danger
 }
 
 private fun stateLine(state: CallState, peerName: String, now: Long, group: Boolean): String = when (state) {

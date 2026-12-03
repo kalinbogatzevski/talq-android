@@ -108,8 +108,8 @@ android {
         applicationId = "io.github.kalinbogatzevski.talq"
         minSdk = 26
         targetSdk = 36
-        versionCode = 42
-        versionName = "0.13.6"
+        versionCode = 43
+        versionName = "0.13.7"
         // Calls bring libwebrtc's native library (12 MB for arm64, 7 MB for 32-bit ARM, more
         // for x86). Phones and tablets are ARM; x86 builds would only serve emulators and a few
         // Chromebooks, at three times the size.

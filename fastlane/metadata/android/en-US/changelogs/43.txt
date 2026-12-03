@@ -1,0 +1,1 @@
+0.13.7: Calls stay up when a phone switches between Wi-Fi and mobile data: the call moves to the new network at once and keeps its stream, and a call that goes silent while the other person's microphone is on asks for their sound again by itself. The call screen shows whether the call uses Wi-Fi or mobile data, and signal bars as in TalQ for desktop.

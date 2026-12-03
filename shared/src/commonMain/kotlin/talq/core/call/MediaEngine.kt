@@ -27,6 +27,13 @@ sealed interface LocalCandidate {
 }
 
 /**
+ * One statistics round over the camera subscribers that are connected (a shared screen carries no
+ * sound): [heard] = audio packets came from it in the last 5 s, [silent] = none came in that time (also
+ * one that never had any). A subscriber not measured yet is in neither.
+ */
+data class ReceivedSound(val heard: Set<SubscriberKey>, val silent: Set<SubscriberKey>)
+
+/**
  * The media of one call (WebRTC on Android), driven by [CallSession]: one publisher that sends
  * our microphone and camera to the call backend, and one subscriber per person and kind
  * ([SubscriberKey]: their camera, or a screen they share) that receives theirs. Every connection
@@ -45,6 +52,13 @@ interface MediaEngine {
     suspend fun createPublisherOffer(iceServers: List<IceServer>, rights: PublishRights, video: Boolean): String
 
     suspend fun setPublisherAnswer(sdp: String)
+
+    /**
+     * A new offer for the SAME publisher with fresh ICE (an ICE restart), for a path that broke, e.g.
+     * after the phone changed network: the media server keeps the stream, so whoever receives it keeps
+     * receiving. Answered with [setPublisherAnswer]. Null when there is no publisher with an answer.
+     */
+    suspend fun restartPublisher(): String?
 
     /** Drops the publisher: nothing is sent and the microphone is let go (the user only listens). */
     fun closePublisher()
@@ -92,6 +106,12 @@ interface MediaEngine {
      * received audio level for clients that do not send them.
      */
     val remoteStatus: Flow<RemoteStatus>
+
+    /**
+     * [ReceivedSound] every statistics round (twice a second) while a camera subscriber is connected,
+     * also when nothing changed.
+     */
+    val receivedSound: Flow<ReceivedSound>
 
     /**
      * Drops every connection (to build them again after a lost signaling session); the engine

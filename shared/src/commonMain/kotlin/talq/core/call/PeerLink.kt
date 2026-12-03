@@ -36,6 +36,18 @@ internal class PeerLink(val sid: String) {
     /** Subscribers rebuilt for this person so far (each failure asks again, 8 times at most). */
     var rebuilds: Int = 0
 
+    /**
+     * Their camera asked for again because no sound came while their microphone was on
+     * (CallSession.receivedSound), and when the last time was. Back to 0 once sound comes.
+     */
+    var silentAsks: Int = 0
+    var silentAskAt: Long = 0L
+
+    /** First seen (by CallSession.receivedSound): their microphone on, their camera connected, their silence. 0 = not now. */
+    var audioOnAt: Long = 0L
+    var cameraUpAt: Long = 0L
+    var silentSince: Long = 0L
+
     /** Their camera subscriber has connected at least once (kept across rebuilds and a lost session). */
     var cameraArrived: Boolean = false
 

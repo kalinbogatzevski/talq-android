@@ -27,6 +27,17 @@ enum class NetLink {
     Usable,
 }
 
+/** The kind of the phone's default network, as the call screen names it. */
+enum class NetTransport(val word: String) {
+    Wifi("Wi-Fi"),
+    Mobile("Mobile data"),
+    Ethernet("Ethernet"),
+
+    /** Connected through something else (or a kind Android does not say). */
+    Other("Network"),
+    None("No network"),
+}
+
 /**
  * Whether the connection line says "No connection": no network at all, or a network Android could
  * not validate while the app's own requests fail for want of a connection ([failing]). A network
@@ -61,6 +72,22 @@ class NetworkWatch(context: Context, private val scope: CoroutineScope) {
     /** The network as the screens show it. Usable until the system has said otherwise. */
     val link: StateFlow<NetLink> = _link.asStateFlow()
 
+    private val _transport = MutableStateFlow(NetTransport.Other)
+
+    private val _networkId = MutableStateFlow(0L)
+
+    /**
+     * The default network itself (its handle; 0 while there is none): it changes when the phone moves
+     * from one network to another (Wi-Fi to mobile data or back), not when one network's state changes.
+     */
+    val networkId: StateFlow<Long> = _networkId.asStateFlow()
+
+    /**
+     * Which kind of network that is (Wi-Fi, mobile data, ...), with the same grace for "none". Behind a
+     * VPN it is what Android lists for the VPN: the network under it, when it names one.
+     */
+    val transport: StateFlow<NetTransport> = _transport.asStateFlow()
+
     /** Watch from now on; [onUsable] gets every edge to a usable network. Main thread, once. */
     fun start(onUsable: () -> Unit) {
         val cm = connectivity ?: return
@@ -69,33 +96,41 @@ class NetworkWatch(context: Context, private val scope: CoroutineScope) {
             override fun onAvailable(network: Network) {
                 // Its capabilities follow at once (Android 8 and later).
                 current = network
+                _networkId.value = network.networkHandle
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
                 current = network
-                report(linkOf(networkCapabilities), onUsable)
+                _networkId.value = network.networkHandle
+                report(linkOf(networkCapabilities), onUsable, transportOf(networkCapabilities))
             }
 
             override fun onLost(network: Network) {
                 if (current != null && network != current) return
                 current = null
-                report(NetLink.None, onUsable)
+                _networkId.value = 0L
+                report(NetLink.None, onUsable, NetTransport.None)
             }
         }
         try {
             val active = cm.activeNetwork
             current = active
-            raw = if (active == null) NetLink.None else linkOf(cm.getNetworkCapabilities(active))
+            val caps = active?.let { cm.getNetworkCapabilities(it) }
+            _networkId.value = active?.networkHandle ?: 0L
+            raw = if (active == null) NetLink.None else linkOf(caps)
             _link.value = raw
+            _transport.value = if (active == null) NetTransport.None else transportOf(caps)
             cm.registerDefaultNetworkCallback(cb, Handler(Looper.getMainLooper()))
             callback = cb
         } catch (e: RuntimeException) {
             // Too many callbacks in this process, or no permission: the timers still retry.
             Log.w(TAG, "the network cannot be watched; retries wait for their timers")
+            // Nothing will update it: claim no kind of network.
+            _transport.value = NetTransport.Other
         }
     }
 
-    private fun report(now: NetLink, onUsable: () -> Unit) {
+    private fun report(now: NetLink, onUsable: () -> Unit, transport: NetTransport) {
         val was = raw
         raw = now
         if (now == NetLink.None) {
@@ -103,15 +138,27 @@ class NetworkWatch(context: Context, private val scope: CoroutineScope) {
                 noneLater = scope.launch {
                     delay(GRACE_MILLIS)
                     noneLater = null
-                    if (raw == NetLink.None) _link.value = NetLink.None
+                    if (raw == NetLink.None) {
+                        _link.value = NetLink.None
+                        _transport.value = NetTransport.None
+                    }
                 }
             }
         } else {
             noneLater?.cancel()
             noneLater = null
             _link.value = now
+            _transport.value = transport
         }
         if (now == NetLink.Usable && was != NetLink.Usable) onUsable()
+    }
+
+    private fun transportOf(caps: NetworkCapabilities?): NetTransport = when {
+        caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> NetTransport.None
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> NetTransport.Wifi
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> NetTransport.Mobile
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetTransport.Ethernet
+        else -> NetTransport.Other
     }
 
     private fun linkOf(caps: NetworkCapabilities?): NetLink = when {

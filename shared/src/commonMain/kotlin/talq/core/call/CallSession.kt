@@ -143,6 +143,8 @@ class CallSession(
         data class Publisher(val connection: MediaConnection) : Input
         data class Subscribers(val connections: Map<SubscriberKey, MediaConnection>) : Input
         data class Status(val status: RemoteStatus) : Input
+        data class Sound(val sound: ReceivedSound) : Input
+        data object NetworkChanged : Input
         data object JoinOk : Input
         data class JoinError(val error: TalkError) : Input
         data object ReenteredRoom : Input
@@ -159,7 +161,7 @@ class CallSession(
     }
 
     private enum class TimerKind {
-        NoAnswer, Alone, JoinDeadline, JoinCheck, Poll, Reconnect, PublishDeadline, Republish, PeerGrace,
+        NoAnswer, Alone, JoinDeadline, JoinCheck, Poll, Reconnect, PublishDeadline, Republish, PeerGrace, PublishStall,
     }
 
     private val oneToOne: CallMode.OneToOne? = mode as? CallMode.OneToOne
@@ -226,6 +228,12 @@ class CallSession(
     private var pubSid: String? = null
     private var lastPubSid = 0L
     private var pubAnswered = false
+
+    /** The publisher's connection was restarted (same sid) and has not connected since: see restartPublisher. */
+    private var pubRestart = false
+
+    /** The phone changed network while the signaling was down: the call moves to it on the resume. */
+    private var networkMoved = false
     /**
      * Publisher offers replaced before any answer came (new rights, a deadline): the server may still
      * refuse them, and its refusal names no offer. Such a refusal must not end the offer that replaced it.
@@ -262,6 +270,11 @@ class CallSession(
 
     suspend fun setCamera(on: Boolean) {
         inbox.send(Input.Camera(on))
+    }
+
+    /** The phone's default network changed (Wi-Fi to mobile data or back): see moveToNewNetwork. */
+    suspend fun networkChanged() {
+        inbox.send(Input.NetworkChanged)
     }
 
     /**
@@ -310,6 +323,7 @@ class CallSession(
             cs.launch(start = CoroutineStart.UNDISPATCHED) { engine.publisher.collect { inbox.send(Input.Publisher(it)) } }
             cs.launch(start = CoroutineStart.UNDISPATCHED) { engine.subscribers.collect { inbox.send(Input.Subscribers(it)) } }
             cs.launch(start = CoroutineStart.UNDISPATCHED) { engine.remoteStatus.collect { inbox.send(Input.Status(it)) } }
+            cs.launch(start = CoroutineStart.UNDISPATCHED) { engine.receivedSound.collect { inbox.send(Input.Sound(it)) } }
             cs.launch { setup(cs) }.also { setupJob = it }
         }
         setup.join()
@@ -379,6 +393,8 @@ class CallSession(
             is Input.Publisher -> publisherState(input.connection)
             is Input.Subscribers -> subscriberStates(input.connections)
             is Input.Status -> remoteStatus(input.status)
+            is Input.Sound -> receivedSound(input.sound)
+            Input.NetworkChanged -> moveToNewNetwork()
             Input.JoinOk -> joinConfirmed("the server answered")
             is Input.JoinError -> joinError(input.error)
             Input.ReenteredRoom -> postJoin(lastJoinSilent)
@@ -529,6 +545,7 @@ class CallSession(
         lastPublishAt = now()
         pubSid = sid.toString()
         pubAnswered = false
+        pubRestart = false
         pubAttempts++
         pubRebuildPending = false
         // An offer that gets no answer (refused, or lost with a dropped socket) leaves the
@@ -537,12 +554,66 @@ class CallSession(
         val sdp = engine.createPublisherOffer(iceServers, rightsNow, camOn)
         engine.setLocalAudio(micOn)
         engine.setLocalVideo(camOn)
-        val extra = buildMap {
-            if (rightsNow.audio) put("audiocodec", "opus")
-            if (rightsNow.video) put("videocodec", VIDEO_CODECS)
-        }
-        send(ownId, "offer", signal(ownId, "offer", sid.toString(), payload = sdpPayload("offer", sdp), extra = extra))
+        send(ownId, "offer", signal(ownId, "offer", sid.toString(), payload = sdpPayload("offer", sdp), extra = publishExtra()))
         log("sending: offer sent")
+    }
+
+    private fun publishExtra(): Map<String, String> = buildMap {
+        if (rightsNow.audio) put("audiocodec", "opus")
+        if (rightsNow.video) put("videocodec", VIDEO_CODECS)
+    }
+
+    /**
+     * What we send lost its path (most often the phone changed network: Wi-Fi to mobile data or back).
+     * Its connection starts over with fresh ICE under the SAME sid, so the media server keeps the
+     * stream and everyone who receives it keeps receiving. A new publisher (a new sid) leaves them on
+     * a stream the server has closed, and nothing tells them (seen live: a call silent one way until
+     * it was hung up). Once per break: refused, or not connected by its deadline, a new publisher is
+     * made as before.
+     */
+    /**
+     * The phone's default network changed (Wi-Fi to mobile data or back). The media paths were made on
+     * the old one: they break, or stay on mobile data for as long as Android keeps it up. Instead of
+     * waiting for ICE to fail (10 s and more), what we send restarts on the same stream and what we
+     * receive is asked for again: now when the signaling is up, else as soon as it is back.
+     */
+    private suspend fun moveToNewNetwork() {
+        if (!joined) return
+        if (!signalingUp) {
+            networkMoved = true
+            return
+        }
+        networkMoved = false
+        log("the phone changed network; moving the call to it")
+        // A restart still waiting for its answer keeps its deadline.
+        if (pubSid != null && pubAnswered) {
+            pubRestart = false
+            pubAttempts = 0
+            republish("the phone changed network")
+        }
+        for (l in links.values.toList()) for (kind in StreamKind.entries) {
+            if (l.handle[kind] != null) resubscribe(l, kind, "the phone changed network")
+        }
+        refreshState()
+    }
+
+    private suspend fun restartPublisher(why: String): Boolean {
+        val sid = pubSid ?: return false
+        if (!pubAnswered || pubRestart || !rightsNow.any || pubGivenUp) return false
+        val sdp = try {
+            engine.restartPublisher()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        } ?: return false
+        pubRestart = true
+        pubAnswered = false
+        startTimer(TimerKind.PublishDeadline, RESTART_DEADLINE_MS)
+        enterReconnecting(why)
+        send(ownId, "offer", signal(ownId, "offer", sid, payload = sdpPayload("offer", sdp), extra = publishExtra()))
+        log("$why; restarting what we send on the same stream")
+        return true
     }
 
     // ---------------------------------------------------------------- who is in the call
@@ -633,9 +704,12 @@ class CallSession(
         // Flags the REST poll assumed never overwrite flags the signaling server reported.
         if (!known && l.flagsKnown) return
         l.flagsKnown = l.flagsKnown || known
+        val changed = l.flags xor flags
         l.flags = flags
-        l.audio = flags and CallFlags.WITH_AUDIO != 0
-        l.video = flags and CallFlags.WITH_VIDEO != 0
+        // Only a change of a bit says something: a muted browser keeps WITH_AUDIO (its track is only
+        // disabled), so an unrelated roster row must not undo the "mute" it sent.
+        if (changed and CallFlags.WITH_AUDIO != 0) l.audio = flags and CallFlags.WITH_AUDIO != 0
+        if (changed and CallFlags.WITH_VIDEO != 0) l.video = flags and CallFlags.WITH_VIDEO != 0
         publishParticipants()
         if (joined) requestCamera(l)
     }
@@ -877,11 +951,11 @@ class CallSession(
         retryOfferLater(l, ++l.offerGeneration)
     }
 
-    private fun retryOfferLater(l: PeerLink, generation: Int) {
+    private fun retryOfferLater(l: PeerLink, generation: Int, delayMs: Long = OFFER_RETRY_MS) {
         val cs = callScope ?: return
         l.retryJob?.cancel()
         l.retryJob = cs.launch {
-            delay(OFFER_RETRY_MS)
+            delay(delayMs)
             inbox.send(Input.OfferRetry(l.sid, generation))
         }
     }
@@ -1101,6 +1175,40 @@ class CallSession(
         }
     }
 
+    /**
+     * Their camera subscriber is connected and they say their microphone is on, yet no sound came for
+     * 5 s: what it receives may be gone on the media server. A phone that changed network (Wi-Fi to
+     * mobile data and back) publishes anew, and the server closes the old stream without telling
+     * anyone who receives it, so the call stays silent one way until it is hung up (seen live).
+     *
+     * A silence counts from the latest of: the last packet, their microphone coming on (a browser
+     * sends nothing while muted) and their camera connecting, and it must last [SILENCE_HELD_MS] past
+     * the engine's 5 s, which leaves a sender that keeps its stream (a restart) time to come back by
+     * itself. Then their camera is asked for again, ever less often ([SILENT_ASK_GAPS_MS]) and
+     * [SILENT_ASK_GAPS_MS].size times at most, until sound comes again. The request waits until the
+     * old subscriber has been let go, or the server would hand it to that one again. Nothing is done
+     * while the signaling is down (the resume rebuilds what failed).
+     */
+    private fun receivedSound(sound: ReceivedSound) {
+        val t = now()
+        for (key in sound.heard) links[key.sid]?.silentAsks = 0
+        for (l in links.values) {
+            l.audioOnAt = if (!l.audio) 0L else l.audioOnAt.takeIf { it != 0L } ?: t
+            l.cameraUpAt = if (l.state[StreamKind.Camera] != MediaConnection.Connected) 0L else l.cameraUpAt.takeIf { it != 0L } ?: t
+            l.silentSince = if (SubscriberKey(l.sid, StreamKind.Camera) !in sound.silent) 0L else l.silentSince.takeIf { it != 0L } ?: t
+        }
+        if (!joined || !signalingUp) return
+        for (l in links.values.toList()) {
+            if (l.silentSince == 0L || l.audioOnAt == 0L || l.cameraUpAt == 0L) continue
+            if (t - l.silentSince < SILENCE_HELD_MS || t - maxOf(l.audioOnAt, l.cameraUpAt) < SILENCE_COUNTS_MS) continue
+            if (l.silentAsks >= SILENT_ASK_GAPS_MS.size || t - l.silentAskAt < SILENT_ASK_GAPS_MS[l.silentAsks]) continue
+            l.silentAsks++
+            l.silentAskAt = t
+            l.silentSince = 0L
+            resubscribe(l, StreamKind.Camera, "no sound from them although their microphone is on (ask ${l.silentAsks})", SILENT_ASK_DELAY_MS)
+        }
+    }
+
     /** Asks [l]'s publisher for the layer the call screen wants, once per change. */
     private fun selectStream(l: PeerLink) {
         val handle = l.handle[StreamKind.Camera] ?: return
@@ -1112,8 +1220,11 @@ class CallSession(
         }))
     }
 
-    /** Drops [l]'s [kind] subscriber and asks again (8 times per person at most). */
-    private fun resubscribe(l: PeerLink, kind: StreamKind, why: String) {
+    /**
+     * Drops [l]'s [kind] subscriber and asks again (8 times per person at most). [askAfterMs]: the
+     * camera is asked for only that long after the old subscriber was dropped, not at once.
+     */
+    private fun resubscribe(l: PeerLink, kind: StreamKind, why: String, askAfterMs: Long = 0) {
         l.stallJobs.remove(kind)?.cancel()
         if (l.handle[kind] == null) return
         if (l.rebuilds >= MAX_SUBSCRIBER_REBUILDS) {
@@ -1129,7 +1240,14 @@ class CallSession(
         when (kind) {
             StreamKind.Camera -> {
                 l.offerRequested = false
-                requestCamera(l)
+                if (askAfterMs <= 0) {
+                    requestCamera(l)
+                } else if (waitingForMedia(l)) {
+                    // As requestCamera, only later: the retry sends the first request.
+                    l.offerRequested = true
+                    l.offerRequests = 0
+                    retryOfferLater(l, ++l.offerGeneration, askAfterMs)
+                }
             }
             StreamKind.Screen -> askScreen(l, why)
         }
@@ -1214,6 +1332,18 @@ class CallSession(
     private suspend fun hpbError(e: HpbInbound.Error) {
         log("signaling error: ${e.code}")
         if (e.message.contains("publish", ignoreCase = true) && pubSid != null && !pubAnswered) {
+            if (pubRestart) {
+                // The restart of a publisher the server had accepted: not a refusal of this user's sending.
+                pubAnswered = true
+                if (pubState == MediaConnection.Connected) {
+                    pubRestart = false
+                    cancelTimer(TimerKind.PublishDeadline)
+                    log("restarting what we send was refused; sending goes on as it was")
+                } else {
+                    republish("restarting what we send was refused")
+                }
+                return
+            }
             // The server answers offers in order: this refuses the oldest one still open. Seen live: a call
             // started with the conversation's old rights (video), the server's own rights (audio only) came
             // and the phone offered audio only; then the refusal of the first offer arrived.
@@ -1361,9 +1491,18 @@ class CallSession(
      * is built again at once instead of waiting for ICE to give up.
      */
     private suspend fun resumed() {
-        if (signalingDropped && joined) {
+        if (signalingDropped && joined && networkMoved) {
             signalingDropped = false
-            if (pubRebuildPending || (pubSid != null && pubState != MediaConnection.Connected)) {
+            moveToNewNetwork()
+        } else if (signalingDropped && joined) {
+            signalingDropped = false
+            // A restart that was answered is over: this drop is a new break and may restart again. One
+            // still waiting may be answered on the resumed socket: it keeps its time (a deadline that
+            // ran out meanwhile left pubRebuildPending, and the republish goes ahead).
+            if (pubRestart && pubAnswered) pubRestart = false
+            if (pubRestart && !pubRebuildPending && pubState != MediaConnection.Connected) {
+                startTimer(TimerKind.PublishDeadline, RESTART_DEADLINE_MS)
+            } else if (pubRebuildPending || (pubSid != null && pubState != MediaConnection.Connected)) {
                 pubAttempts = 0
                 republish("the signaling connection came back")
             }
@@ -1391,15 +1530,20 @@ class CallSession(
             l.early.clear()
             l.offerRequested = false
             l.sentSubstream = -1
+            l.silentAsks = 0
+            l.silentSince = 0L
         }
         // The old session's screen requests are void.
         screenAsks.clear()
         publishParticipants()
         signalingDropped = false
+        networkMoved = false
         pubRebuildPending = false
+        pubRestart = false
         pubAttempts = 0
         cancelTimer(TimerKind.PublishDeadline)
         cancelTimer(TimerKind.Republish)
+        cancelTimer(TimerKind.PublishStall)
         engine.rebuild()
         awaitingRoomAck = true
         reconcileRoster = true
@@ -1408,15 +1552,24 @@ class CallSession(
     /** What we send. A failed publisher is replaced (Reconnecting meanwhile, 45 s at most). */
     private suspend fun publisherState(c: MediaConnection) {
         if (pubState != c) log("sending: ${c.name.lowercase()}")
+        // Connected, then not (ICE "disconnected"): the path is gone more often than not. Restarted
+        // after a moment instead of after ICE gives up (10 s and more).
+        if (pubState == MediaConnection.Connected && c == MediaConnection.Connecting) startTimer(TimerKind.PublishStall, PUBLISH_STALL_MS)
         pubState = c
         when (c) {
             MediaConnection.Connected -> {
-                cancelTimer(TimerKind.PublishDeadline)
+                cancelTimer(TimerKind.PublishStall)
+                // The old path came back before a restart was answered: the restart keeps its deadline.
+                if (!pubRestart || pubAnswered) {
+                    cancelTimer(TimerKind.PublishDeadline)
+                    pubRestart = false
+                }
                 pubAttempts = 0
                 pubRebuildPending = false
                 refreshState()
             }
-            MediaConnection.Failed -> if (pubSid != null) republish("sending media failed")
+            // A restart under way has its own deadline.
+            MediaConnection.Failed -> if (pubSid != null && !(pubRestart && !pubAnswered)) republish("sending media failed")
             else -> Unit
         }
     }
@@ -1436,6 +1589,11 @@ class CallSession(
         if (!signalingUp) {
             pubRebuildPending = true
             enterReconnecting(why)
+            return
+        }
+        if (restartPublisher(why)) {
+            pubRebuildPending = false
+            cancelTimer(TimerKind.Republish)
             return
         }
         val wait = REPUBLISH_GAP_MS - (now() - lastPublishAt)
@@ -1671,9 +1829,20 @@ class CallSession(
                 startTimer(TimerKind.Poll, POLL_MS)
             }
             TimerKind.Reconnect -> if (reconnecting) end(CallEndReason.Failed, "could not reconnect")
-            TimerKind.PublishDeadline -> if (pubSid != null && pubState != MediaConnection.Connected) republish("sending media did not connect in time")
+            TimerKind.PublishDeadline -> when {
+                pubSid != null && pubState != MediaConnection.Connected -> republish("sending media did not connect in time")
+                pubRestart && !pubAnswered -> {
+                    // Sending works on the old path; the restart got no answer and is let go.
+                    pubAnswered = true
+                    pubRestart = false
+                    log("the restart got no answer; sending goes on as it was")
+                }
+            }
             TimerKind.Republish -> if (pubRebuildPending) republish("sending media failed")
             TimerKind.PeerGrace -> if (peerGone) end(CallEndReason.PeerHungUp, "the other person did not come back")
+            TimerKind.PublishStall -> if (pubSid != null && pubState == MediaConnection.Connecting && pubAnswered && !pubRestart) {
+                republish("sending media is interrupted")
+            }
         }
     }
 
@@ -1842,10 +2011,26 @@ class CallSession(
         const val JOIN_CHECK_MS = 5_000L
         const val LONG_JOIN_DEADLINE_MS = 95_000L
         const val PUBLISH_DEADLINE_MS = 15_000L
+
+        /** A restarted publisher (same sid) that has not connected by then is replaced by a new one. */
+        const val RESTART_DEADLINE_MS = 8_000L
+
+        /** What we send, connected and then not: restarted after this long (ICE gives up after 10 s and more). */
+        const val PUBLISH_STALL_MS = 3_000L
         const val MAX_PUBLISH_ATTEMPTS = 4
         const val PEER_GRACE_MS = 28_000L
         const val SUBSCRIBER_STALL_MS = 10_000L
         const val MAX_SUBSCRIBER_REBUILDS = 8
+
+        /**
+         * receivedSound: how long the engine's silence must hold, how long after their microphone came on
+         * or their camera connected a silence counts, the gap before each ask (the first needs none), and
+         * the wait between dropping the old subscriber and the request.
+         */
+        const val SILENCE_HELD_MS = 2_000L
+        const val SILENCE_COUNTS_MS = 7_000L
+        val SILENT_ASK_GAPS_MS = longArrayOf(0L, 10_000L, 20_000L, 40_000L, 60_000L)
+        const val SILENT_ASK_DELAY_MS = 1_500L
         /** Screen requests per share (each rebuilds the media server's subscriber). */
         const val MAX_SCREEN_REQUESTS = 3
         const val REPUBLISH_GAP_MS = 5_000L

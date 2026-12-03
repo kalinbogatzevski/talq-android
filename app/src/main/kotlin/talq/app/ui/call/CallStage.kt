@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.view.TextureView
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -52,7 +53,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -70,6 +73,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.viewinterop.AndroidView
 import org.webrtc.EglBase
 import org.webrtc.EglRenderer
@@ -142,6 +146,7 @@ fun PersonTile(call: CallController.ActiveCall, p: CallParticipant, videos: Map<
     val colors = TalqTheme.colors
     val density = LocalDensity.current
     val track = videos[SubscriberKey(p.sid, StreamKind.Camera)]
+    val signal by call.engine.signalQuality.collectAsStateWithLifecycle()
     var layer by remember(p.sid) { mutableIntStateOf(-1) }
     // Off the screen (scrolled away, or the grid gave way to a screen share): the lowest layer.
     DisposableEffect(p.sid) {
@@ -177,7 +182,7 @@ fun PersonTile(call: CallController.ActiveCall, p: CallParticipant, videos: Map<
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
             )
         }
-        NameLabel(p, Modifier.align(Alignment.BottomStart).padding(8.dp))
+        NameLabel(p, signal[p.sid], Modifier.align(Alignment.BottomStart).padding(8.dp))
     }
 }
 
@@ -190,7 +195,7 @@ fun PersonPicture(call: CallController.ActiveCall, p: CallParticipant, size: Int
 }
 
 @Composable
-private fun NameLabel(p: CallParticipant, modifier: Modifier) {
+private fun NameLabel(p: CallParticipant, signal: Int?, modifier: Modifier) {
     val colors = TalqTheme.colors
     Row(
         modifier
@@ -199,11 +204,50 @@ private fun NameLabel(p: CallParticipant, modifier: Modifier) {
             .padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (signal != null) {
+            SignalBars(signal)
+            Spacer(Modifier.width(6.dp))
+        }
         if (!p.audio) {
             Icon(Icons.Filled.MicOff, contentDescription = "Microphone off", tint = colors.danger, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(4.dp))
         }
         Text(p.displayName, style = MaterialTheme.typography.labelMedium, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * TalQ for desktop's signal bars: three rising bars, as many filled as [level] (SignalQuality: 0 lost
+ * .. 3 good), green, amber or red; lost is all three dim grey ("no signal", not an alarm).
+ */
+@Composable
+internal fun SignalBars(level: Int, modifier: Modifier = Modifier) {
+    val colors = TalqTheme.colors
+    val color = when {
+        level >= 3 -> colors.online
+        level == 2 -> colors.amber
+        level == 1 -> colors.danger
+        else -> colors.textSecondary
+    }
+    val word = when (level) {
+        3 -> "good"
+        2 -> "fair"
+        1 -> "poor"
+        else -> "lost"
+    }
+    Canvas(modifier.size(13.dp, 10.dp).semantics { contentDescription = "Signal $word" }) {
+        val barW = 3.dp.toPx()
+        val gap = 2.dp.toPx()
+        for (b in 0 until 3) {
+            val h = (4 + b * 3).dp.toPx()
+            val alpha = if (b < level) 1f else if (level == 0) 0.30f else 0.22f
+            drawRoundRect(
+                color.copy(alpha = color.alpha * alpha),
+                topLeft = Offset(b * (barW + gap), size.height - h),
+                size = Size(barW, h),
+                cornerRadius = CornerRadius(1.dp.toPx()),
+            )
+        }
     }
 }
 
@@ -400,6 +444,7 @@ private fun PeopleStrip(
     modifier: Modifier = Modifier,
 ) {
     val colors = TalqTheme.colors
+    val signal by call.engine.signalQuality.collectAsStateWithLifecycle()
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).then(modifier),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -427,7 +472,13 @@ private fun PeopleStrip(
                         )
                     }
                 }
-                Text(p.displayName, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    signal[p.sid]?.let {
+                        SignalBars(it)
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(p.displayName, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }

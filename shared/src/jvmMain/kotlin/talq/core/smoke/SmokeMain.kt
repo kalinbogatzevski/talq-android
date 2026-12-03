@@ -20,6 +20,7 @@ import talq.core.call.IceServer
 import talq.core.call.LocalCandidate
 import talq.core.call.MediaConnection
 import talq.core.call.MediaEngine
+import talq.core.call.ReceivedSound
 import talq.core.call.PublishRights
 import talq.core.call.RemoteStatus
 import talq.core.call.SubscriberKey
@@ -571,6 +572,7 @@ object SmokeMain {
     private class StubEngine : MediaEngine {
         override suspend fun createPublisherOffer(iceServers: List<IceServer>, rights: PublishRights, video: Boolean): String = CANNED_SDP
         override suspend fun setPublisherAnswer(sdp: String) {}
+        override suspend fun restartPublisher(): String? = null
         override fun closePublisher() {}
         override suspend fun answerSubscriber(key: SubscriberKey, offerSdp: String, iceServers: List<IceServer>): String = CANNED_SDP
         override fun closeSubscriber(key: SubscriberKey) {}
@@ -583,6 +585,7 @@ object SmokeMain {
         override val publisher = MutableStateFlow(MediaConnection.New)
         override val subscribers = MutableStateFlow<Map<SubscriberKey, MediaConnection>>(emptyMap())
         override val remoteStatus: Flow<RemoteStatus> = emptyFlow()
+        override val receivedSound: Flow<ReceivedSound> = emptyFlow()
         override fun rebuild() {}
         override fun close() {}
 

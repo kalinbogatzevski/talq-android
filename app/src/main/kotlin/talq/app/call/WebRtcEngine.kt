@@ -5,10 +5,13 @@ import talq.app.BuildConfig
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -41,7 +44,10 @@ import talq.core.call.IceServer
 import talq.core.call.LocalCandidate
 import talq.core.call.MediaConnection
 import talq.core.call.MediaEngine
+import talq.app.net.NetTransport
 import talq.core.call.PublishRights
+import talq.core.call.ReceivedSound
+import talq.core.call.SignalQuality
 import talq.core.call.RemoteStatus
 import talq.core.call.StreamKind
 import talq.core.call.SubscriberKey
@@ -112,6 +118,31 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
     /** False when camera subscribers are connected but no audio packet came from any in the last 5 s. */
     val audioArrives: StateFlow<Boolean> = _audioArrives.asStateFlow()
 
+    private val _receivedSound = MutableSharedFlow<ReceivedSound>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    private val _mediaNetwork = MutableStateFlow<NetTransport?>(null)
+
+    /**
+     * The network what we send goes over, from the publisher's selected ICE pair (its local candidate's
+     * network): what the call really uses, which can lag the phone's default network for a while after
+     * Wi-Fi comes back. Null while unknown (no pair yet, a VPN, a kind libwebrtc does not name).
+     */
+    val mediaNetwork: StateFlow<NetTransport?> = _mediaNetwork.asStateFlow()
+
+    override val receivedSound: Flow<ReceivedSound> = _receivedSound.asSharedFlow()
+
+    private val _signalQuality = MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    /**
+     * The signal bars per session (SignalQuality's level, 0 lost .. 3 good) of what comes from each
+     * person's camera subscriber (sound and picture), every 2 s; a person shows once their subscriber
+     * has connected. As TalQ for desktop's tiles.
+     */
+    val signalQuality: StateFlow<Map<String, Int>> = _signalQuality.asStateFlow()
+
+    // Worker thread only: statistics rounds since they started (the bars move every 4th, 2 s).
+    private var statsRounds = 0
+
     private val _frontCamera = MutableStateFlow(true)
 
     /** The camera in use faces the user (the preview is mirrored then). */
@@ -151,6 +182,14 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
         var lastGrowth = 0L
         var speaking = false
         var heard = false
+
+        // The signal bars: the last stats read (all inbound streams), and the level over 2 s windows.
+        val quality = SignalQuality()
+        var rxLost = 0L
+        var rxRecv = 0L
+        var rxJitterMs = 0.0
+        var rxValid = false
+        var wasConnected = false
     }
 
     /** Steps for the call's timeline (the first sound received from each person). Any thread. */
@@ -286,6 +325,21 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
             pubPending.toList().also { pubPending.clear() }
         }
         pending.forEach { pc.addIceCandidate(it) }
+    }
+
+    override suspend fun restartPublisher(): String? {
+        check(!closed) { "media closed" }
+        val pc = synchronized(lock) {
+            val p = pub ?: return null
+            if (!pubRemoteSet) return null
+            // The restart's remote candidates wait for its answer (their credentials are new).
+            pubRemoteSet = false
+            pubPending.clear()
+            p
+        }
+        val offer = pc.awaitCreate(offer = true, iceRestart = true)
+        pc.awaitSetLocal(offer)
+        return offer.description
     }
 
     override fun closePublisher() {
@@ -577,28 +631,53 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
                 s.pc.getStats { report ->
                     var packets = 0L
                     var level = 0.0
+                    var lost = 0L
+                    var received = 0L
+                    var jitter = 0.0
                     for (st in report.statsMap.values) {
-                        if (st.type == "inbound-rtp" && st.members["kind"] == "audio") {
-                            packets += (st.members["packetsReceived"] as? Number)?.toLong() ?: 0L
+                        if (st.type != "inbound-rtp") continue
+                        val got = (st.members["packetsReceived"] as? Number)?.toLong() ?: 0L
+                        received += got
+                        lost += (st.members["packetsLost"] as? Number)?.toLong() ?: 0L
+                        jitter = maxOf(jitter, (st.members["jitter"] as? Number)?.toDouble() ?: 0.0)
+                        if (st.members["kind"] == "audio") {
+                            packets += got
                             level = maxOf(level, (st.members["audioLevel"] as? Number)?.toDouble() ?: 0.0)
                         }
                     }
-                    onWorker { subStats(s, packets, level) }
+                    onWorker {
+                        subStats(s, packets, level)
+                        s.rxLost = lost
+                        s.rxRecv = received
+                        s.rxJitterMs = jitter * 1000.0
+                        s.rxValid = true
+                    }
                 }
             }
             val p = pub
             if (p != null) {
                 p.getStats { report ->
                     var level = 0.0
+                    var pairId: String? = null
                     for (st in report.statsMap.values) {
                         if (st.type == "media-source" && st.members["kind"] == "audio") {
                             level = maxOf(level, (st.members["audioLevel"] as? Number)?.toDouble() ?: 0.0)
                         }
+                        if (st.type == "transport") (st.members["selectedCandidatePairId"] as? String)?.let { pairId = it }
                     }
-                    onWorker { ownStats(level) }
+                    val local = (pairId?.let { report.statsMap[it] }?.members?.get("localCandidateId") as? String)?.let { report.statsMap[it] }
+                    val net = transportOfCandidate(local?.members?.get("networkAdapterType") as? String, local?.members?.get("networkType") as? String)
+                    onWorker {
+                        ownStats(level)
+                        if (net != _mediaNetwork.value) {
+                            Log.i(TAG, "media network: ${net ?: "unknown"}")
+                            _mediaNetwork.value = net
+                        }
+                    }
                 }
             }
             refreshAudioArrives()
+            if (++statsRounds % 4 == 0) refreshSignalQuality()
         }, STATS_MS, STATS_MS, TimeUnit.MILLISECONDS)
     }
 
@@ -638,12 +717,50 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
             it.key.kind == StreamKind.Camera && it.key.sid !in silenced && _subscribers.value[it.key] == MediaConnection.Connected
         }
         _audioArrives.value = connected.isEmpty() || connected.any { it.lastPackets < 0 || now - it.lastGrowth < AUDIO_SILENCE_MS }
+        // For the call: per subscriber, silenced ones too (their packets still come, only unplayed).
+        val measured = subs.values.filter {
+            it.key.kind == StreamKind.Camera && it.lastPackets >= 0 && _subscribers.value[it.key] == MediaConnection.Connected
+        }
+        // Every round, also an empty one: the call stamps when microphones came on and cameras connected.
+        val (recent, quiet) = measured.partition { now - it.lastGrowth < AUDIO_SILENCE_MS }
+        _receivedSound.tryEmit(ReceivedSound(
+            heard = recent.filter { it.lastPackets > 0 }.mapTo(HashSet()) { it.key },
+            silent = quiet.mapTo(HashSet()) { it.key },
+        ))
     }
 
     private fun stopStats() {
         stats?.cancel(false)
         stats = null
         _audioArrives.value = true
+        _mediaNetwork.value = null
+        _signalQuality.value = emptyMap()
+    }
+
+    /** Worker thread, every 2 s: each camera subscriber's window, read one round late (as desktop). */
+    private fun refreshSignalQuality() {
+        val levels = HashMap<String, Int>()
+        for (s in subs.values) {
+            if (s.key.kind != StreamKind.Camera) continue
+            val connected = _subscribers.value[s.key] == MediaConnection.Connected
+            if (connected) s.wasConnected = true
+            if (!s.wasConnected) continue
+            if (!connected) s.rxValid = false
+            levels[s.key.sid] = s.quality.onTick(connected, s.rxValid, s.rxLost, s.rxRecv, s.rxJitterMs)
+        }
+        if (levels != _signalQuality.value) _signalQuality.value = levels
+    }
+
+    /** A local ICE candidate's network ("networkAdapterType" first, then the older "networkType"). */
+    private fun transportOfCandidate(adapter: String?, type: String?): NetTransport? {
+        val kind = adapter?.takeIf { it.isNotEmpty() && it != "unknown" } ?: type
+        return when {
+            kind == null -> null
+            kind == "wifi" -> NetTransport.Wifi
+            kind.startsWith("cellular") -> NetTransport.Mobile
+            kind == "ethernet" -> NetTransport.Ethernet
+            else -> null
+        }
     }
 
     // ---------------------------------------------------------------- rebuild and close
@@ -980,7 +1097,7 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
     }
 }
 
-internal suspend fun PeerConnection.awaitCreate(offer: Boolean): SessionDescription =
+internal suspend fun PeerConnection.awaitCreate(offer: Boolean, iceRestart: Boolean = false): SessionDescription =
     suspendCancellableCoroutine { cont ->
         val observer = object : SdpObserver {
             override fun onCreateSuccess(sdp: SessionDescription) {
@@ -994,7 +1111,9 @@ internal suspend fun PeerConnection.awaitCreate(offer: Boolean): SessionDescript
             override fun onSetSuccess() {}
             override fun onSetFailure(error: String?) {}
         }
-        if (offer) createOffer(observer, MediaConstraints()) else createAnswer(observer, MediaConstraints())
+        val constraints = MediaConstraints()
+        if (iceRestart) constraints.mandatory.add(MediaConstraints.KeyValuePair("IceRestart", "true"))
+        if (offer) createOffer(observer, constraints) else createAnswer(observer, constraints)
     }
 
 internal suspend fun PeerConnection.awaitSetLocal(sdp: SessionDescription) = awaitSet { setLocalDescription(it, sdp) }

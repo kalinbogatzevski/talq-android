@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -522,6 +524,11 @@ class CallController(context: Context, private val container: AppContainer) {
         val withRingback = !r.incoming && oneToOne
         // start()/answer() return once set up; the call goes on in the session.
         callScope.launch { if (r.incoming) session.answer(r.video) else session.start(r.video) }
+        // The phone moving to another network (Wi-Fi to mobile data or back) moves the call at once,
+        // instead of waiting for its connections to fail on the old one.
+        callScope.launch {
+            container.network.networkId.drop(1).filter { it != 0L }.collect { session.networkChanged() }
+        }
         // The signaling client lives until the session has left everything.
         callScope.launch {
             http.use {

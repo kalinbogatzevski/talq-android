@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.13.7
+
+- **Calls stay up when a phone switches between Wi-Fi and mobile data**: a phone that changed network during a
+  call started sending again on a new connection, and the stream the other side was listening to ended without
+  anyone telling them, so they heard nothing ("Can't hear them") until someone hung up. Now the phone that
+  changed network reconnects the stream it already had, and the other side keeps hearing it after a short gap.
+  The call moves to the new network as soon as the phone switches, instead of waiting a quarter of a minute
+  for the old connection to give up.
+- **A call that goes silent asks again by itself**: when nothing has come from the other person for 5 seconds
+  although their microphone is on, TalQ asks for their sound and picture again, a few times and less and less
+  often. This also brings back calls with apps that still start a new connection after a network change.
+- **Wi-Fi or mobile data on the call screen**: under the call's time, a coloured dot and a word show which
+  network the call goes over: Wi-Fi (green), Mobile data (amber) or No network (red). It changes as the call
+  moves from one to the other.
+- **Signal bars, as in TalQ for desktop**: three bars show how well each person's sound and picture arrive
+  (green, amber, red; grey when nothing arrives), worked out from lost packets and jitter every 2 seconds. In a
+  call between two people they sit next to the network; in a group call, on each person's picture.
+
 ## 0.13.6
 
 - **"Next: <topic>" stays until you use it**: the shortcut to the next topic with unread messages no longer comes and
