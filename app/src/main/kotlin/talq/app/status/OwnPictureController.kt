@@ -40,6 +40,8 @@ data class OwnPictureUi(
     val custom: Boolean? = null,
     /** What last worked while a screen showed the actions: a short line says so; null otherwise. */
     val done: PictureWork? = null,
+    /** The server refuses picture changes: the actions are gone and one line says why. */
+    val refused: Boolean = false,
 )
 
 /**
@@ -47,6 +49,8 @@ data class OwnPictureUi(
  * or remove it, from the status sheet and from Settings. Nextcloud has no setting or capability that says whether a
  * server allows it, so the actions are offered until the server refuses one ([TalkError.Forbidden]: its own 403, or
  * a web server rule in front of it); then they are hidden for that account until the process ends, after one toast.
+ * A probe that changes nothing ([probe]) may hide them earlier, but only until it is asked again: for some accounts
+ * this is the only way to set a picture.
  * The branded build never offers them: its organisation's server sets the pictures from elsewhere and refuses the
  * route.
  *
@@ -84,8 +88,15 @@ class OwnPictureController(
     /** Nobody is signed in: a photo picked now is dropped, never kept for the next account. */
     private var signedOutNow = false
 
-    /** [prefix] of the account whose server refused a change in this process: the actions stay hidden for it. */
+    /**
+     * [prefix] of the account whose server refused a change or removal in this process: the actions stay hidden for it.
+     * Only a real refusal sets it ([refused]); a probe never clears it.
+     */
     private var refusedFor: String? = null
+
+    /** The last [probe] of this session found the route refused: hidden until a probe says otherwise. */
+    private var probeRefused = false
+    private var probeJob: Job? = null
 
     /** The screens showing the actions now: a failure while none is shown is said in a toast. */
     private var watchers = 0
@@ -118,7 +129,9 @@ class OwnPictureController(
         detach()
         session = s
         prefix = s.client.userAvatarPrefix(s.user.userId)
-        _ui.value = OwnPictureUi(available = !Brand.isBranded && refusedFor != prefix)
+        val refusedHere = refusedFor == prefix
+        _ui.value = OwnPictureUi(available = !Brand.isBranded && !refusedHere, refused = refusedHere)
+        probe(s)
         if (watchers > 0) look()
         pending?.let {
             pending = null
@@ -129,8 +142,11 @@ class OwnPictureController(
     private fun detach() {
         job?.cancel()
         lookJob?.cancel()
+        probeJob?.cancel()
         job = null
         lookJob = null
+        probeJob = null
+        probeRefused = false
         session = null
         prefix = ""
         _ui.value = OwnPictureUi()
@@ -148,13 +164,43 @@ class OwnPictureController(
      */
     fun watching(on: Boolean) {
         watchers = (watchers + if (on) 1 else -1).coerceAtLeast(0)
-        if (on && watchers == 1) look()
+        if (on && watchers == 1) {
+            // Only the probe said no: asked again (the rule may be gone, or the answer was a passing one).
+            if (probeRefused) session?.let(::probe)
+            look()
+        }
         if (watchers == 0) _ui.update { it.copy(error = null, done = null) }
     }
 
     /** Show [text] as the actions' failure line, or in a toast when they are not on screen. */
     fun say(text: String) {
         if (watchers > 0) _ui.update { it.copy(error = text, done = null) } else Toast.makeText(appContext, text, Toast.LENGTH_LONG).show()
+    }
+
+    /**
+     * Does the server refuse picture changes ([TalkClient.ownAvatarRefused])? Asked when the session opens, and again
+     * when a screen with the actions opens while the last answer was yes. Yes hides the actions before anyone taps
+     * them, but only until the next answer: a refusal of this request is a hint, not the change refused (it may also
+     * be a passing one). A no shows them again. A real refusal ([refusedFor]) wins: nothing is asked over it. No
+     * answer changes nothing: the change itself still finds out.
+     */
+    private fun probe(s: TalkSession) {
+        if (Brand.isBranded || refusedFor == prefix || probeJob?.isActive == true) return
+        probeJob = scope.launch {
+            try {
+                val refusedNow = s.client.ownAvatarRefused()
+                // Signed out, or a change or removal was refused meanwhile.
+                if (session !== s || refusedFor == prefix) return@launch
+                probeRefused = refusedNow
+                _ui.update { it.copy(available = !refusedNow, refused = refusedNow, error = if (refusedNow) null else it.error) }
+                // Shown again: whether the picture is one the user set was not asked while they were hidden.
+                if (!refusedNow && watchers > 0) look()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: TalkError) {
+                Log.w(TAG, "picture route not probed: ${e::class.simpleName}")
+            }
+        }
     }
 
     /** Whether the picture is one the user set, once per session (a change or removal sets it from then on). */
@@ -259,7 +305,9 @@ class OwnPictureController(
     /** The server refused the route: hide the actions for this account, and say why once (they are gone from view). */
     private fun refused() {
         refusedFor = prefix
-        _ui.update { it.copy(available = false, error = null, done = null) }
+        probeJob?.cancel()
+        probeRefused = false
+        _ui.update { it.copy(available = false, refused = true, error = null, done = null) }
         Toast.makeText(appContext, "This server doesn't allow changing your picture.", Toast.LENGTH_LONG).show()
     }
 

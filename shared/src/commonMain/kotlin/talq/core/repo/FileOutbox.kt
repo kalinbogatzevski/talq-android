@@ -124,7 +124,18 @@ class FileOutbox internal constructor(
     private val queue = Channel<String>(Channel.UNLIMITED)
     private val pending = MutableStateFlow<Map<String, Pending>>(emptyMap())
 
-    private class Pending(val file: FileToSend, val name: String, val batch: Batch, val first: Boolean) {
+    /**
+     * [fromScreen]: sent on a screen of the room; its post may pass what is unread in its own tab (UnreadTracker.postedHere),
+     * nothing newer than [newestAtSend], the room's newest message known then.
+     */
+    private class Pending(
+        val file: FileToSend,
+        val name: String,
+        val batch: Batch,
+        val first: Boolean,
+        val fromScreen: Boolean,
+        val newestAtSend: Long,
+    ) {
         @Volatile var job: Job? = null
 
         /** What goes up (the file itself, or what [FileToSend.prepare] made of it); null until its first turn. */
@@ -213,7 +224,11 @@ class FileOutbox internal constructor(
                 replyToId = if (i == 0 && title.isEmpty()) replyToId else 0L,
             )
         }
-        pending.update { map -> map + files.indices.associate { i -> keys[i] to Pending(files[i], names[i], batch, first = i == 0) } }
+        val fromScreen = session.onScreen(token)
+        val newest = session.newestKnown(token)
+        pending.update { map ->
+            map + files.indices.associate { i -> keys[i] to Pending(files[i], names[i], batch, first = i == 0, fromScreen, newest) }
+        }
         _entries.update { it + created }
         for (key in keys) queue.trySend(key)
         session.roomActions.wroteIn(token)
@@ -239,17 +254,25 @@ class FileOutbox internal constructor(
      */
     fun discard(referenceId: String): DiscardedFile? {
         val p = pending.value[referenceId]
+        // Before it goes: "Sending…" may be a post the server already has (it moved the read marker then).
+        val sharing = _entries.value.firstOrNull { it.referenceId == referenceId && it.state == FileSendState.Sharing }
         val carried = if (p == null) null else handOver(referenceId, p)
         finish(referenceId)
         if (p == null) return null
+        if (sharing == null) session.postedHere(token, referenceId, null, fromScreen = false)
         p.job?.cancel()
         val up = p.uploaded
         session.launch {
+            // Posted after all: its move of the read marker is put back like any post's (UnreadTracker.postedHere).
+            val found = if (sharing != null) confirm(referenceId) else null
+            if (sharing != null) {
+                session.postedHere(token, referenceId, found?.let { asPosted(p, sharing, it, sharing.threadId) }, p.fromScreen, p.newestAtSend)
+            }
             files.discardResume(p.resume)
             if (up != null) {
                 // Outside the draft flow the uploaded file is the very file a share would point
                 // at: when the post went through after all (its answer was lost), keep it.
-                if (!up.draft && confirm(referenceId, tries = 1) != null) return@launch
+                if (!up.draft && (if (sharing != null) found else confirm(referenceId, tries = 1)) != null) return@launch
                 files.discardUpload(up)
             }
         }
@@ -338,8 +361,9 @@ class FileOutbox internal constructor(
             val already = confirm(key, tries = 1)
             if (already != null) {
                 p.uploaded = null
+                val posted = asPosted(p, entry, already, threadId)
                 settleTopic(key, p, entry, already)
-                finish(key)
+                if (finish(key)) session.postedHere(token, key, posted, p.fromScreen, p.newestAtSend)
                 return
             }
         }
@@ -357,10 +381,14 @@ class FileOutbox internal constructor(
             }).also { p.uploaded = it }
         }
 
+        // No screen on the room: what is unread there is looked at first, so the marker the post moves can go back.
+        session.beforePost(token, p.fromScreen)
         setState(key, FileSendState.Sharing)
         // Read after that: a discarded file of the same send may have left it its caption (see handOver).
         val now = _entries.value.firstOrNull { it.referenceId == key } ?: return
         var message: ChatMessage? = null
+        // What the unread tracker knows now, for the post's move of the read marker (UnreadTracker.postedHere).
+        session.posting(token, key)
         try {
             files.share(
                 token, uploaded, key,
@@ -376,19 +404,40 @@ class FileOutbox internal constructor(
         } catch (e: TalkError) {
             // The answer may have been lost after the server posted the file: only a message
             // in the chat tells. (A plain refusal is not worth the look.)
-            if (e is TalkError.Forbidden || e is TalkError.Unauthorized || e is TalkError.QuotaExceeded) throw e
+            if (e is TalkError.Forbidden || e is TalkError.Unauthorized || e is TalkError.QuotaExceeded) {
+                session.postedHere(token, key, null, fromScreen = false)
+                throw e
+            }
             message = confirm(key, tries = 1) ?: throw e
         }
         // From here the file IS posted: nothing below may turn the entry into a failure, and
         // a discard must not delete the file any more.
         p.uploaded = null
         if (message == null) message = confirm(key)
+        val posted = message?.let { asPosted(p, entry, it, threadId) }
         settleTopic(key, p, entry, message)
-        finish(key)
+        // The server has moved the read marker to it, past the other topics (see UnreadTracker.postedHere); here
+        // or in onArrived, whichever takes the entry. Not found back: the marker stays where the post put it.
+        if (finish(key)) session.postedHere(token, key, posted, p.fromScreen, p.newestAtSend)
     }
 
     private fun startsTopic(p: Pending, entry: FileOutboxEntry): Boolean =
         p.first && entry.threadTitle.isNotEmpty() && !p.batch.topic.isCompleted
+
+    /**
+     * [message] as posted, for the unread tracker: in [threadId], the topic the file went into (0 = none), also when
+     * this copy does not say; the first file of a topic is in that topic, also when this copy came before the topic
+     * existed. Before [settleTopic], which ends [startsTopic].
+     */
+    private fun asPosted(p: Pending, entry: FileOutboxEntry, message: ChatMessage, threadId: Long): ChatMessage = when {
+        startsTopic(p, entry) -> if (message.topicId == 0L) {
+            message.copy(isThread = true, threadId = message.id, threadTitle = message.threadTitle.ifEmpty { entry.threadTitle })
+        } else {
+            message
+        }
+        threadId > 0L && message.topicId != threadId -> message.copy(isThread = true, threadId = threadId)
+        else -> message
+    }
 
     /** The first file of a topic-starting send is posted: tell the files that wait for the topic. */
     private fun settleTopic(key: String, p: Pending, entry: FileOutboxEntry, message: ChatMessage?) {
@@ -437,14 +486,23 @@ class FileOutbox internal constructor(
         val p = pending.value[key] ?: return
         val entry = _entries.value.firstOrNull { it.referenceId == key } ?: return
         p.uploaded = null
+        // The entry has the topic run() posts it into (set before the post).
+        val posted = asPosted(p, entry, message, entry.threadId)
         settleTopic(key, p, entry, message)
-        finish(key)
+        // Before run() gets there: it is cancelled below.
+        if (finish(key)) session.postedHere(token, key, posted, p.fromScreen, p.newestAtSend)
         p.job?.cancel()
     }
 
-    private fun finish(key: String) {
-        pending.update { it - key }
+    /** The entry goes. True when this call took it (not gone already). */
+    private fun finish(key: String): Boolean {
+        var had = false
+        pending.update {
+            had = key in it
+            it - key
+        }
         _entries.update { list -> list.filterNot { it.referenceId == key } }
+        return had
     }
 
     private fun setState(key: String, state: FileSendState, onlyWhileUploading: Boolean = false) {

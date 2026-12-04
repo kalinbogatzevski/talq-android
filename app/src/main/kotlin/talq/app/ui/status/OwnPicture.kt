@@ -106,7 +106,18 @@ fun OwnPictureActions(controller: OwnPictureController, modifier: Modifier = Mod
         controller.watching(true)
         onDispose { controller.watching(false) }
     }
-    if (!ui.available) return
+    if (!ui.available) {
+        if (ui.refused) {
+            Text(
+                "This server doesn't allow changing your picture.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+                maxLines = 2,
+                modifier = modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+            )
+        }
+        return
+    }
     val idle = ui.work == null
     Column(modifier) {
         // The second button goes under the first where both do not fit (a large font size).

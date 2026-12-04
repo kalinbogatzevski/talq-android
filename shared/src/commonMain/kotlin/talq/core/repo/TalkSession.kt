@@ -1,6 +1,7 @@
 package talq.core.repo
 
 import io.ktor.client.HttpClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -17,6 +18,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import talq.core.TalkClient
 import talq.core.TalkError
 import talq.core.TalkFiles
@@ -300,6 +302,57 @@ class TalkSession private constructor(
     /** The room's unread tracker if something already made one; never creates it. */
     fun unreadIfCreated(token: String): UnreadTracker? = unreadTrackers.value[token]
 
+    /**
+     * A post is about to go into [token] while no screen shows it (a notification's Reply, the share sheet, a text
+     * or file from earlier, an upload that outlived its screen): bring the room's unread tracker up to date first,
+     * so [postedHere] knows what the post goes past. Waits [BEFORE_POST_MS] at most and never fails the post.
+     * [fromScreen]: it was sent on a screen of the room; only that screen, still showing, keeps the tracker itself, and
+     * only once the room's first scan has answered (a share opens the room before its file is up; a post right after
+     * opening the room may go before that scan).
+     */
+    internal suspend fun beforePost(token: String, fromScreen: Boolean) {
+        if (!supportsTopics) return
+        if (fromScreen && onScreen(token) && unreadIfCreated(token)?.state?.value?.loaded == true) return
+        // On the session's scope: what runs past the wait still finishes (a list reload cut off would stay "loading").
+        val ready = scope.async {
+            if (!rooms.refresh()) return@async
+            val room = rooms.room(token) ?: return@async
+            if (room.isFederated) return@async
+            // Nothing unread: only a tracker that exists is looked at (no request), so it holds back nothing that
+            // was read elsewhere since.
+            val tracker = if (room.unreadMessages > 0) unread(token) else unreadIfCreated(token)
+            tracker?.refresh()
+            Unit
+        }
+        try {
+            withTimeoutOrNull(BEFORE_POST_MS) { ready.await() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Not known then: the post goes all the same.
+        }
+    }
+
+    /** A post with outbox key [ref] goes out into [token] now: see [UnreadTracker.posting]. */
+    internal fun posting(token: String, ref: String) {
+        unreadIfCreated(token)?.posting(ref)
+    }
+
+    /**
+     * The post with outbox key [ref] into [token] is in the chat as [m] (in the topic it was posted into) and the server
+     * has it; [fromScreen]: it was made on a screen of the room, [knownNewest]: the room's newest message known then
+     * ([newestKnown]). See [UnreadTracker.postedHere]. Null: it is not, or could not be read back.
+     */
+    internal fun postedHere(token: String, ref: String, m: ChatMessage?, fromScreen: Boolean, knownNewest: Long = 0L) {
+        val tracker = unreadIfCreated(token) ?: return
+        // Made on the room's screen only if that still shows the room as it lands: a text that waited for the network,
+        // or a file that outlived its screen, may not pass what came while nobody looked.
+        if (m == null) tracker.notPosting(ref) else tracker.postedHere(m, ref, fromScreen && onScreen(token), knownNewest)
+    }
+
+    /** A screen of [token] shows it now: a post made now is made there. */
+    internal fun onScreen(token: String): Boolean = chatsOf(token).any { it.isLive }
+
     private fun feed(token: String): RoomFeed =
         getOrCreate(feeds, token) { RoomFeed(client, token, scope, waker, ::tryUnsent) { chatRefused(token, ChatScope.All, it) } }
 
@@ -396,6 +449,9 @@ class TalkSession private constructor(
     }
 
     companion object {
+        /** How long a post waits for [beforePost]. */
+        private const val BEFORE_POST_MS = 5_000L
+
         /**
          * Validate [credentials] against the server and build a session. Throws
          * [TalkError.Unauthorized] when the app password no longer works, [TalkError.Network]

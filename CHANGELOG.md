@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.13.8
+
+- **Replying in a topic no longer marks the other topics as read**: the server takes every message you send as
+  "read up to here" for the whole conversation, so a reply in one topic made the unread messages in all the other
+  topics count as read, on every device, and the "Next: <topic>" shortcut disappeared by itself. TalQ now puts the
+  conversation's read position back after your own message, so what you have not read stays unread: for a reply in
+  the chat, a reply from a notification, a file or voice message, a text shared from another app, and a message
+  forwarded into another conversation.
+- **Unread numbers count only what you have not read**: the number on a conversation, on its folder and on the app
+  icon no longer counts your own messages or messages you already read in another topic.
+- **"What's new" in Settings**: Settings > About opens the list of every version's changes, also for the versions an
+  update skipped.
+- **Change picture only where it can work**: on a server that does not allow changing your picture, the buttons are
+  replaced by a short line that says so.
+- **Signal bars in a group call with one other person** show next to the network, as in a call between two people.
+
 ## 0.13.7
 
 - **Calls stay up when a phone switches between Wi-Fi and mobile data**: a phone that changed network during a

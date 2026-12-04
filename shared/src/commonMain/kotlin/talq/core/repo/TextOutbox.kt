@@ -172,6 +172,10 @@ internal class TextOutbox(private val session: TalkSession, val token: String) {
         val nextTry: Long = 0L,
         val lastActivity: Long = 0L,
         val settleUntil: Long = 0L,
+        /** Sent on a screen of the room: its post may pass what is unread in its own tab ([UnreadTracker.postedHere]). */
+        val fromScreen: Boolean = false,
+        /** The room's newest message known when it was sent (unlike [knownNewest], never moved on): it passes no newer one. */
+        val newestAtSend: Long = 0L,
     ) {
         val ref: String get() = message.referenceId
         val active: Boolean get() = message.stop == OutboxStop.NONE
@@ -208,7 +212,11 @@ internal class TextOutbox(private val session: TalkSession, val token: String) {
         val message = OutboxMessage(
             ClientRef.make(), text, replyTo, threadId, OutboxStatus.SENDING, threadTitle = threadTitle, silent = silent,
         )
-        val entry = Entry(message, createdAt = session.wall(), knownNewest = session.newestKnown(token), lastActivity = session.now())
+        val newest = session.newestKnown(token)
+        val entry = Entry(
+            message, createdAt = session.wall(), knownNewest = newest, lastActivity = session.now(),
+            fromScreen = session.onScreen(token), newestAtSend = newest,
+        )
         change { it + entry }
         session.saveUnsentSoon()
         session.roomActions.wroteIn(token)
@@ -249,6 +257,7 @@ internal class TextOutbox(private val session: TalkSession, val token: String) {
         }
         if (!gone) return false
         session.saveUnsentSoon()
+        session.postedHere(token, ref, null, fromScreen = false)
         // Whatever waited behind it may go now.
         wake()
         return true
@@ -359,6 +368,12 @@ internal class TextOutbox(private val session: TalkSession, val token: String) {
             else -> m
         }
         if (title.isNotEmpty()) session.topics(token).onCreated(message, title)
+        // Before the views take it: the server has moved the read marker to it, past the other topics. In the topic the
+        // entry went into: the post's answer names none (only later copies do). For the tracker only: a bare answer
+        // must not name a topic for the views (ChatRepository.withBatch).
+        val into = entry.message.threadId
+        val posted = if (into > 0L && message.topicId != into) message.copy(isThread = true, threadId = into) else message
+        session.postedHere(token, ref, posted, entry.fromScreen, entry.newestAtSend)
         session.arrivedOwn(token, message)
         if (!live) {
             session.topicsIfCreated(token)?.onLiveMessages(listOf(message))
@@ -389,10 +404,16 @@ internal class TextOutbox(private val session: TalkSession, val token: String) {
             }
             val wait = head.nextTry - session.now()
             try {
-                when {
-                    wait > 0 -> withTimeoutOrNull(wait) { bell.receive() }
-                    head.tried -> again(head.ref)
-                    else -> post(head.ref)
+                if (wait > 0) {
+                    withTimeoutOrNull(wait) { bell.receive() }
+                } else {
+                    // No screen on the room: what is unread there is looked at first, so the marker the post moves can
+                    // go back. Outside the resend lock (other rooms do not wait for it), and not while the server is
+                    // known not to answer (one look per wait, see ResendGate).
+                    if (!head.tried || head.manual || session.resend.closedAt(session.now()) == null) {
+                        session.beforePost(token, head.fromScreen)
+                    }
+                    if (head.tried) again(head.ref) else post(head.ref)
                 }
             } catch (e: Exception) {
                 // The session ended, and so does this.
@@ -556,6 +577,8 @@ internal class TextOutbox(private val session: TalkSession, val token: String) {
         session.saveUnsent()
         // Discarded meanwhile.
         val out = find(ref)?.message ?: return
+        // What the unread tracker knows now, for the post's move of the read marker (UnreadTracker.postedHere).
+        session.posting(token, ref)
         val started = session.now()
         val answer = try {
             session.client.sendMessage(
@@ -582,6 +605,8 @@ internal class TextOutbox(private val session: TalkSession, val token: String) {
         val now = session.now()
         val wall = session.wall()
         val retryable = SendRetry.retryable(error)
+        // Refused: it is not in the chat.
+        if (!retryable) session.postedHere(token, was.ref, null, fromScreen = false)
         // No address, no connection: it never left the phone. No attempt is used up.
         val never = SendRetry.neverSent(error)
         if (never) misses++

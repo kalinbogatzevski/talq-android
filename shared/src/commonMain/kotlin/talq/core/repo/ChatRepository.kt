@@ -639,6 +639,10 @@ class ChatRepository internal constructor(
     }
 
     private fun ingest(raw: List<ChatMessage>) {
+        // Before a post of the user's among them is taken (arrived, filesArrived): it is weighed against what came with
+        // it (UnreadTracker.postedHere). The topic of a topic started here does not matter there: own posts are never
+        // unread, and the topic's notice files it.
+        session.unreadIfCreated(token)?.onLiveMessages(raw, from = feed.began)
         // A text of the user's among them is sent, also when the answer to its post was lost or is slower.
         val batch = arrived(raw)
         val follows = fresh.value
@@ -653,7 +657,6 @@ class ChatRepository internal constructor(
         filesArrived(batch)
         noticed(batch)
         session.topicsIfCreated(token)?.onLiveMessages(batch)
-        session.unreadIfCreated(token)?.onLiveMessages(batch, from = feed.began)
     }
 
     /** A file this session sent has arrived as a message: its pending entry is done. */

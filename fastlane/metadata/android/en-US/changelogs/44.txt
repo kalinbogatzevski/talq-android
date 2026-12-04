@@ -1,0 +1,1 @@
+0.13.8: Replying in a topic no longer marks the other topics as read: unread messages stay unread everywhere, and the "Next" shortcut stays. Unread numbers no longer count your own messages or what you already read in another topic. Settings > About has "What's new" with every version's changes. Change picture is hidden where the server does not allow it.

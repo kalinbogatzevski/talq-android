@@ -22,6 +22,7 @@ import talq.app.push.NotificationGate
 import talq.core.model.NotificationLevel
 import talq.core.model.Room
 import talq.core.repo.TalkSession
+import talq.core.repo.listedRoom
 
 /**
  * The unread number on the launcher icon: all unread messages, leaving out conversations on
@@ -30,11 +31,13 @@ import talq.core.repo.TalkSession
  *
  * Per conversation:
  * - on "never": 0;
- * - no topic of it is known to be on "never": the server's unread number;
+ * - no topic of it is known to be on "never": the server's unread number as the conversation
+ *   list counts it ([listedRoom]: without the user's own posts and what was read here, where
+ *   the room's unread tracker knows exactly what the server counts);
  * - otherwise the conversation's unread messages are read ([talq.core.repo.UnreadTracker],
- *   nothing is marked read) and those in "never" topics are left out. Until that has
- *   answered, the server's number stands (showing too much for a moment is safe, hiding a
- *   message that is not muted is not).
+ *   nothing is marked read) and those in "never" topics are left out, and so is what is not
+ *   unread (own posts, read here). Until that has answered, the server's number stands
+ *   (showing too much for a moment is safe, hiding a message that is not muted is not).
  *
  * Recomputed after every conversation list that loads, every change of a stored level,
  * every push, whenever the app leaves the screen, and by [BadgeRefreshWorker] now and then
@@ -147,7 +150,7 @@ class UnreadBadge(
     private suspend fun counted(session: TalkSession, account: String, room: Room, pass: Pass): Int {
         if (room.notificationLevel == NotificationLevel.NEVER || room.unreadMessages <= 0) return 0
         val silenced = levels.silencedTopics(account, room.token)
-        if (silenced.isEmpty()) return room.unreadMessages
+        if (silenced.isEmpty()) return listedRoom(room, null, session.unreadHere.value[room.token]).room.unreadMessages
 
         val tracker = session.unread(room.token)
         // "newest message / read marker / unread": a reading holds for as long as these do.
@@ -177,13 +180,13 @@ class UnreadBadge(
             val last = scanned[room.token]
             val known = state.loaded && last != null && last.session === session &&
                 last.lastRead == room.lastReadMessage && room.unreadMessages >= last.unread
-            return (room.unreadMessages - if (known) state.pendingIn(silenced) else 0).coerceAtLeast(0)
+            return (room.unreadMessages - if (known) state.notShownIn(silenced, room.lastReadMessage) else 0).coerceAtLeast(0)
         }
         // What the conversation's own tabs show as unread, without the silenced topics.
         val shown = state.byTopic.filterKeys { it !in silenced }.values.sumOf { it.count }
         return if (state.complete) shown
         // Unread reaches further back than was read: the server's number is the better guess.
-        else maxOf(shown, room.unreadMessages - state.pendingIn(silenced))
+        else maxOf(shown, room.unreadMessages - state.notShownIn(silenced, room.lastReadMessage))
     }
 
     private fun apply(count: Int) {

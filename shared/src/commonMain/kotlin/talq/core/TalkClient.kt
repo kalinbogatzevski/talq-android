@@ -1017,6 +1017,22 @@ class TalkClient(
     }
 
     /**
+     * Whether the server, or a web server in front of it, refuses picture changes before anyone tries one: a bare
+     * `GET /index.php/avatar/` changes nothing, and Nextcloud has no such route (404 or 405), so only a rule placed in
+     * front of the change routes answers 403 (or a 401 that is not Nextcloud's own). Such a rule may also cover only
+     * POST: then this says false and the change itself is refused. Throws [TalkError.Unauthorized] for Nextcloud's
+     * own 401 and [TalkError.Network] without an answer.
+     */
+    suspend fun ownAvatarRefused(): Boolean {
+        val r = webRaw(HttpMethod.Get, "avatar/")
+        return when (val e = if (r.status in 200..299) null else webError(r)) {
+            is TalkError.Forbidden -> true
+            is TalkError.Unauthorized -> throw e
+            else -> false
+        }
+    }
+
+    /**
      * Remove the user's own picture: `DELETE /index.php/avatar/`; the server then makes its default one again. `[]`
      * when it is done. Throws like [setOwnAvatar].
      */

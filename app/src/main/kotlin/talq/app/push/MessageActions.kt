@@ -37,8 +37,10 @@ import talq.core.repo.UnsentText
  *   which it goes like any other once the account is open. So it is never lost and never sent twice. Until it
  *   is in the chat the notification shows it with one line on how it stands and no buttons; "Not sent" also
  *   stands in the room and in the list. [ReplyWorker] brings the app back for it.
- * - Sent, the conversation is read up to it (Talk's server does that with the user's own post; it is made
- *   sure and shown). The notification that was answered goes, with the older ones of its topic; others stay.
+ * - Sent, its own tab is read up to it, as the chat screen would. Talk's server moves the read marker past
+ *   everything with the user's own post; that is put back first ([talq.core.repo.UnreadTracker.postedHere]), so
+ *   the other tabs keep their unread messages. The notification that was answered goes, with the older ones of
+ *   its topic; others stay.
  * - "Mark as read" moves the conversation's read marker to the message shown, the way reading it in its own
  *   tab does ([talq.core.repo.UnreadTracker.markSeen]): never back, and in a conversation with topics never past
  *   an unread message of another one. The marker is asked for first: the server writes the one it is sent,
@@ -173,6 +175,8 @@ class MessageActions(context: Context, private val container: AppContainer) {
         val job = container.scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val began = SystemClock.elapsedRealtime()
+                // The reply's topic, from its outbox entry while there is one (0 = none, -1 = not seen).
+                var topic = -1L
                 val chat = session.chat(token)
                 val fate = combine(chat.sent, chat.state) { sent, s -> sent[ref] to s.outbox.firstOrNull { it.referenceId == ref } }
                     .distinctUntilChanged()
@@ -180,12 +184,16 @@ class MessageActions(context: Context, private val container: AppContainer) {
                     val lines = launch {
                         fate.collectLatest { (_, out) ->
                             if (out == null) return@collectLatest
+                            topic = out.threadId
                             // One kept from an earlier run says "not sent" for the moment until it is looked for.
                             if (out.status == OutboxStatus.FAILED) delay(FLICKER_MS)
                             TalqNotifications.replyLine(appContext, nid, ref, if (out.status == OutboxStatus.FAILED) notSentLine(out) else SENDING)
                         }
                     }
-                    fate.first { (id, out) -> id != null || out == null }.also { lines.cancel() }
+                    fate.first { (id, out) ->
+                        if (out != null) topic = out.threadId
+                        id != null || out == null
+                    }.also { lines.cancel() }
                 }
                 // Signed out meanwhile: its notifications are gone, and nothing more is done in its name.
                 if (container.session !== session) return@launch
@@ -195,7 +203,7 @@ class MessageActions(context: Context, private val container: AppContainer) {
                     TalqNotifications.replyGone(appContext, nid, ref)
                 } else {
                     TalqNotifications.replied(appContext, token, nid, ref)
-                    answered(session, token, messageId)
+                    answered(session, token, messageId, topic)
                 }
                 over.add(ref)
             } finally {
@@ -208,17 +216,27 @@ class MessageActions(context: Context, private val container: AppContainer) {
     }
 
     /**
-     * The user answered in [token] with message [messageId]: read up to it. The list is reloaded first (it
-     * mostly says so by then), so a marker that is further on is never sent back.
+     * The user answered in [token] with message [messageId], in topic [topic] (0 = none, -1 = unknown): read up
+     * to it in that tab, as the chat screen would; never the whole chat of a room with topics, which would pass
+     * the other topics' unread messages (and undo [talq.core.repo.UnreadTracker.postedHere]). The list is
+     * reloaded first (it mostly says so by then), so a marker that is further on is never sent back.
      */
-    private suspend fun answered(session: TalkSession, token: String, messageId: Long) {
+    private suspend fun answered(session: TalkSession, token: String, messageId: Long, topic: Long) {
         if (!session.rooms.refresh()) return
         val room = session.rooms.room(token) ?: return
-        when {
-            !session.capabilities.readMarker -> Unit
-            !room.isFederated -> session.unread(token).markSeen(ChatScope.All, messageId)
-            session.capabilities.readLast -> withTimeoutOrNull(READ_ALL_MS) { readAll(session, token) }
+        if (!session.capabilities.readMarker) return
+        if (room.isFederated) {
+            if (session.capabilities.readLast) withTimeoutOrNull(READ_ALL_MS) { readAll(session, token) }
+            return
         }
+        val scope = when {
+            topic > 0L -> ChatScope.Topic(topic)
+            !hasTopics(session, token) -> ChatScope.All
+            topic == 0L -> ChatScope.General
+            // In some topic, unknown which: nothing more is read (what is unread there stays so, the safe direction).
+            else -> return
+        }
+        session.unread(token).markSeen(scope, messageId)
     }
 
     // ------------------------------------------------------------------ mark as read

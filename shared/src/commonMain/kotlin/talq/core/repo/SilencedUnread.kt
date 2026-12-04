@@ -34,8 +34,9 @@ import kotlin.concurrent.Volatile
 // reading on here only takes the read ones off (desktop drops the figure and shows the full number until
 // it has asked again); one more message in a topic the server has just called Never is grey at once; what
 // was looked at here while the marker could not pass a muted message is taken off (listedRoom: desktop's
-// marker passes it); a room whose row names no newest message (a sensitive conversation, one on
-// another server) is not split, its answer could not be matched with the row.
+// marker passes it), and so are the user's own posts past the marker; a room whose row names no newest
+// message (a sensitive conversation, one on another server) is not split, its answer could not be matched
+// with the row.
 
 /** Where the muted part of one room's unread number stood when it was worked out; see [silencedUnread]. */
 class SilencedFigure internal constructor(
@@ -113,19 +114,23 @@ fun mutedUnread(room: Room, figure: SilencedFigure?): Int =
 class ListedRoom internal constructor(val room: Room, val muted: Int)
 
 /**
- * [room] as the list counts it. Where a topic is muted, one unread message in it holds the server's read
- * marker, and everything read after it in other tabs stays in the server's number: what was looked at in
- * this session ([here], the room's unread tracker) is taken off.
+ * [room] as the list counts it. The server counts everything past its read marker: the user's own posts, and
+ * what was read in other tabs while one unread message (in a muted topic, or put back after a post) holds the
+ * marker. What the room's unread tracker ([here]) knows to be not unread is taken off, only where it knows
+ * exactly what the server counts ([UnreadState.readAhead]); the mention flags go when nothing is left.
  */
 fun listedRoom(room: Room, figure: SilencedFigure?, here: UnreadState?): ListedRoom {
     val muted = mutedUnread(room, figure)
-    if (figure == null || here == null || room.notificationLevel == NotificationLevel.NEVER) return ListedRoom(room, muted)
+    if (here == null || room.notificationLevel == NotificationLevel.NEVER) return ListedRoom(room, muted)
     val read = here.readAhead(room)
     if (read.isEmpty()) return ListedRoom(room, muted)
-    val readMuted = if (muted > 0) read.count { it in figure.silenced } else 0
+    // The user's own posts are never among the muted ones (unreadRows leaves them out).
+    val readMuted = if (figure != null && muted > 0) read.count { it in figure.silenced } else 0
     val loud = maxOf(0, room.unreadMessages - muted - (read.size - readMuted))
     val grey = maxOf(0, muted - readMuted)
-    return ListedRoom(room.copy(unreadMessages = loud + grey), grey)
+    val left = loud + grey
+    val shown = if (left > 0) room.copy(unreadMessages = left) else room.copy(unreadMessages = 0, unreadMention = false, unreadMentionDirect = false)
+    return ListedRoom(shown, grey)
 }
 
 /** The figures of all conversations of the account; the rules are at the top of this file. */

@@ -418,8 +418,9 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
         }
     }
     val peerSends = peer?.let { it.audio || it.video } == true
-    // One-to-one: how the other person's sound and picture arrive, beside the network (tiles show it in a group).
-    val peerSignal = peer?.sid?.let { signals[it] }?.takeIf { !call.isGroup }
+    // One other person on screen (a one-to-one call, or a group call with one other): how their sound and
+    // picture arrive, beside the network. With more people the tiles show it.
+    val peerSignal = peer?.sid?.let { signals[it] }?.takeIf { !staged }
     val downSince = receivingDownSince
     val cantHear = !call.isGroup && state is CallState.Active && peerSends &&
         ((downSince != null && now - downSince > if (receiving == MediaConnection.New) NOTHING_OFFERED_MS else NOTHING_ARRIVES_MS) ||

@@ -526,9 +526,11 @@ class RoomHostViewModel(
      * order, as TalQ for desktop does (`MainWindow::forwardOneMessage`): a file is shared again,
      * a text is posted again with its "Forwarded from" line (`talq.core.model.forwardPlan`).
      * Stops at the first refusal so nothing arrives out of order; says in one line how it went
-     * and ends the selection. Runs on the session's scope, the result line included: leaving the
-     * room does not cut it off, and the line is then said app-wide. The session ending (signed
-     * out) under it cancels it, and then nothing is said.
+     * and ends the selection. Each post moves the user's read marker in [target]; it goes back
+     * afterwards ([talq.core.repo.UnreadTracker.postingFromElsewhere]): nothing there was read.
+     * Runs on the session's scope, the result line included: leaving the room does not cut it off,
+     * and the line is then said app-wide. The session ending (signed out) under it cancels it, and
+     * then nothing is said.
      */
     fun forward(target: String) {
         if (forwarding || deleting) return
@@ -543,17 +545,19 @@ class RoomHostViewModel(
         val run = session.launch {
             var sent = 0
             var failure: TalkError? = null
-            for (m in picked) {
-                try {
-                    when (val plan = forwardPlan(m)) {
-                        is ForwardPlan.File -> session.files.share(target, UploadedFile(plan.path, plan.name, draft = false))
-                        is ForwardPlan.Text -> session.client.sendMessage(target, plan.body)
-                        ForwardPlan.Empty -> continue
+            session.unread(target).postingFromElsewhere {
+                for (m in picked) {
+                    try {
+                        when (val plan = forwardPlan(m)) {
+                            is ForwardPlan.File -> session.files.share(target, UploadedFile(plan.path, plan.name, draft = false))
+                            is ForwardPlan.Text -> session.client.sendMessage(target, plan.body)
+                            ForwardPlan.Empty -> continue
+                        }
+                        sent++
+                    } catch (e: TalkError) {
+                        failure = e
+                        break
                     }
-                    sent++
-                } catch (e: TalkError) {
-                    failure = e
-                    break
                 }
             }
             val line = forwardResultText(picked.size, sent, failure)

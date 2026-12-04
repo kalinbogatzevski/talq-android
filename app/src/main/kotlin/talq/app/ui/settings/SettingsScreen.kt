@@ -343,6 +343,19 @@ fun SettingsScreen(
             Divider()
             SectionLabel("About")
             SettingRow("$appName for Android", BuildConfig.VERSION_NAME)
+            // The store shows only the newest version's notes: the whole list, for an update that skipped some.
+            Column(
+                Modifier.fillMaxWidth()
+                    .clickable(onClickLabel = "Open the list of changes") { openApprovalPage(context, CHANGES_URL) }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                Text("What's new", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "Every version's changes, also the ones an update skipped.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted,
+                )
+            }
             // Google Play asks for the privacy policy inside the app too, not only on the store page.
             Column(
                 Modifier.fillMaxWidth()
@@ -625,6 +638,9 @@ private fun openApprovalPage(context: Context, url: String): Boolean {
 
 /** The privacy policy: the public PRIVACY.md of this app. */
 private const val PRIVACY_URL = "https://github.com/kalinbogatzevski/talq-android/blob/main/PRIVACY.md"
+
+/** Every version's changes: the public CHANGELOG.md of this app (published with each release). */
+private const val CHANGES_URL = "https://github.com/kalinbogatzevski/talq-android/blob/main/CHANGELOG.md"
 
 private enum class Tone { Good, Bad, Neutral }
 
