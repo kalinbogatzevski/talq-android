@@ -36,6 +36,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import talq.app.ui.chat.ChatBackground
 import talq.app.AppContainer
 import talq.app.MainActivity
 import talq.app.SessionState
@@ -294,6 +295,7 @@ private fun TalqGraph(
             if (LocalTwoPane.current) {
                 // The list itself is beside this pane.
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                    ChatBackground(Modifier.matchParentSize())
                     MessagePane(title = "Select a conversation", detail = "Pick one from the list to open it here.")
                 }
                 return@composable

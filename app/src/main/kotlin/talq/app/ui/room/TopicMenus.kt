@@ -52,6 +52,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import talq.app.ui.chat.ChatBackground
 import talq.app.theme.TalqTheme
 import talq.app.ui.chat.Composer
 import talq.app.ui.chat.MentionSuggester
@@ -266,6 +267,7 @@ fun DraftTopicPane(
 ) {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+            ChatBackground(Modifier.matchParentSize())
             if (pending != null) {
                 PendingRow(
                     outbox = if (busy) pending.copy(status = OutboxStatus.SENDING) else pending,

@@ -1,0 +1,1 @@
+0.14.0: The messages of a conversation now sit on a faint pattern of small drawings, so the chat stands apart from the conversation list. Pick Doodles, Nature, Shapes or Plain in Settings > Appearance > Chat background.

@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import talq.app.ui.chat.ChatBackground
 import talq.app.SessionState
 import talq.app.appContainer
 import talq.app.nav.RoomRoute
@@ -137,6 +138,7 @@ fun RoomWaitingScreen(
         },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+            if (!files) ChatBackground(Modifier.matchParentSize())
             val read = kept
             val chat = read?.chat
             when {

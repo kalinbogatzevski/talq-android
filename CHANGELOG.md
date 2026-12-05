@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0
+
+- **A pattern behind the chat**: the messages of a conversation now sit on a faint pattern of small drawings, so
+  the chat no longer looks like the conversation list beside it. Pick it in Settings > Appearance > Chat
+  background: Doodles (chats, music, coffee), Nature (leaves, flowers, sun and snow), Shapes (rings, waves and
+  dots), or Plain for none. It stays put while the messages scroll over it.
+
 ## 0.13.9
 
 - **A clear line where a new day starts**: between the messages of two days there is now a line across the chat

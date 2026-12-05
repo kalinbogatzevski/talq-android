@@ -19,6 +19,19 @@ enum class ThemeChoice(val id: String, val label: String, val description: Strin
     }
 }
 
+/** The pattern behind a conversation's messages (ui/chat/ChatWallpaper.kt draws it). Plain = none. */
+enum class ChatPattern(val id: String, val label: String, val description: String) {
+    Doodles("doodles", "Doodles", "Little drawings: chats, music, coffee"),
+    Nature("nature", "Nature", "Leaves, flowers, sun and snow"),
+    Shapes("shapes", "Shapes", "Rings, waves and dots"),
+    Plain("plain", "Plain", "No pattern"),
+    ;
+
+    companion object {
+        fun fromId(id: String?): ChatPattern = entries.firstOrNull { it.id == id } ?: Doodles
+    }
+}
+
 /**
  * How the app looks, on this device. Not tied to an account: signing out keeps it. Read
  * synchronously at start (a small preferences file) so the first frame already has the theme
@@ -66,8 +79,19 @@ class AppearanceStore(context: Context) {
         prefs.edit().putBoolean(KEY_SHOW_FOLDERS, on).apply()
     }
 
+    private val _chatPattern = MutableStateFlow(ChatPattern.fromId(prefs.getString(KEY_CHAT_PATTERN, null)))
+
+    /** The pattern behind the messages of a conversation; Doodles until one is picked. */
+    val chatPattern: StateFlow<ChatPattern> = _chatPattern.asStateFlow()
+
+    fun setChatPattern(pattern: ChatPattern) {
+        _chatPattern.value = pattern
+        prefs.edit().putString(KEY_CHAT_PATTERN, pattern.id).apply()
+    }
+
     private companion object {
         const val KEY_THEME = "theme"
+        const val KEY_CHAT_PATTERN = "chat_pattern"
         const val KEY_SHOW_FOLDERS = "show_folders"
         const val KEY_LIST_WIDTH = "list_pane_width_dp"
         const val DEFAULT_LIST_WIDTH_DP = 360f

@@ -70,7 +70,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import talq.app.Brand
 import talq.app.BuildConfig
 import talq.app.appContainer
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import talq.app.data.ChatPattern
 import talq.app.data.ThemeChoice
+import talq.app.ui.chat.ChatBackground
 import talq.app.theme.colorsFor
 import talq.app.appName
 import talq.app.push.AlertState
@@ -596,7 +600,64 @@ private fun AppearanceSection() {
             confirmButton = { TextButton(onClick = { choosing = false }) { Text("Close") } },
         )
     }
+    ChatPatternSetting()
 }
+
+/** The pattern behind the messages of a conversation (ui/chat/ChatWallpaper.kt), or none. */
+@Composable
+private fun ChatPatternSetting() {
+    val appearance = LocalContext.current.appContainer.appearance
+    val pattern by appearance.chatPattern.collectAsStateWithLifecycle()
+    var choosing by remember { mutableStateOf(false) }
+    SettingRow(title = "Chat background", value = pattern.label, detail = pattern.description)
+    Row(Modifier.padding(horizontal = 8.dp)) {
+        TextButton(onClick = { choosing = true }) { Text("Change") }
+    }
+    if (choosing) {
+        AlertDialog(
+            onDismissRequest = { choosing = false },
+            title = { Text("Chat background") },
+            text = {
+                Column {
+                    ChatPattern.entries.forEach { choice ->
+                        val pick = {
+                            choosing = false
+                            appearance.setChatPattern(choice)
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().clickable(onClick = pick).padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = choice == pattern, onClick = pick)
+                            Spacer(Modifier.width(8.dp))
+                            PatternSwatch(choice)
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(choice.label, style = MaterialTheme.typography.bodyLarge)
+                                Text(choice.description, style = MaterialTheme.typography.bodySmall, color = TalqTheme.colors.textMuted)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { choosing = false }) { Text("Close") } },
+        )
+    }
+}
+
+/** A small piece of the chat's ground with the pattern on it, drawn stronger than in a chat so that it shows at this size. */
+@Composable
+private fun PatternSwatch(choice: ChatPattern) {
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        Modifier.size(width = 56.dp, height = 40.dp).clip(shape).background(TalqTheme.colors.bgPrimary)
+            .border(1.dp, TalqTheme.colors.divider, shape),
+    ) {
+        ChatBackground(choice, Modifier.matchParentSize(), strength = SWATCH_STRENGTH)
+    }
+}
+
+private const val SWATCH_STRENGTH = 2.5f
 
 /** A small disc in the theme's ground with its accent in the middle. */
 @Composable

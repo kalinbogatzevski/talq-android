@@ -878,6 +878,7 @@ fun ChatPane(
         SavedLine(savedLine, messages = true)
         if (connection != null && items.isNotEmpty() && !twoPane && !state.saved) ConnectionLine(connection)
         Box(Modifier.weight(1f).fillMaxWidth()) {
+            ChatBackground(Modifier.matchParentSize())
             val error = state.error ?: state.olderError
             // The message this tab opens on is being looked for: what else there is comes when it is not found.
             val opening = window == null && !positioned && vm.seeking != null
