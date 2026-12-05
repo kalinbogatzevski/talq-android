@@ -1,5 +1,11 @@
 package talq.app.ui.chat
 
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import kotlinx.coroutines.flow.collectLatest
+import talq.app.ui.message.DayPill
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -1019,6 +1025,7 @@ fun ChatPane(
                 NewestPill(unseenBelow, ::toNewest, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp))
             }
             if (vm.seeking?.from == 0L && !opening) SeekingDisc(Modifier.align(Alignment.TopCenter).padding(top = 10.dp))
+            else if (items.isNotEmpty() && !opening) FloatingDay(listState, items, Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
             androidx.compose.animation.AnimatedVisibility(
                 visible = !atBottom && items.isNotEmpty() && window == null && !opening,
                 enter = fadeIn(),
@@ -1327,3 +1334,67 @@ internal fun copyToClipboard(context: Context, text: String, label: String = "Me
 internal fun sayAnywhere(context: Context, text: String) {
     Toast.makeText(context.applicationContext, text, Toast.LENGTH_LONG).show()
 }
+
+/**
+ * The day of the top row, over the list while a finger moves it (and the fling after it) and
+ * [FLOATING_DAY_MILLIS] more: scrolled back into a long day its separator is far above, and the rows show only
+ * times. Not while that day's own separator is the top row, and never for a scroll the app makes (a new
+ * message, a jump). Left out for TalkBack: the separators say it.
+ */
+@Composable
+private fun FloatingDay(state: LazyListState, items: List<ChatItem>, modifier: Modifier = Modifier) {
+    // The day of every row by its key: from the oldest end (last in the reversed list) each separator names the
+    // rows after it; rows on their way out take the newest day.
+    val days = remember(items) {
+        val labels = HashMap<Any, String>(items.size)
+        val separators = HashSet<Any>()
+        var day: String? = null
+        for (i in items.indices.reversed()) {
+            val item = items[i]
+            if (item is ChatItem.Day) {
+                day = item.label
+                separators.add(item.key)
+            }
+            day?.let { labels[item.key] = it }
+        }
+        labels to separators
+    }
+    // Only a new day (or the separator reaching the top) recomposes, not every frame of the scroll.
+    val top by remember(state, days) {
+        derivedStateOf {
+            val (labels, separators) = days
+            // Reversed: the last row laid out is the top one; the ends ("older-end", "newer-end") are passed.
+            val row = state.layoutInfo.visibleItemsInfo.lastOrNull { it.key in labels } ?: return@derivedStateOf null
+            TopDay(labels.getValue(row.key), onSeparator = row.key in separators)
+        }
+    }
+    val dragged = state.interactionSource.collectIsDraggedAsState()
+    var shown by remember(state) { mutableStateOf(false) }
+    LaunchedEffect(state) {
+        snapshotFlow { dragged.value to state.isScrollInProgress }.collectLatest { (drag, moving) ->
+            when {
+                drag -> shown = true
+                moving -> Unit // the fling after a finger keeps it; a scroll of the app's own leaves it as it is
+                else -> {
+                    delay(FLOATING_DAY_MILLIS)
+                    shown = false
+                }
+            }
+        }
+    }
+    androidx.compose.animation.AnimatedVisibility(
+        visible = shown && top?.onSeparator == false,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier.clearAndSetSemantics { },
+    ) {
+        // Read here, so the name follows the scroll while it shows (and stays while it fades at the separator).
+        top?.let { DayPill(it.label, Modifier.shadow(3.dp, CircleShape)) }
+    }
+}
+
+/** The day of the top row, and whether that row is the day's own separator. */
+private data class TopDay(val label: String, val onSeparator: Boolean)
+
+/** How long the floating day stays after the list came to rest. */
+private const val FLOATING_DAY_MILLIS = 1_500L

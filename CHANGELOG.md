@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.9
+
+- **A clear line where a new day starts**: between the messages of two days there is now a line across the chat
+  with the day in the middle ("Today", "Yesterday", "Thursday, 3 December"). Before, the day was a small pill that
+  was hard to tell apart from the chat behind it, so it looked as if messages showed only their time.
+- **The day while you scroll back**: scrolling through older messages shows the day of the top message at the top
+  of the chat, so a time always comes with its date. It goes away a moment after the list stops.
+
 ## 0.13.8
 
 - **Replying in a topic no longer marks the other topics as read**: the server takes every message you send as

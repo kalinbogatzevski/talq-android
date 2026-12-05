@@ -117,14 +117,39 @@ fun clockTime(context: android.content.Context, timestamp: Long): String =
 
 @Composable
 fun DaySeparator(label: String) {
-    Box(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            color = TalqTheme.colors.textMuted,
-            modifier = Modifier.clip(CircleShape).background(TalqTheme.colors.bgSecondary).padding(horizontal = 10.dp, vertical = 3.dp),
-        )
+    // A line across, not the pill alone: on the dark grounds a pill is barely lighter than the chat and read
+    // like one more time stamp. Neutral ink, so it is never taken for "New messages" (accent).
+    val line = TalqTheme.colors.textMuted.copy(alpha = 0.4f)
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HorizontalDivider(Modifier.weight(1f), color = line)
+        DayPill(label, Modifier.padding(horizontal = 8.dp))
+        HorizontalDivider(Modifier.weight(1f), color = line)
     }
+}
+
+/**
+ * A day's name ("Today", "Thursday, 3 December", "3 December 2025"): in the day's separator, and over the
+ * list while it is scrolled. Desktop's fill and ink (`ChatPainter::paintDateSep`), with an edge: on Paper the
+ * fill alone is the ground's colour.
+ */
+@Composable
+fun DayPill(label: String, modifier: Modifier = Modifier) {
+    val colors = TalqTheme.colors
+    Text(
+        label,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = colors.textSecondary,
+        maxLines = 1,
+        modifier = modifier
+            .clip(CircleShape)
+            .background(colors.bgSurface)
+            .border(1.dp, colors.textMuted.copy(alpha = 0.35f), CircleShape)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+    )
 }
 
 @Composable
