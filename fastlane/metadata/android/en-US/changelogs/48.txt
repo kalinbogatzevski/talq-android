@@ -1,0 +1,1 @@
+0.14.2: New chat backgrounds. Festive, Doodles, Nature and Shapes are new drawings, scattered at different sizes and angles instead of set out in rows.

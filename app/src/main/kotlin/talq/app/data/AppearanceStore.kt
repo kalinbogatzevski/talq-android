@@ -22,9 +22,9 @@ enum class ThemeChoice(val id: String, val label: String, val description: Strin
 /** The pattern behind a conversation's messages (ui/chat/ChatWallpaper.kt draws it). Plain = none. */
 enum class ChatPattern(val id: String, val label: String, val description: String) {
     Festive("festive", "Festive", "Trees, gifts, snowflakes and candy canes"),
-    Doodles("doodles", "Doodles", "Little drawings: chats, music, coffee"),
-    Nature("nature", "Nature", "Leaves, flowers, sun and snow"),
-    Shapes("shapes", "Shapes", "Rings, waves and dots"),
+    Doodles("doodles", "Doodles", "Chats, headphones, cameras and hearts"),
+    Nature("nature", "Nature", "Leaves, flowers, clouds and butterflies"),
+    Shapes("shapes", "Shapes", "Spirals, rings, dots and squiggles"),
     Plain("plain", "Plain", "No pattern"),
     ;
 

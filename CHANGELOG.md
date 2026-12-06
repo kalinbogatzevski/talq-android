@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.2
+
+- **New chat backgrounds**: Festive, Doodles, Nature and Shapes are new drawings, scattered at different sizes and
+  angles instead of set out in rows, so the pattern looks less like a factory line. They repeat without a visible
+  join. Pick one in Settings > Appearance > Chat background; Festive stays the default for the holidays.
+
 ## 0.14.1
 
 - **"Unread" shows muted conversations too**: with Show > Unread, a muted conversation with new messages, or one
