@@ -5,7 +5,7 @@ Android sibling of [TalQ for desktop](https://github.com/kalinbogatzevski/talq-d
 Topics (Talk's threads) are first-class: each topic is a tab inside its conversation, with its
 own place, draft, unread count and notification level.
 
-**Status: 0.12.x.** Chat, topics, folders, files, voice messages, notifications, and one-to-one
+**Status: 0.14.x.** Chat, topics, folders, files, voice messages, notifications, and one-to-one
 and group calls work. See `CHANGELOG.md` for what each version does.
 
 **Download:** the APKs are on the [releases page](https://github.com/kalinbogatzevski/talq-android/releases):
@@ -26,8 +26,8 @@ Some features show only where your server has them.
   app password it gets is encrypted with a key held in the Android Keystore and revoked on the server
   when you sign out (if the server can be reached then).
 - **Conversations**: unread counts with mentions marked, and a grey count for what is muted; a
-  presence dot (online, away, do not disturb) on one-to-one chats; sort, filter and search the list;
-  a menu for each chat (read or unread, favourite, notifications, archive, important, call, move to a
+  presence dot (online, away, do not disturb) on one-to-one chats; sort, filter and search the list
+  (the search also finds people on your server you have no chat with yet); a menu for each chat (read or unread, favourite, notifications, archive, important, call, move to a
   folder, leave). Start one-to-one chats, groups and a Note to self.
 - **Folders** for conversations, the same as in TalQ for desktop. Keeping them in sync, through one
   small file in your own Nextcloud Files, is off until you turn it on.
@@ -38,7 +38,9 @@ Some features show only where your server has them.
   and mark as read per topic.
 - **Messages**: formatted text, replies, reactions, image previews, and a read mark on your own
   messages (delivered ○, read by everyone ◉); edit and delete; select several to copy, forward or
-  delete; jump to a quoted message, however far back. Type @ to mention someone. "typing…" shows who
+  delete; jump to a quoted message, however far back. A line with the day where a new day starts, and
+  the day at the top while you scroll back. Touch and hold shows which app sent a message. Type @ to
+  mention someone. "typing…" shows who
   is typing, where the server has Talk's high-performance backend; yours is shared only when your Talk
   settings say so.
 - **Send silently or later**: touch and hold the send button; scheduled messages can be changed
@@ -61,12 +63,19 @@ Some features show only where your server has them.
   as read in the notification. A topic or conversation set to "Never" stays silent. On Honor and
   Huawei home screens the app icon shows the unread count; other launchers show their usual
   notification dot. Your latest chats are in Android's share sheet (Android 10 and later).
-- **One-to-one calls**, audio and video, with TalQ for desktop and the Nextcloud web app: call
-  from a one-to-one conversation, or answer a call that rings like a phone call (also over the
-  lock screen); mute, camera on and off, front or back camera, earpiece, speaker, Bluetooth or
-  headset; the call keeps running with the screen off or in another app. Calls need a
-  Nextcloud with Talk's high-performance backend (an external signaling server); without one
-  the call buttons do not show.
+- **Calls**, audio and video, one-to-one and in groups, with TalQ for desktop and the Nextcloud
+  web app: call from a conversation, or answer a call that rings like a phone call (also over the
+  lock screen). In a group everyone has a tile with their camera or picture and a frame while they
+  speak; a shared screen fills the top of the call (pinch to zoom; turned sideways it gets the whole
+  display). Mute, camera on and off, front or back camera, earpiece, speaker, Bluetooth or headset;
+  signal bars for how well each person comes through, and whether the call goes over Wi-Fi or mobile
+  data. A call carries on when the phone switches between the two, and keeps running with the screen
+  off or in another app. Calls need a Nextcloud with Talk's high-performance backend (an external
+  signaling server); without one the call buttons do not show. Where the server names several, the
+  phone uses the one that answers fastest.
+- **Use with an organisation (optional)**: an organisation's invite code sets its server, its name,
+  logo, colour and default theme, and the ERP address for shift status. A code cannot be guessed or
+  forged: the settings come from a file that only the code opens and only the developer can sign.
 - **Shift status (optional)**: if your organisation's ERP offers the pairing and shift-status
   endpoints that desktop TalQ uses, one-to-one avatars also show whether a colleague is on
   shift, on a break or off shift. You pair the phone once in your browser; the key is stored
@@ -76,8 +85,12 @@ Some features show only where your server has them.
   conversation list beside the open conversation, with a divider you can drag; folding, unfolding or
   resizing keeps the open conversation as it is. With a mouse, a right-click opens the menu that touch
   and hold does; on a keyboard, Enter sends and Shift+Enter starts a new line.
+- **App lock (optional)**: TalQ asks for your fingerprint, face or phone PIN when it comes back after
+  a while. Calls still ring while it is locked.
 - **Diagnostics** in Settings: what the app can and cannot reach, and a report to share.
-- Four themes, as on desktop (Ember, Warm, Vivid, Paper), or following the phone's light/dark setting.
+- **What's new** after each update, and every version's changes in Settings > About.
+- Four themes, as on desktop (Ember, Warm, Vivid, Paper), or following the phone's light/dark setting,
+  and a faint pattern behind the chat (Festive, Doodles, Nature, Shapes, or none).
 
 Android 8.0 (API 26) or newer, on ARM phones and tablets.
 
