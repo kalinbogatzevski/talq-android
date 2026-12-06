@@ -1,0 +1,1 @@
+0.14.1: Festive, a holiday chat background (the default until you pick another). The drawings of every chat background sit closer together. Show > Unread now also lists muted conversations with new messages.

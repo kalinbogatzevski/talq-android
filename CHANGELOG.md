@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.14.1
+
+- **"Unread" shows muted conversations too**: with Show > Unread, a muted conversation with new messages, or one
+  whose news is only in muted topics, is now in the list with its grey number. Before, only conversations with a
+  number in colour were shown.
+- **Festive, the chat background for the holidays**: Christmas trees, gifts, baubles, snowflakes, candy canes and
+  more, drawn for TalQ. It is the chat background until you pick another one in Settings > Appearance > Chat
+  background.
+- **Closer patterns**: the drawings of every chat background now sit closer together, so the pattern reads as one
+  texture behind the messages instead of single drawings between them. Doodles and Nature have more drawings.
+
 ## 0.14.0
 
 - **A pattern behind the chat**: the messages of a conversation now sit on a faint pattern of small drawings, so

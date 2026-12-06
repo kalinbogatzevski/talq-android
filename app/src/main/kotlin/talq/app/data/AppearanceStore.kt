@@ -21,6 +21,7 @@ enum class ThemeChoice(val id: String, val label: String, val description: Strin
 
 /** The pattern behind a conversation's messages (ui/chat/ChatWallpaper.kt draws it). Plain = none. */
 enum class ChatPattern(val id: String, val label: String, val description: String) {
+    Festive("festive", "Festive", "Trees, gifts, snowflakes and candy canes"),
     Doodles("doodles", "Doodles", "Little drawings: chats, music, coffee"),
     Nature("nature", "Nature", "Leaves, flowers, sun and snow"),
     Shapes("shapes", "Shapes", "Rings, waves and dots"),
@@ -28,7 +29,8 @@ enum class ChatPattern(val id: String, val label: String, val description: Strin
     ;
 
     companion object {
-        fun fromId(id: String?): ChatPattern = entries.firstOrNull { it.id == id } ?: Doodles
+        /** Until one is picked: the season's (Festive for Christmas, the owner's wish of 2026-12-06; Doodles again after it). */
+        fun fromId(id: String?): ChatPattern = entries.firstOrNull { it.id == id } ?: Festive
     }
 }
 
@@ -81,7 +83,7 @@ class AppearanceStore(context: Context) {
 
     private val _chatPattern = MutableStateFlow(ChatPattern.fromId(prefs.getString(KEY_CHAT_PATTERN, null)))
 
-    /** The pattern behind the messages of a conversation; Doodles until one is picked. */
+    /** The pattern behind the messages of a conversation; [ChatPattern.fromId]'s default until one is picked. */
     val chatPattern: StateFlow<ChatPattern> = _chatPattern.asStateFlow()
 
     fun setChatPattern(pattern: ChatPattern) {

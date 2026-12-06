@@ -2,7 +2,6 @@ package talq.core.model
 
 import talq.core.folders.NameCollator
 import talq.core.folders.folderNameCollator
-import talq.core.folders.roomFolderMember
 
 /*
  * The order of the conversation list and what of it is shown: TalQ for desktop's "Sort by" and "Show"
@@ -92,15 +91,16 @@ enum class RoomFilter(val id: Int) {
 }
 
 /**
- * [filter] shows [room], one as the list counts it; [muted] of its unread messages are grey (`listedRoom`).
+ * [filter] shows [room], one as the list counts it (`listedRoom`: what was read here or posted by the user is
+ * not in its numbers).
  * An archived one is in no view but [RoomFilter.Archived], however unread or favourite it is: that is what
  * archiving is (desktop's rule; with [RoomFilter.All] the screen has a section of its own for them).
  */
-fun showsRoom(filter: RoomFilter, room: Room, muted: Int): Boolean {
+fun showsRoom(filter: RoomFilter, room: Room): Boolean {
     if (room.isArchived != (filter == RoomFilter.Archived)) return false
     return when (filter) {
         RoomFilter.All, RoomFilter.Archived -> true
-        RoomFilter.Unread -> hasColouredUnread(room, muted)
+        RoomFilter.Unread -> hasUnreadBadge(room)
         RoomFilter.Favorites -> room.isFavorite
         RoomFilter.Direct -> room.type == RoomType.ONE_TO_ONE
         RoomFilter.Groups -> room.type == RoomType.GROUP || room.type == RoomType.PUBLIC
@@ -108,13 +108,9 @@ fun showsRoom(filter: RoomFilter, room: Room, muted: Int): Boolean {
 }
 
 /**
- * The row of [room] has a badge in colour: a number that counts (desktop's `countedUnreadOf`), or an "@" that
- * is not grey. Decided difference: desktop knows no "@" without such a number; here a muted conversation in
- * which the user was named has one in colour. An "@" of everyone where all that is unread was muted is grey,
- * and no unread here either.
+ * The row of [room] has an unread badge (`RoomRow`'s condition: keep the two together): a number in colour, a
+ * grey one (what was muted: a muted chat, messages in muted topics) or an "@". The owner's rule (2026-12-06):
+ * news in a muted conversation is still unread, only quieter. Decided difference: desktop's "Unread" shows only
+ * conversations with a number that counts (`countedUnreadOf`), so a muted chat with news is not in it.
  */
-private fun hasColouredUnread(room: Room, muted: Int): Boolean {
-    if (roomFolderMember(room, countMuted = false, mutedPart = muted).unread > 0) return true
-    val quiet = room.notificationLevel == NotificationLevel.NEVER || muted > 0
-    return room.unreadMention && (room.unreadMentionDirect || !quiet)
-}
+private fun hasUnreadBadge(room: Room): Boolean = room.unreadMessages > 0 || room.unreadMention

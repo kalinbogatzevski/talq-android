@@ -185,7 +185,7 @@ internal fun rememberRoomListing(
                 }
                 // Not by being open alone: one that was read before is not in "Unread" when that is picked.
                 place.listed = filter == RoomFilter.Unread &&
-                    (place.listed || showsRoom(filter, room, muted[openToken] ?: 0))
+                    (place.listed || showsRoom(filter, room))
             }
         }
     }
@@ -206,7 +206,7 @@ internal fun rememberRoomListing(
     }
     return remember(sorted, filter, muted, held) {
         RoomListing(
-            main = sorted.filter { showsRoom(filter, it, muted[it.token] ?: 0) || (it.token == held && !it.isArchived) },
+            main = sorted.filter { showsRoom(filter, it) || (it.token == held && !it.isArchived) },
             archived = if (filter == RoomFilter.All) sorted.filter { it.isArchived } else emptyList(),
         )
     }

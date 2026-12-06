@@ -80,7 +80,7 @@ internal fun offeredFilters(capabilities: TalkCapabilities, current: RoomFilter)
 internal fun listShows(session: TalkSession, filter: RoomFilter, token: String): Boolean {
     val room = session.rooms.room(token) ?: return false
     val listed = listedRoom(room, session.silencedUnread.figures.value[token], session.unreadHere.value[token])
-    return showsRoom(filter, listed.room, listed.muted)
+    return showsRoom(filter, listed.room)
 }
 
 /** Above the list while [filter] holds back some of it: a tap shows all again. */
