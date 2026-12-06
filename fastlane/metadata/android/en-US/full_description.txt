@@ -1,43 +1,48 @@
-TalQ is a native client for Nextcloud Talk, built with Kotlin and Jetpack Compose. It is the Android sibling of TalQ for desktop. Topics (Talk's threads) are first-class: each topic is a tab inside its conversation, with its own place, draft, unread count and notification level.
+TalQ is a native client for Nextcloud Talk. It is the Android sibling of TalQ for desktop. Topics (Talk's threads) are first-class: each topic is a tab inside its conversation, with its own place, draft, unread count and notification level.
 
 <b>Chat</b>
 <ul>
 <li>Topics as tabs beside General, a "next unread topic" button, new topics, and a notification level per topic.</li>
 <li>Formatted messages, replies, reactions, image previews and read marks. Edit and delete, select several to copy, forward or delete, and jump to a quoted message.</li>
-<li>Type @ to mention someone. "typing…" where your server offers it; yours is shared only when your Talk settings say so.</li>
+<li>A clear line where a new day starts, and the day at the top while you scroll back.</li>
+<li>Type @ to mention someone, and see who is typing.</li>
 <li>Send silently, or later. Scheduled messages can be changed until they go.</li>
 <li>Voice messages: touch and hold the microphone to record.</li>
-<li>Drafts wait in their chat. A message that could not be sent is tried again when the app is back online.</li>
+<li>Drafts wait in their chat; unsent messages are tried again when you are back online.</li>
+<li>A faint pattern behind the chat: Festive, Doodles, Nature, Shapes, or none.</li>
 </ul>
 
 <b>Conversations</b>
 <ul>
 <li>Folders, the same as in TalQ for desktop, kept in sync through your own Nextcloud Files if you turn that on.</li>
-<li>Sort, filter and search the list. Unread counts with mentions marked, and a grey count for what is muted.</li>
+<li>Sort, filter and search the list; the search also finds people on your server to start a chat with. Unread counts with mentions marked, and a grey count for what is muted.</li>
 <li>Start chats and groups; see who is in a group, and as a moderator add and remove members.</li>
 <li>Your own status and picture, and the presence of the people you chat with.</li>
 <li>The list and the newest messages of your last chats open at once, and can be read offline.</li>
 </ul>
 
-<b>Files</b>
+<b>Calls</b>
 <ul>
-<li>Photos, videos and files wait above the message box until you send them: picked, photographed, dropped or pasted. Other apps can share into TalQ; your latest chats are in Android's share sheet (Android 10 and later).</li>
-<li>Photos (JPEG, HEIC) and videos (MP4, MOV, 3GP, Matroska, WebM) lose their location and are made smaller where that helps, unless you send the original. Uploads carry on in the background.</li>
-<li>Open, save and share what you receive; videos and voice messages play in the app; a Shared files view per conversation.</li>
+<li>Audio and video calls, one-to-one and in groups, with TalQ for desktop and the Nextcloud web app. Calls ring like phone calls, also over the lock screen, and need Talk's high-performance backend on the server.</li>
+<li>A tile for everyone in a group call; shared screens with zoom, full screen when the phone is turned sideways.</li>
+<li>Mute, camera, earpiece, speaker, Bluetooth and headset. Signal bars show how well each person comes through, and the call shows whether it goes over Wi-Fi or mobile data.</li>
+<li>A call carries on when the phone switches between Wi-Fi and mobile data, and with the screen off or in another app.</li>
 </ul>
 
-<b>Notifications and calls</b>
+<b>Files and notifications</b>
 <ul>
-<li>Notifications through your server's web push, by way of UnifiedPush (for example ntfy) or, in the standard build, Google Play services. Reply or mark as read in the notification. A muted topic stays silent.</li>
-<li>Audio and video calls, one-to-one and in groups, with TalQ for desktop and the Nextcloud web app: calls ring like phone calls, also over the lock screen; a tile for everyone, shared screens with zoom; mute, camera, speaker and Bluetooth; the call goes on with the screen off. Needs Talk's high-performance backend on the server.</li>
+<li>Photos, videos and files wait above the message box until you send them: picked, photographed, dropped or pasted. Other apps can share into TalQ.</li>
+<li>Photos and videos lose their location and are made smaller where that helps, unless you send the original. Uploads carry on in the background. Open, save and share what you receive; a Shared files view per conversation.</li>
+<li>Notifications through your server's web push, by way of UnifiedPush (for example ntfy) or, in the standard build, Google Play services. Direct messages and mentions have an alert of their own. Reply or mark as read in the notification.</li>
 </ul>
 
 <b>And</b>
 <ul>
-<li>Sign in through your browser (Nextcloud Login Flow v2): the app never sees your password. The app password it gets is encrypted with a key held in the Android Keystore and revoked when you sign out (if your server can be reached then).</li>
+<li>Sign in through your browser (Nextcloud Login Flow v2): the app never sees your password. Its app password is encrypted with a key in the Android Keystore and revoked when you sign out.</li>
+<li>App lock: your fingerprint, face or phone PIN when TalQ comes back after a while. Calls still ring.</li>
 <li>Phones, tablets and foldables, with touch, mouse and keyboard. Four themes, as on desktop (Ember, Warm, Vivid, Paper), or following the phone's light/dark setting.</li>
-<li>Use with an organisation: an invite code from your organisation sets its server and look.</li>
-<li>Optional shift status from your organisation's ERP.</li>
+<li>Use with an organisation: an invite code from your organisation sets its server and look. Optional shift status from your organisation's ERP.</li>
+<li>What's new after each update.</li>
 <li>No analytics, no advertising, no trackers.</li>
 </ul>
 
