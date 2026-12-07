@@ -85,11 +85,18 @@ class FileUi internal constructor(
         if (file.isVideo && file.path.isNotEmpty()) video = file else received.open(file)
     }
 
-    /** Open the viewer on [file], with [among] (the tab's loaded pictures) to swipe through. */
-    fun openImage(file: RichObject, among: List<RichObject>) {
-        val images = among.distinctBy { it.id }
-        val at = images.indexOfFirst { it.id == file.id }
-        viewer = if (at >= 0) images to at else listOf(file) to 0
+    /**
+     * Open the viewer on [file] as the message [messageId] shows it, with [among] (the screen's loaded pictures, each
+     * with the id of its message, oldest first) to swipe through, as the screen shows them. The same file shared twice
+     * (sent again, forwarded) is there twice, so the page is found by the message as well as the file: the viewer
+     * opens on the copy that was tapped, between that message's own neighbours (its album's other pictures), not at
+     * the other share's place.
+     */
+    fun openImage(file: RichObject, messageId: Long, among: List<Pair<Long, RichObject>>) {
+        // Not among them (it should be): the file's first share stands in, as when only the file was known.
+        val at = among.indexOfFirst { (id, f) -> id == messageId && f.id == file.id }.takeIf { it >= 0 }
+            ?: among.indexOfFirst { (_, f) -> f.id == file.id }
+        viewer = if (at >= 0) among.map { it.second } to at else listOf(file) to 0
     }
 
     /** Pictures go to Pictures, the rest to Downloads; before Android 10 the user picks the place. */

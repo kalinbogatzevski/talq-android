@@ -17,10 +17,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -225,87 +227,19 @@ fun MessageRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (selecting) SelectMark(selectable = selectable, selected = selected)
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(
-                            start = 10.dp, end = 10.dp,
-                            top = if (item.startsGroup) 6.dp else 1.5.dp,
-                            bottom = if (item.endsGroup) 2.dp else 0.dp,
-                        ),
-                    horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
-                ) {
-                    if (!mine) {
-                        if (item.startsGroup) {
-                            Avatar(
-                                url = session.client.actorAvatarUrl(m.actorType, m.actorId),
-                                authorization = session.client.authorizationHeader,
-                                name = m.actorDisplayName,
-                                size = AvatarSize,
-                                modifier = Modifier.padding(top = if (showSender) 18.dp else 0.dp),
-                            )
-                        } else {
-                            Spacer(Modifier.width(AvatarSize))
-                        }
-                        Spacer(Modifier.width(8.dp))
-                    } else {
-                        Spacer(Modifier.width(40.dp))
-                    }
+                MessageLane(m, mine, item.startsGroup, item.endsGroup, showSender, session) {
                     Column(
-                        modifier = Modifier.weight(1f, fill = false).widthIn(max = bubbleMaxWidth()),
-                        horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+                        modifier = Modifier
+                            .clip(bubbleShape(mine, item.startsGroup, item.endsGroup))
+                            .background(if (mine) colors.bgMessageOwn else colors.bgSurface)
+                            .combinedClickable(onClick = {}, onLongClick = onLongPress)
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
                     ) {
-                        if (!mine && showSender && item.startsGroup) {
-                            Text(
-                                text = m.actorDisplayName.ifBlank { "Guest" },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.authorInk(m.actorType + m.actorId),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(start = 4.dp, bottom = 2.dp),
-                            )
-                        }
-                        val shape = RoundedCornerShape(
-                            topStart = if (!mine && !item.startsGroup) 6.dp else 14.dp,
-                            topEnd = if (mine && !item.startsGroup) 6.dp else 14.dp,
-                            bottomStart = if (!mine && !item.endsGroup) 6.dp else 14.dp,
-                            bottomEnd = if (mine && !item.endsGroup) 6.dp else 14.dp,
-                        )
-                        Column(
-                            modifier = Modifier
-                                .clip(shape)
-                                .background(if (mine) colors.bgMessageOwn else colors.bgSurface)
-                                .combinedClickable(onClick = {}, onLongClick = onLongPress)
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                        ) {
-                            if (topicChip != null) TopicChipRow(topicChip, onOpenTopic)
-                            BubbleBody(m, session, quoteLoading, onQuoteClick, onOpenImage, onOpenFile, onLongPress)
-                            Row(
-                                modifier = Modifier.align(Alignment.End).padding(top = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = clockTime(LocalContext.current, m.timestamp) + if (m.lastEditTimestamp > 0) " · edited" else "",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontSize = 11.sp,
-                                    color = colors.textMuted,
-                                )
-                                if (readMark != null) {
-                                    val read = readMark == ReadMark.Read
-                                    Text(
-                                        text = if (read) "\u25C9" else "\u25CB",
-                                        fontSize = 12.sp,
-                                        color = if (read) colors.accentText else colors.textMuted,
-                                        modifier = Modifier
-                                            .padding(start = 4.dp)
-                                            .semantics { contentDescription = if (read) "Read" else "Delivered" },
-                                    )
-                                }
-                            }
-                        }
-                        if (m.reactions.isNotEmpty()) ReactionChips(m, onReaction, onLongPress)
+                        if (topicChip != null) TopicChipRow(topicChip, onOpenTopic)
+                        BubbleBody(m, session, quoteLoading, onQuoteClick, onOpenImage, onOpenFile, onLongPress)
+                        BubbleFooter(m, readMark, Modifier.align(Alignment.End).padding(top = 2.dp))
                     }
-                    if (!mine) Spacer(Modifier.width(24.dp))
+                    if (m.reactions.isNotEmpty()) ReactionChips(m, onReaction, onLongPress)
                 }
             }
             // While picking, the whole row is one target: nothing inside it (a picture, a link, a
@@ -359,6 +293,13 @@ private fun BubbleBody(
             else -> FileCard(file, onClick = { onOpenFile(file) }, onLongPress = onLongPress)
         }
     }
+    MessageTextBlocks(m, session)
+}
+
+/** What [m] says, as a bubble shows it: running text and code blocks (one emoji alone, large); nothing for a file alone. */
+@Composable
+internal fun MessageTextBlocks(m: ChatMessage, session: TalkSession) {
+    val colors = TalqTheme.colors
     val richColors = remember(colors) { RichTextColors.from(colors) }
     val blocks = remember(m.message, m.parameters, richColors) { renderMessage(m, richColors, session.user.userId) }
     val big = blocks.size == 1 && m.parameters.isEmpty() && isEmojiOnly(m.message)
@@ -388,8 +329,103 @@ private fun BubbleBody(
     }
 }
 
+/**
+ * The sender's side of a message row: the avatar (others' messages, at the head of a group), the name over the
+ * group's first bubble, the group's spacing, and [content] (the bubble and what goes under it) no wider than a
+ * bubble may be. Shared by single messages and albums.
+ */
 @Composable
-private fun TopicChipRow(chip: TopicChip, onOpenTopic: (Long) -> Unit) {
+internal fun RowScope.MessageLane(
+    m: ChatMessage,
+    mine: Boolean,
+    startsGroup: Boolean,
+    endsGroup: Boolean,
+    showSender: Boolean,
+    session: TalkSession,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = TalqTheme.colors
+    Row(
+        modifier = Modifier
+            .weight(1f)
+            .padding(
+                start = 10.dp, end = 10.dp,
+                top = if (startsGroup) 6.dp else 1.5.dp,
+                bottom = if (endsGroup) 2.dp else 0.dp,
+            ),
+        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+    ) {
+        if (!mine) {
+            if (startsGroup) {
+                Avatar(
+                    url = session.client.actorAvatarUrl(m.actorType, m.actorId),
+                    authorization = session.client.authorizationHeader,
+                    name = m.actorDisplayName,
+                    size = AvatarSize,
+                    modifier = Modifier.padding(top = if (showSender) 18.dp else 0.dp),
+                )
+            } else {
+                Spacer(Modifier.width(AvatarSize))
+            }
+            Spacer(Modifier.width(8.dp))
+        } else {
+            Spacer(Modifier.width(40.dp))
+        }
+        Column(
+            modifier = Modifier.weight(1f, fill = false).widthIn(max = bubbleMaxWidth()),
+            horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+        ) {
+            if (!mine && showSender && startsGroup) {
+                Text(
+                    text = m.actorDisplayName.ifBlank { "Guest" },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.authorInk(m.actorType + m.actorId),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 4.dp, bottom = 2.dp),
+                )
+            }
+            content()
+        }
+        if (!mine) Spacer(Modifier.width(24.dp))
+    }
+}
+
+/** A bubble's outline: tighter corners where it meets the bubble before or after it in its group. */
+internal fun bubbleShape(mine: Boolean, startsGroup: Boolean, endsGroup: Boolean): RoundedCornerShape = RoundedCornerShape(
+    topStart = if (!mine && !startsGroup) 6.dp else 14.dp,
+    topEnd = if (mine && !startsGroup) 6.dp else 14.dp,
+    bottomStart = if (!mine && !endsGroup) 6.dp else 14.dp,
+    bottomEnd = if (mine && !endsGroup) 6.dp else 14.dp,
+)
+
+/** The last line of a bubble: the time ("edited" after it) and, on an own message, the read mark. */
+@Composable
+internal fun BubbleFooter(m: ChatMessage, readMark: ReadMark?, modifier: Modifier = Modifier) {
+    val colors = TalqTheme.colors
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = clockTime(LocalContext.current, m.timestamp) + if (m.lastEditTimestamp > 0) " · edited" else "",
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 11.sp,
+            color = colors.textMuted,
+        )
+        if (readMark != null) {
+            val read = readMark == ReadMark.Read
+            Text(
+                text = if (read) "\u25C9" else "\u25CB",
+                fontSize = 12.sp,
+                color = if (read) colors.accentText else colors.textMuted,
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .semantics { contentDescription = if (read) "Read" else "Delivered" },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun TopicChipRow(chip: TopicChip, onOpenTopic: (Long) -> Unit) {
     val colors = TalqTheme.colors
     Row(
         modifier = Modifier
@@ -500,7 +536,7 @@ private fun ImageAttachment(file: RichObject, session: TalkSession, onClick: () 
 /** The reactions under a bubble: a tap gives or takes back one's own, touch and hold opens the message's actions. */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-private fun ReactionChips(m: ChatMessage, onReaction: (String) -> Unit, onLongPress: () -> Unit) {
+internal fun ReactionChips(m: ChatMessage, onReaction: (String) -> Unit, onLongPress: () -> Unit) {
     val colors = TalqTheme.colors
     FlowRow(
         modifier = Modifier.padding(top = 3.dp, bottom = 2.dp),

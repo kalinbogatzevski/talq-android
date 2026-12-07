@@ -2,6 +2,7 @@ package talq.app.ui.settings
 
 import androidx.compose.foundation.Image
 import androidx.compose.ui.layout.ContentScale
+import talq.app.ui.login.hostLine
 import talq.app.ui.login.rememberOrgLogo
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
@@ -60,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -91,6 +93,7 @@ import talq.app.ui.status.OwnPictureActions
 import talq.app.ui.status.OwnPictureAvatar
 import talq.app.ui.common.StatusDisc
 import talq.app.ui.common.WAITING_FOR_SERVER
+import talq.core.org.sameServer
 import talq.core.repo.TalkSession
 import talq.core.shift.ApproveTarget
 
@@ -116,12 +119,13 @@ fun SettingsScreen(
     var notificationsAllowed by remember { mutableStateOf(true) }
     var directAlert by remember { mutableStateOf(AlertState.On) }
     var otherAlert by remember { mutableStateOf(AlertState.On) }
-    // Picked below, a message sound makes both message alerts anew.
+    // Picked below, a message sound makes its message alert(s) anew.
     val messageSound by context.appContainer.sounds.message.collectAsStateWithLifecycle()
+    val groupSound by context.appContainer.sounds.group.collectAsStateWithLifecycle()
     var fullScreenCalls by remember { mutableStateOf(true) }
     val callsAvailable by produceState(false, session) { value = context.appContainer.calls.available(session) }
     // Re-read on every return to the screen: the user may just have been in system settings.
-    LifecycleResumeEffect(messageSound) {
+    LifecycleResumeEffect(messageSound, groupSound) {
         notificationsAllowed = NotificationManagerCompat.from(context).areNotificationsEnabled()
         directAlert = TalqNotifications.alertState(context, NotificationKind.Direct)
         otherAlert = TalqNotifications.alertState(context, NotificationKind.Other)
@@ -188,7 +192,17 @@ fun SettingsScreen(
                 // The buttons' words in line with the name above.
                 OwnPictureActions(ownPicture, Modifier.padding(start = 68.dp, bottom = 4.dp))
             }
-            SettingRow("Server", session.client.serverUrl.removePrefix("https://"))
+            // The account's address stays the one shown. Only while its requests go through another way in (an
+            // organisation's door, spec 5.12), a second muted line names it; nothing on home, nothing without doors.
+            val entry = session.client.route?.state?.collectAsStateWithLifecycle()?.value
+            val through = entry?.let { s -> s.active.takeIf { it > 0 }?.let { "Connected through " + s.points.logHost(it) } }
+            SettingRow("Server", session.client.serverUrl.removePrefix("https://"), detail = through)
+            // Ways in the organisation's file lists that this account does not use yet (spec 5.15, rule 2): one quiet
+            // line each, with Use; nothing anywhere else. Only on the organisation's own server, where a door is used.
+            val offering by context.appContainer.organisation.state.collectAsStateWithLifecycle()
+            offering?.takeIf { sameServer(it.server, session.client.serverUrl) }?.entriesToAccept?.forEach { door ->
+                EntryOfferRow(door) { context.appContainer.organisation.acceptEntry(door) }
+            }
             SettingRow("Talk version", session.capabilities.talkVersion.ifEmpty { "unknown" })
 
             Divider()
@@ -198,6 +212,10 @@ fun SettingsScreen(
             Divider()
             SectionLabel("Folders")
             FoldersSection()
+
+            Divider()
+            SectionLabel("Sync")
+            SettingsSyncSection()
 
             Divider()
             Box(Modifier.onGloballyPositioned { notificationsTop = it.positionInParent().y.toInt() }) {
@@ -242,7 +260,7 @@ fun SettingsScreen(
                 if (notificationsAllowed) openChannelSettings(context, TalqNotifications.channelId(context, kind)) else openNotificationSettings(context)
             }
             AlertRow("Direct messages and mentions", directAlert) { openAlert(NotificationKind.Direct) }
-            AlertRow("Other messages", otherAlert) { openAlert(NotificationKind.Other) }
+            AlertRow("Group and other messages", otherAlert) { openAlert(NotificationKind.Other) }
             // Which route delivers push: Google Play services (built in) or an app such as ntfy.
             val pushRoutes by push.routes.collectAsStateWithLifecycle()
             val routes = pushRoutes.all
@@ -797,6 +815,31 @@ private fun SectionLabel(text: String) {
 private fun Divider() {
     Spacer(Modifier.height(8.dp))
     HorizontalDivider(color = TalqTheme.colors.divider)
+}
+
+/**
+ * A way in to the server that the organisation added and this account does not use yet (spec 5.15, rule 2): its host
+ * with the registrable part in bold, as the organisation's card shows the server, and Use. A door never needs a
+ * sign-out: Use takes it at once.
+ */
+@Composable
+private fun EntryOfferRow(door: String, onUse: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            buildAnnotatedString {
+                append("Your organisation added another way in: ")
+                append(hostLine(door))
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = TalqTheme.colors.textSecondary,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(8.dp))
+        TextButton(onClick = onUse) { Text("Use") }
+    }
 }
 
 /** [disc]: [value] is a state, so a disc in its colour is painted beside it. */

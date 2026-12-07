@@ -21,6 +21,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import talq.core.TalkFiles
+import talq.core.net.entryRoute
 import talq.core.model.RichObject
 import talq.core.repo.TalkSession
 
@@ -28,16 +29,28 @@ import talq.core.repo.TalkSession
  * HTTP for the in-app players. The account's header is decided per request ON THE WIRE (a
  * network interceptor sees every redirect hop): it is set for the account's own server over
  * https and removed for everything else. A redirect from https to http is not followed.
+ *
+ * An account with other ways in to its server (organisation key "entries") streams through the
+ * one in use: its route rewrites each request, and follows the redirects itself (OkHttp's own
+ * hops would leave without the rewrite). The header is added below, on the wire, so to the route
+ * every stream carries the password (held back while a door's 401 waits, rule 10). Without doors
+ * (each player is made when it starts) the client is the one it always was.
  */
-fun mediaHttpClient(files: TalkFiles): OkHttpClient = OkHttpClient.Builder()
-    .followSslRedirects(false)
-    .addNetworkInterceptor { chain ->
-        val request = chain.request()
-        val builder = request.newBuilder().removeHeader("Authorization")
-        files.authorizationFor(request.url.toString())?.let { builder.header("Authorization", it) }
-        chain.proceed(builder.build())
+fun mediaHttpClient(files: TalkFiles): OkHttpClient {
+    val builder = OkHttpClient.Builder().followSslRedirects(false)
+    val route = files.route
+    if (route != null && route.points.hasDoors) {
+        builder.followRedirects(false).entryRoute({ route }, followRedirects = true, authorizesOnWire = true)
     }
-    .build()
+    return builder
+        .addNetworkInterceptor { chain ->
+            val request = chain.request()
+            val next = request.newBuilder().removeHeader("Authorization")
+            files.authorizationFor(request.url.toString())?.let { next.header("Authorization", it) }
+            chain.proceed(next.build())
+        }
+        .build()
+}
 
 /**
  * A player that streams the account's files (WebDAV, with Range) through [mediaHttpClient].

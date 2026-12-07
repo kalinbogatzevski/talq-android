@@ -49,7 +49,13 @@ import talq.core.TalkError
 import talq.core.WebPushResult
 import talq.core.files.MemorySink
 import talq.core.files.MemorySource
+import talq.core.model.ALBUM_MAX
+import talq.core.model.AlbumLayout
 import talq.core.model.ChatMessage
+import talq.core.model.albumLayout
+import talq.core.model.albumRuns
+import talq.core.model.captionCarrier
+import talq.core.model.sendShowsQuote
 import talq.core.model.Credentials
 import talq.core.repo.ChatScope
 import talq.core.repo.FileSendState
@@ -168,6 +174,100 @@ object SmokeMain {
                 approveTarget(base, "//other.example/x") == null)
     }
 
+    /** A message for the album checks: a picture (or [mime]) by [actor] at [ts], never sent anywhere. */
+    private fun albumMessage(
+        id: Long,
+        ts: Long,
+        actor: String = "alice",
+        mime: String = "image/jpeg",
+        text: String = "{file}",
+        topic: Long = 0L,
+        quote: Boolean = false,
+        deleted: Boolean = false,
+    ): ChatMessage = ChatMessage.fromJson(buildJsonObject {
+        put("id", id)
+        put("token", "t")
+        put("actorType", "users")
+        put("actorId", actor)
+        put("timestamp", ts)
+        put("message", text)
+        put("messageType", "comment")
+        put("deleted", deleted)
+        put("messageParameters", buildJsonObject {
+            put("file", buildJsonObject {
+                put("type", "file")
+                put("id", id.toString())
+                put("name", "p$id.jpg")
+                put("mimetype", mime)
+            })
+        })
+        // As the server sends them: in a topic every message has the topic's root as its parent.
+        if (topic != 0L) {
+            put("isThread", true)
+            put("threadId", topic)
+            put("parent", buildJsonObject { put("id", topic); put("message", "root") })
+        } else {
+            put("threadId", id)
+        }
+        if (quote) put("parent", buildJsonObject { put("id", 1L); put("message", "hi") })
+    })
+
+    /** The album rule (Albums.kt): which runs of pictures are drawn as one, their layout, which file carries the text. */
+    private fun albumRules() {
+        fun ids(ms: List<ChatMessage>, held: Set<Long> = emptySet()) = albumRuns(ms, held).map { r -> r.map { ms[it].id } }
+        check("album: pictures within 2 minutes of each other are one",
+            ids(listOf(albumMessage(1, 1000), albumMessage(2, 1030), albumMessage(3, 1150))) == listOf(listOf(1L, 2L, 3L)))
+        check("album: a gap over 2 minutes, another author, another topic, a clock going back each end it",
+            ids(listOf(albumMessage(1, 1000), albumMessage(2, 1121))).isEmpty() &&
+                ids(listOf(albumMessage(1, 1000), albumMessage(2, 1010, actor = "bob"))).isEmpty() &&
+                ids(listOf(albumMessage(1, 1000, topic = 7), albumMessage(2, 1010))).isEmpty() &&
+                ids(listOf(albumMessage(1, 1000), albumMessage(2, 990))).isEmpty())
+        check("album: a caption is under its last picture and ends it",
+            ids(listOf(albumMessage(1, 1000), albumMessage(2, 1010, text = "look"), albumMessage(3, 1020), albumMessage(4, 1030))) ==
+                listOf(listOf(1L, 2L), listOf(3L, 4L)))
+        check("album: a reply, a file that is no picture and a deleted message are never in one",
+            ids(listOf(
+                albumMessage(1, 1000), albumMessage(2, 1010, quote = true), albumMessage(3, 1020),
+                albumMessage(4, 1030, mime = "application/pdf"), albumMessage(5, 1040), albumMessage(6, 1050, deleted = true),
+                albumMessage(7, 1060), albumMessage(8, 1070), albumMessage(9, 1080, mime = "video/mp4"),
+            )) == listOf(listOf(7L, 8L, 9L)))
+        check("album: in a topic its root as the parent is no reply",
+            ids(listOf(albumMessage(11, 1000, topic = 5), albumMessage(12, 1010, topic = 5))) == listOf(listOf(11L, 12L)))
+        val twelve = (1L..12L).map { albumMessage(it, 1000 + it * 10) }
+        check("album: ten at most, the eleventh starts the next",
+            ids(twelve) == listOf((1L..10L).toList(), listOf(11L, 12L)) && ids(twelve.take(11)) == listOf((1L..10L).toList()))
+        // An older page lengthens a run on screen: the albums drawn before keep their pictures (ChatItems' albumStarts).
+        val fifteen = (1L..15L).map { albumMessage(it, 1000 + it * 10) }
+        check("album: a long run lengthened by older messages is cut again where its albums began",
+            ids(fifteen, held = setOf(8L)) == listOf((1L..7L).toList(), (8L..15L).toList()) &&
+                ids(fifteen, held = setOf(4L, 14L)) == listOf(listOf(1L, 2L, 3L), (4L..13L).toList(), listOf(14L, 15L)) &&
+                ids(fifteen, held = setOf(14L)) == listOf((1L..10L).toList(), (11L..13L).toList(), listOf(14L, 15L)))
+        check("album: a run that fits one album stays one, whatever began an album before",
+            ids(fifteen.take(6), held = setOf(5L)) == listOf((1L..6L).toList()))
+        fun rows(n: Int, ratio: Float = 1f) = (albumLayout(List(n) { ratio }) as? AlbumLayout.Rows)?.sizes
+        check("album layout: 2 side by side, 3 one big and two, 4 two by two, 5 two then three",
+            rows(2) == listOf(2) && albumLayout(List(3) { 1f }) == AlbumLayout.BigAndTwo && rows(4) == listOf(2, 2) &&
+                rows(5) == listOf(2, 3))
+        check("album layout: 5 to 10 in whole rows of 2 or 3",
+            (5..10).all { n -> listOf(0.6f, 1f, 2.2f).all { ratio -> rows(n, ratio)?.let { r -> r.sum() == n && r.all { it in 2..3 } } == true } })
+        check("album layout: wide pictures two to a row, tall ones three",
+            rows(6, 2.2f) == listOf(2, 2, 2) && rows(6, 0.6f) == listOf(3, 3))
+        check("album send: the text goes on the last of 2 to 10 pictures and videos, else on the first",
+            captionCarrier(listOf("image/jpeg", "video/mp4", "image/png"), quoted = false) == 2 &&
+                captionCarrier(List(ALBUM_MAX) { "image/jpeg" }, quoted = false) == ALBUM_MAX - 1 &&
+                captionCarrier(List(ALBUM_MAX + 1) { "image/jpeg" }, quoted = false) == 0 &&
+                captionCarrier(listOf("image/jpeg"), quoted = false) == 0 &&
+                captionCarrier(listOf("image/jpeg", "application/pdf"), quoted = false) == 0 &&
+                captionCarrier(emptyList(), quoted = false) == 0)
+        check("album send: a reply keeps its text and its quote on the first file (a quoted picture is in no album)",
+            captionCarrier(listOf("image/jpeg", "image/png", "video/mp4"), quoted = true) == 0 &&
+                captionCarrier(List(3) { "image/jpeg" }, quoted = sendShowsQuote(threadId = 5, replyToId = 9)) == 0 &&
+                captionCarrier(List(3) { "image/jpeg" }, quoted = sendShowsQuote(threadId = 0, replyToId = 9)) == 0)
+        check("album send: an answer to the root of the topic the files go into draws no quote, so they are an album",
+            !sendShowsQuote(threadId = 5, replyToId = 5) && !sendShowsQuote(threadId = 5, replyToId = 0) &&
+                captionCarrier(List(3) { "image/jpeg" }, quoted = sendShowsQuote(threadId = 5, replyToId = 5)) == 2)
+    }
+
     private fun brief(m: ChatMessage): String =
         "#${m.id} thread=${m.threadId} isThread=${m.isThread} topicId=${m.topicId}" +
             (if (m.threadTitle.isNotEmpty()) " title='${m.threadTitle}'" else "") +
@@ -253,6 +353,9 @@ object SmokeMain {
 
         println("\n== shift rules (no network)")
         shiftRules()
+
+        println("\n== album rules (no network)")
+        albumRules()
         println("  avatar url: ${a.client.roomAvatarUrl(token, room?.avatarVersion ?: "")}")
 
         println("\n== history (raw client, newest 30)")

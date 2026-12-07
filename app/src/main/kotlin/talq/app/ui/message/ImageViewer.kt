@@ -71,10 +71,10 @@ private const val VIEWER_PREVIEW_PX = 2048
 
 /**
  * Pictures on a black ground. Swipe sideways through [images] (the loaded pictures of the tab
- * it was opened from, in the order given), pinch to zoom, drag to pan, double tap to zoom in
- * and back out. Save and Share act on the picture in front, in its original form. A page shows
- * the thumbnail already in memory at once and the sharp preview over it when it arrives; a ring
- * while it loads, one line with Retry when it fails.
+ * it was opened from, in the order given; a file shared twice is there twice), pinch to zoom,
+ * drag to pan, double tap to zoom in and back out. Save and Share act on the picture in front,
+ * in its original form. A page shows the thumbnail already in memory at once and the sharp
+ * preview over it when it arrives; a ring while it loads, one line with Retry when it fails.
  */
 @Composable
 fun ImageViewer(
@@ -101,7 +101,9 @@ fun ImageViewer(
         val fetching = downloadProgress(current.id)
 
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            HorizontalPager(state = pager, userScrollEnabled = !zoomed, modifier = Modifier.fillMaxSize(), key = { images[it].id }) { page ->
+            // Pages by position (the pager's own keys): the same file shared twice is on two pages, so its id is no key,
+            // and the list does not change while the viewer is open.
+            HorizontalPager(state = pager, userScrollEnabled = !zoomed, modifier = Modifier.fillMaxSize()) { page ->
                 ZoomablePage(
                     file = images[page],
                     session = session,

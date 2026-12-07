@@ -562,7 +562,8 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
      *
      * The alert it goes to ([kindOf]) is known at once in a one-to-one chat. In any other the push does not say
      * whether it mentions the user, so it is put up among the other messages; where the user has set the two
-     * alerts differently, its sound waits for the details ([soundLater]).
+     * alerts differently, or given the chat settings of its own through "Chat sound" that differ from Direct, its
+     * sound waits for the details ([soundLater]).
      */
     private fun showAtOnce(push: PushPayload.Notify) {
         if (loggingOut) return
@@ -579,7 +580,9 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
             return
         }
         try {
-            val later = !content.kindKnown && !TalqNotifications.messagesAlertAlike(appContext)
+            // Alike for THIS chat: a group given settings of its own under Other through "Chat sound" waits too, so that
+            // a mention of the user there plays the Direct sound and not the chat's own one.
+            val later = !content.kindKnown && !TalqNotifications.messagesAlertAlike(appContext, content)
             TalqNotifications.show(appContext, content, alert = if (later) Alert.Later else Alert.Once)
             if (later) soundLater(content)
         } catch (e: Exception) {
@@ -606,7 +609,8 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         awake?.acquire(SOUND_WAIT_MS + 500L)
         container.scope.launch {
             delay(SOUND_WAIT_MS)
-            if (content.nid !in soundPending || TalqNotifications.alertState(appContext, content.kind) != AlertState.On) return@launch
+            // The chat's own settings where "Chat sound" made them: a group set to Silent goes on waiting for a mention.
+            if (content.nid !in soundPending || TalqNotifications.alertState(appContext, content) != AlertState.On) return@launch
             if (!gone(null) && TalqNotifications.isUp(appContext, content.nid)) soundNow(content)
         }
     }

@@ -475,9 +475,17 @@ fun ChatListScreen(
                     }
                 }
                 // Always visible, as on desktop: one tap to type, and it shows that search exists.
-                // Beside it "Sort by" and "Show", under the gear; a changed order starts at the top, like a search.
+                // Beside it the Unread button (a shortcut to "Show" > "Unread"), then "Sort by" and "Show", under the
+                // gear; a changed order or view starts at the top, like a search.
                 Row(Modifier.padding(start = 16.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     ChatSearchField(query = query, onQueryChange = { query = it }, modifier = Modifier.weight(1f))
+                    UnreadButton(
+                        on = filter == RoomFilter.Unread,
+                        onClick = {
+                            listSort.toggleUnread()
+                            listState.requestScrollToItem(0)
+                        },
+                    )
                     SortButton(
                         sort = sort,
                         filter = filter,

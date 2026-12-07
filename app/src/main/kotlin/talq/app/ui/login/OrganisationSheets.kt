@@ -64,6 +64,7 @@ import talq.app.AppContainer
 import talq.app.org.LookUp
 import talq.app.org.OrgCard
 import talq.app.org.OrganisationController
+import androidx.compose.ui.text.style.TextAlign
 import talq.app.theme.TalqTheme
 import talq.core.org.BrandPayload
 import talq.core.org.sameServer
@@ -192,9 +193,10 @@ private object OrgLogoCache {
 /**
  * The host with its registrable part in bold, so a look-alike sub-domain stands out. The registrable
  * part is the last two labels, or three under a short second-level label (`co.za`, `com.au`): an
- * approximation of the public suffix list, enough to make the important part visible.
+ * approximation of the public suffix list, enough to make the important part visible. Also how a way in
+ * to the server is shown before a tap takes it (Settings' offer, the card below).
  */
-private fun hostLine(server: String) = buildAnnotatedString {
+internal fun hostLine(server: String) = buildAnnotatedString {
     val host = server.removePrefix("https://").substringBefore('/').substringBefore(':')
     val labels = host.split('.')
     val take = if (labels.size >= 3 && labels.last().length == 2 && labels[labels.size - 2] in SHORT_SLDS) 3 else 2
@@ -216,6 +218,23 @@ private fun OrgCardContent(payload: BrandPayload) {
         Text(payload.name, style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.height(4.dp))
         Text(hostLine(payload.server), style = MaterialTheme.typography.bodyMedium, color = TalqTheme.colors.textSecondary)
+        // Every other way in the file lists (brand key "entries"): Use takes exactly these, so each receives the app
+        // password only after its host was on the screen (spec 5.15, rule 4).
+        if (payload.entries.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                buildAnnotatedString {
+                    append("Also reachable through: ")
+                    payload.entries.forEachIndexed { i, door ->
+                        if (i > 0) append(", ")
+                        append(hostLine(door))
+                    }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = TalqTheme.colors.textSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 

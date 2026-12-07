@@ -14,6 +14,7 @@ import talq.core.org.BrandPayload
 import talq.core.org.CodeInput
 import talq.core.org.DESKTOP_HPB_MAX
 import talq.core.org.DesktopKeys
+import talq.core.org.ORG_ENTRIES_MAX
 import talq.core.org.Opened
 import talq.core.org.THEME_GROUNDS
 import talq.core.org.TRUSTED_BRAND_KEYS
@@ -28,6 +29,7 @@ import talq.core.org.formatInviteCode
 import talq.core.org.keyIdOf
 import talq.core.org.newInviteSymbols
 import talq.core.org.openBrandFile
+import talq.core.org.orgEntries
 import talq.core.org.orgErp
 import talq.core.org.parseBrandPayload
 import talq.core.org.parseInviteCode
@@ -59,10 +61,11 @@ import kotlin.system.exitProcess
  *   shared\build\brandtool\brandtool.cmd publish-dir <talq-brands checkout>
  *   (any command: --home <folder> instead of %USERPROFILE%\.talq-android)
  *
- * brand.json: {"name", "welcome"?, "server", "erp"?, "accent": "#RRGGBB", "theme"?, "cti"?, "hpb"?, "updates"?}.
- * The last three are read by TalQ for desktop only (the app ignores them): "cti" and "updates" one
- * https address each, "hpb" a list of at most 16. The tool gives a brand a random id at its first
- * issue (written beside it as brand.id).
+ * brand.json: {"name", "welcome"?, "server", "erp"?, "entries"?, "accent": "#RRGGBB", "theme"?, "cti"?, "hpb"?, "updates"?}.
+ * "entries" is read by both apps: other ways in to the same server (at most 8 https addresses, see
+ * [orgEntries]); a phone takes an added one only after a tap. The last three are read by TalQ for desktop
+ * only (the app ignores them): "cti" and "updates" one https address each, "hpb" a list of at most 16.
+ * The tool gives a brand a random id at its first issue (written beside it as brand.id).
  */
 internal class BrandHome(val root: Path) {
     val keyFile: Path = root.resolve("brand-signing").resolve("ed25519.key")
@@ -270,19 +273,23 @@ internal object BrandOps {
         fun text(k: String): String? = (o[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
         val accent = text("accent")?.takeIf { Regex("#[0-9A-Fa-f]{6}").matches(it) }?.substring(1)?.toInt(16)
             ?: error("brand.json needs \"accent\": \"#RRGGBB\"")
+        val server = text("server") ?: error("brand.json needs \"server\"")
         val payload = BrandPayload(
             id = brandId, issued = issued,
             name = text("name") ?: error("brand.json needs \"name\""),
             welcome = text("welcome"),
-            server = text("server") ?: error("brand.json needs \"server\""),
+            server = server,
             erp = text("erp"), accent = accent, theme = text("theme"),
             logoPng = prepareLogo(dir.resolve("logo.png")),
+            entries = brandEntries(o, server),
         )
         // The app's own rules decide: a brand the phone would refuse is never written.
-        checkNotNull(parseBrandPayload(encodePayload(payload, desktop))) {
+        val parsed = checkNotNull(parseBrandPayload(encodePayload(payload, desktop))) {
             "brand.json breaks a rule (name at most 40, welcome at most 80, plain single-line text, https server and ERP " +
                 "with an ASCII host, theme one of ember warm vivid paper system)"
         }
+        // The app drops a broken "entries" list without a word, so the tool must never write one.
+        check(parsed.entries == payload.entries) { "brand.json \"entries\" is not kept by the app's rules ($ENTRIES_RULES)" }
         check(singleScript(payload.name)) { "the name mixes writing systems (for example Latin and Cyrillic letters)" }
         refuseLookAlikes(home, payload)
         return BrandContent(payload, desktop)
@@ -315,6 +322,28 @@ internal object BrandOps {
         return DesktopKeys(cti = address("cti"), hpb = hpb, updates = address("updates"))
     }
 
+    /**
+     * brand.json's "entries", checked by the app's own rule ([orgEntries]): the app drops a list that breaks it,
+     * so one let through here would vanish unnoticed. A key that is there must be right (a wrong type is refused,
+     * not skipped); an empty list is the same as none. Messages name the key, never the value.
+     */
+    private fun brandEntries(o: JsonObject, server: String): List<String> {
+        val e = o["entries"] ?: return emptyList()
+        val list = e as? JsonArray ?: error("brand.json \"entries\" must be a list of https addresses")
+        if (list.isEmpty()) return emptyList()
+        check(list.size <= ORG_ENTRIES_MAX) { "brand.json \"entries\" has ${list.size} addresses; at most $ORG_ENTRIES_MAX" }
+        val texts = list.mapIndexed { i, item ->
+            (item as? JsonPrimitive)?.takeIf { it.isString }?.content
+                ?: error("brand.json \"entries\" entry ${i + 1} must be a text value (an https address)")
+        }
+        // A broken server is reported by the payload check that follows, with its own message.
+        if (canonicalOrgServer(server) == null) return texts
+        return orgEntries(texts, server) ?: error("brand.json \"entries\" breaks a rule ($ENTRIES_RULES)")
+    }
+
+    private val ENTRIES_RULES = "at most $ORG_ENTRIES_MAX addresses by the server rules, each with the server's own " +
+        "path, each host and port different from the server's and from each other's"
+
     private const val ADDRESS_RULES = "https, a lowercase ASCII host with a dot, not an IP, xn--, localhost or .local, " +
         "an optional port, printable ASCII, no user part or trailing slash"
     private const val SERVER_RULES = "https, a lowercase ASCII host with a dot, not an IP, xn--, localhost or .local, " +
@@ -344,16 +373,24 @@ internal object BrandOps {
         return bytes
     }
 
-    /** No brand may look like another (a name with the same skeleton) or use another's server. */
+    /**
+     * No brand may look like another (a name with the same skeleton) or use another's hosts: its server and
+     * its entries, on either side, since every one of them receives that brand's app passwords.
+     */
     private fun refuseLookAlikes(home: BrandHome, p: BrandPayload) {
+        val ownHosts = (listOf(p.server) + p.entries).map { hostOf(it) }
         for ((id, dir) in home.sourceMap()) {
             if (id == p.id || !Files.exists(dir.resolve("brand.json"))) continue
             val other = Json.parseToJsonElement(Files.readString(dir.resolve("brand.json"))) as? JsonObject ?: continue
             val name = (other["name"] as? JsonPrimitive)?.content.orEmpty()
             val server = (other["server"] as? JsonPrimitive)?.content.orEmpty()
+            val otherEntries = (other["entries"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { e -> e.isString }?.content }.orEmpty()
+            val theirHosts = (listOf(server) + otherEntries).map { hostOf(it) }.filter { it.isNotEmpty() }
             check(skeleton(name) != skeleton(p.name)) { "the name looks like brand $id's" }
-            check(hostOf(server) != hostOf(p.server)) { "brand $id already uses that server's host" }
-            check(skeleton(hostOf(server)) != skeleton(hostOf(p.server))) { "the server's host looks like brand $id's" }
+            for (host in ownHosts) {
+                check(host !in theirHosts) { "brand $id already uses that host (its server or one of its entries)" }
+                check(theirHosts.none { skeleton(it) == skeleton(host) }) { "a host here looks like one of brand $id's" }
+            }
         }
     }
 

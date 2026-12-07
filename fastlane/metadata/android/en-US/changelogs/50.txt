@@ -1,0 +1,1 @@
+0.15.0: Several ways in: when your organisation's server cannot be reached from your network, TalQ quietly goes through another entry point the organisation lists. A run of photos shows as one album. Keep my settings in sync between your devices (off until you turn it on). Separate sounds for direct messages, groups and a single chat. One-tap Unread button in the chat list.

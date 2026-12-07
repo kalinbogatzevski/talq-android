@@ -610,6 +610,8 @@ internal class TextOutbox(private val session: TalkSession, val token: String) {
         // No address, no connection: it never left the phone. No attempt is used up.
         val never = SendRetry.neverSent(error)
         if (never) misses++
+        // A door's 401 while its check is open: refused, so no post is used up either (rule 8), but it left the phone.
+        val doorRefused = SendRetry.doorRefused(error)
         if (error is TalkError.Network) session.resend.failed(now, error)
         val slow = hung >= SendRetry.SLOW_FAILURE_MILLIS
         val settle = if (slow) SendRetry.SLOW_SETTLE_MILLIS else SendRetry.MIN_SPACING_MILLIS
@@ -617,7 +619,7 @@ internal class TextOutbox(private val session: TalkSession, val token: String) {
             val self = list.firstOrNull { it.ref == was.ref } ?: return@change list
             val stop = when {
                 !retryable -> OutboxStop.REFUSED
-                !never && self.posts >= SendRetry.POST_BUDGET -> OutboxStop.SPENT
+                !never && !doorRefused && self.posts >= SendRetry.POST_BUDGET -> OutboxStop.SPENT
                 else -> OutboxStop.NONE
             }
             // A first attempt that broke off quickly says "Sending" until the chat was looked at, a few
@@ -629,7 +631,7 @@ internal class TextOutbox(private val session: TalkSession, val token: String) {
                     it.ref == was.ref -> it.copy(
                         message = it.message.withoutRefusedReply(error).copy(status = status, error = error, stop = stop),
                         posted = if (never) was.posted else true,
-                        posts = if (never) was.posts else it.posts,
+                        posts = if (never || doorRefused) was.posts else it.posts,
                         postedAt = if (never) was.postedAt else it.postedAt,
                         settleAt = if (never) was.settleAt else wall + settle,
                         settleUntil = if (never) was.settleUntil else now + settle,

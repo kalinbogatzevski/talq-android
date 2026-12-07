@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import talq.app.whatsnew.WhatsNewScreen
 import talq.app.nav.DeepLink
@@ -143,6 +144,11 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // Locked (away long enough, or since the start): the lock screen goes over this one.
         appContainer.appLock.guard(this)
+        // Back from Android's page for one chat's notifications ("Chat sound"), or from anywhere else, also after the
+        // process died meanwhile: a copy of an alert made for that page that nobody changed goes again. Marked here, not
+        // in the background: the sweep may run after a tap on "Chat sound" in this resume, and must spare that chat.
+        appContainer.sounds.resumed()
+        appContainer.scope.launch(Dispatchers.IO) { appContainer.sounds.dropUnchangedChatChannels() }
     }
 
     override fun onNewIntent(intent: Intent) {

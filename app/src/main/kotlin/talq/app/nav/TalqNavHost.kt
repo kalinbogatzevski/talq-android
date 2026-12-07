@@ -341,7 +341,12 @@ private fun TalqGraph(
         }
 
         composable<DiagnosticsRoute> { entry ->
-            DiagnosticsScreen(session = shown.value?.takeIf { it.checked }, onBack = { nav.back(entry) })
+            DiagnosticsScreen(
+                session = shown.value?.takeIf { it.checked },
+                onBack = { nav.back(entry) },
+                // Also before the server answered: a debug build keeps its test override for this server.
+                accountServer = shown.value?.client?.serverUrl,
+            )
         }
 
         composable<RoomRoute> { entry ->

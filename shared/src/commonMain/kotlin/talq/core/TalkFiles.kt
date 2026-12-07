@@ -41,6 +41,7 @@ import talq.core.files.FileNames
 import talq.core.model.AttachmentConfig
 import talq.core.model.ChatMessage
 import talq.core.model.RichObject
+import talq.core.net.EntryRoute
 import talq.core.net.asObject
 import talq.core.net.str
 import kotlin.random.Random
@@ -136,9 +137,10 @@ data class SharedItemsOverview(val byType: Map<SharedItemType, List<ChatMessage>
  * function is one operation and throws [TalkError]; cancel the calling coroutine to cancel a
  * transfer. Get it from `TalkSession.files`.
  *
- * The `Authorization` header goes to the account's own server ONLY. Uploads never follow a
- * redirect; downloads follow them by hand and drop the header as soon as the target is another
- * host (or the same host over another scheme or port).
+ * The `Authorization` header goes to the account's own server ONLY (and to the other ways in to it
+ * that the organisation's signed brand file lists, see [talq.core.net.EntryPoints]). Uploads never
+ * follow a redirect; downloads follow them by hand and drop the header as soon as the target is
+ * another host (or the same host over another scheme or port).
  */
 class TalkFiles(
     private val client: TalkClient,
@@ -152,11 +154,18 @@ class TalkFiles(
     /** Same engine and settings as the API client, but a redirect is handed back, not followed. */
     private val raw: HttpClient by lazy { client.httpClient.config { followRedirects = false } }
 
+    /** The account's entry points; null without doors (media players install the same route on their client). */
+    val route: EntryRoute? get() = client.route
+
     private val davUser get() = userId.encodeURLPathPart()
 
     // ---------------------------------------------------------------- the auth rule
 
-    /** True when [url] is on the account's own server: same scheme, host and port. */
+    /**
+     * True when [url] is on the account's own server: same scheme, host and port; or on one of the doors its
+     * organisation lists (rule C2), checked against the list as it is now. A player's network interceptor sees
+     * the door's address after the rewrite, and the stream must keep its header there.
+     */
     fun isOwnServer(url: String): Boolean = try {
         isOwnServer(Url(url))
     } catch (e: Exception) {
@@ -164,7 +173,8 @@ class TalkFiles(
     }
 
     private fun isOwnServer(url: Url): Boolean =
-        url.protocol.name == origin.protocol.name && url.host.equals(origin.host, ignoreCase = true) && url.port == origin.port
+        (url.protocol.name == origin.protocol.name && url.host.equals(origin.host, ignoreCase = true) && url.port == origin.port) ||
+            client.entries.let { it.hasDoors && it.indexOf(url.toString()) > 0 }
 
     /**
      * The `Authorization` header value for a request to [url], or null when [url] is not on

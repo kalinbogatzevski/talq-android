@@ -134,7 +134,9 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
                 }
             }
             // The server lists the app password under this name ("Devices & sessions").
-            val flow = LoginFlow(url, deviceName = "$appName for Android")
+            // The organisation's other ways in to its server only map the answer back to it (the sign-in itself
+            // only ever talks to the server's own address). Never the test override's (rule 26).
+            val flow = LoginFlow(url, deviceName = "$appName for Android", entries = container.entries.signInPoints(url))
             try {
                 signIn(flow, fixed != null, orgServer)
             } finally {

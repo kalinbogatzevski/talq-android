@@ -3,7 +3,7 @@
 TalQ for Android is a client for **your own Nextcloud server**. Its developer runs no server
 for it and collects nothing: no analytics, no advertising, no trackers, no crash reports.
 
-This text is about version 0.13.3.
+This text is about version 0.14.3.
 
 ## What stays on the phone
 
@@ -17,7 +17,8 @@ leave the phone; the rest is kept as it is.
   never sees it.
 - **Your organisation**, only if you entered an organisation's invite code ("Use with an
   organisation"): its name, logo, colour, default theme and welcome line, its server and ERP
-  addresses, and the key to its brand file (encrypted). The code itself is not kept. Signing out keeps
+  addresses, the other ways in to its server that it lists and you took (see "Where data goes"), and the key
+  to its brand file (encrypted). The code itself is not kept. Signing out keeps
   it; "Use without an organisation" on the sign-in screen removes it.
 - **Your conversation list** as you last saw it (encrypted), so that the app opens on it, also
   offline: your name, the names of up to 300 conversations, how many messages are unread, who wrote
@@ -42,11 +43,13 @@ leave the phone; the rest is kept as it is.
   the app is in the background).
 - **Files you open, share or save** are downloaded into the app's cache and removed when the app
   starts two weeks later or more. Pictures and avatars the app has shown are cached too. "Save" puts a
-  copy into your Pictures or Downloads folder (on Android 8 and 9, where you choose).
+  copy into your Pictures or Downloads folder (on Android 8 and 9, where you choose). Tapping an app (APK)
+  sent in a chat puts a copy of it into Downloads the same way, for you to install from there; if an
+  identical copy is already there, that one is used.
 - **Settings and small lists**: theme, sounds, sorting and the like, the push registration (its keys
   encrypted by the push library), the push app in use and its name (also under your server's address
   and login name) and, if you were asked about Google Play services and chose to keep your push app,
-  that answer (under the same), which conversations are marked sensitive, the notification level of conversations and topics, the tab last open in a conversation, your
+  that answer (under the same), whether App lock is on and how soon it locks again, which conversations are marked sensitive, the notification level of conversations and topics, the tab last open in a conversation, your
   folders (their names, their order and, by room code, which conversations are in them), and for each
   one-to-one conversation a number made from the other person's name, by which a notification is told
   apart.
@@ -54,7 +57,8 @@ leave the phone; the rest is kept as it is.
   marked sensitive neither the message nor any name); a ringing call, with the caller's name, also
   over the lock screen; and the names and pictures of up to five recent conversations, never sensitive
   ones, in the share sheet of other apps (Android 10 and later) and under touch and hold on the app's
-  icon. They are handed to Android on the phone, and your home screen app can see them.
+  icon. They are handed to Android on the phone, and your home screen app can see them. While App
+  lock is on, Android 13 and later show no picture of the app among the recent apps.
 - Nothing the app keeps for itself goes to cloud backup or device-to-device transfer (files you
   save to Pictures or Downloads are ordinary files there, like any other).
 - The clipboard is read only when you paste. To offer "Paste", the app only asks Android what kind
@@ -81,11 +85,22 @@ leave the phone; the rest is kept as it is.
 ## Where data goes
 
 - **Your Nextcloud server**: every request, signed with your app password. The app sends your
-  sign-in to no other host, also when a download is redirected elsewhere. What you do in the app goes
+  sign-in to no other host than your server and the other ways in to it named below, also when a download
+  is redirected elsewhere. What you do in the app goes
   there: messages, files, voice messages and reactions, what you edit and delete, how far you have
-  read, the names you type to start a conversation, to add members or after an "@", and what you
+  read, the names you type to start a conversation, to add members or after an "@", the letters you
+  type in the conversation search (two or more, to find people on your server), and what you
   change about a conversation, its members, its topics and its notifications. A scheduled message
   waits on the server, which sends it.
+- **Other ways in to your server**, only with an organisation whose signed brand file lists them: other
+  addresses that lead to the same Nextcloud (relays the organisation runs at other places). When your server
+  cannot be reached directly, the app sends its requests through one of them instead, with everything they
+  carry, your app password included; that relay passes them on to your server and can read them on the way.
+  Only addresses in the signed brand file are used, never one learnt from a server's answer or a link, and each
+  one only after you took it with a tap on a screen that named it (the organisation's card when you join, or
+  "Use" beside it in Settings when it is added later); one the organisation removes stops at once. To pick one, the
+  app asks each for your server's public status page, without your password. Which one is in use is kept in
+  memory only; while it is not your server itself, Settings names it under your server's address.
 - **Your status** is read from the server; the app changes it only when you save it, and reading chats
   does not show you as online. While you are in a call your server may show that by itself.
 - **Your picture**: when you change it, the app sends your server the photo you picked, made square and
@@ -97,6 +112,13 @@ leave the phone; the rest is kept as it is.
   Turning sync off or signing out leaves that file there. To find out whether your server takes it,
   turning sync on writes and deletes a small `.talq-folders.probe-…` file; if deleting it fails, it
   stays.
+- **Settings** stay on the phone unless you turn on "Keep my settings in sync" (off by default, also with an
+  organisation). Then one small hidden file, `.talq-settings.json`, in your own Nextcloud Files holds your theme,
+  chat background, list order and filter, message sound and ringtone, each with the time it was changed and a
+  random id the app made (not made from the phone, its model or your account). A new id is made each time sync is
+  turned off or on or you sign out, so the files of two accounts used on this phone never share one. A sound picked from the
+  phone's own sounds is written only as "custom": its name and address never leave the phone. Turning sync off or
+  signing out leaves that file there.
 - **Your organisation's brand file**: when you enter an invite code or open an organisation's link, and
   every few days after that while an organisation is set, the app fetches one file from GitHub Pages
   (`kalinbogatzevski.github.io`). GitHub sees your phone's internet address and the file's name, which
@@ -110,7 +132,10 @@ leave the phone; the rest is kept as it is.
   It ends when you leave the conversation or the app.
 - **Which app you use**: in a conversation the app has open, and in a call, it tells everyone in that
   conversation (guests of a public one included) that it is TalQ Android and its version, also when
-  typing is not shared. Other apps ignore it; TalQ for desktop shows it beside your name.
+  typing is not shared. Other apps ignore it; TalQ for desktop shows it beside your name. Messages and
+  files you send also carry a reference your server keeps with them ("talq-android", the app's version
+  and a random part), which every app of everyone in the conversation can read: TalQ shows it as "Sent
+  with TalQ Android" and the version.
 - **Push notifications**: your server sends them as Web Push, encrypted end to end
   (RFC 8291) with keys created on the phone, to the push service you use:
   - a UnifiedPush distributor app of your choice (for example ntfy) and its server, or
@@ -154,11 +179,13 @@ leave the phone; the rest is kept as it is.
 - **In the background** the app finishes uploads, sends a reply you typed in a notification, fetches
   what a push announces and, on Honor and Huawei home screens, reloads the conversation list about
   twice an hour for the number on its icon. All of that is between the phone and your server.
-- **Diagnostics** (in Settings): only while that screen is open, the app tests your server, its
+- **Diagnostics** (in Settings): only while that screen is open, the app tests your server, the other
+  ways in to it if your organisation lists any (their public status page, without your password), its
   signaling servers and the STUN and TURN servers your Nextcloud names (or, if it names no STUN
   server, Nextcloud's public `stun.nextcloud.com:443`). "Share report" hands a text
   file to the app you choose: the results; the app's version and build (standard or F-Droid); your
-  server, its versions, and its signaling, STUN and TURN hosts; your account name; the phone's maker,
+  server, its versions, the other ways in to it and which one is in use, and its signaling, STUN and TURN
+  hosts; your account name; the phone's maker,
   model and Android version, the Google Play services version and whether Google signed it, and the
   package name of an app TalQ runs inside, if any; the network type, VPN, metered or not, IPv6, the proxy's
   address and private DNS; battery and notification settings; whether push works and the name of the
@@ -171,12 +198,15 @@ leave the phone; the rest is kept as it is.
   model name, shown on its approval page. Once you approved the phone in your browser, the app
   sends, over https and only to that ERP, the Nextcloud user names
   of the people in your one-to-one conversations, with the key the ERP issued (kept encrypted
-  like the app password, removed when you sign out or unpair). With no ERP address set nothing
-  about shifts is sent anywhere.
+  like the app password, removed when you sign out or unpair). The ERP answers whether each is on
+  shift, off shift, on a break (and since and until when) or out of office, with a short label; that
+  is kept in memory only. With no ERP address
+  set nothing about shifts is sent anywhere.
 - **Updates**: the public app asks nobody for updates. An app an organisation builds for itself may
   ask that organisation's own update channel whether there is a newer version.
-- A link you tap opens in your browser (or the app it belongs to), and a file you open or share goes
-  to the app you choose.
+- Links in messages are not looked up: the app fetches no preview from a link's site. A link you tap
+  opens in your browser (or the app it belongs to), and a file you open or share goes to the app you
+  choose.
 
 ## Signing out
 
@@ -186,14 +216,15 @@ leave the phone; the rest is kept as it is.
 - It deletes from the phone: the account, the saved conversation list and messages, messages and files
   not sent yet, drafts, downloaded files, cached pictures, the app's notifications, the push
   registration with its keys, the push app in use and your answer about Google Play services (of
-  every account signed in before too), the time of the last push, the steps of recent calls, notification levels, remembered tabs, any ERP pairing, and the
-  conversations in the share sheet and under the app's icon.
+  every account signed in before too), the time of the last push, the steps of recent calls, notification levels, remembered tabs, any ERP pairing, settings
+  sync's record of what it last took from the settings file and its random id, and the conversations in the share sheet and under the
+  app's icon.
 - It stays on the phone: your organisation, if you set one up (see above); the last server address, and an ERP address you typed (with the server and
-  user name it was typed for), to fill them in again; settings that belong to the phone (theme, sounds, sorting, "Original" and the like); and your folders with their sync setting, which come back when you sign in to the same
-  account. The encryption keys stay in the Android Keystore, with nothing left for them to open.
+  user name it was typed for), to fill them in again; settings that belong to the phone (theme, sounds, sorting, "Original", App lock and the like); and your folders with their sync setting, which come back when you sign in to the same
+  account; and the settings sync switch of each account. The encryption keys stay in the Android Keystore, with nothing left for them to open.
 - It cannot take back: files you saved, or opened or shared with another app; a conversation you put
   on your home screen yourself (it loses its name and picture and is switched off); and what is on
-  your server: messages, files, your status, your picture, the folders file, and scheduled messages,
+  your server: messages, files, your status, your picture, the folders file, the settings file, and scheduled messages,
   which are still sent.
 - If your server no longer accepts the app password, for example because you removed the phone there,
   the app signs out by itself as soon as it finds out, in use or as it starts, and deletes the same.
@@ -217,7 +248,8 @@ phone calls, microphone and camera); managing its own calls with the phone's cal
 headsets, cars, and a regular phone call putting a TalQ call on hold); showing an incoming call over
 the lock screen (Android 14 and later let you take that away); changing the audio output; keeping the
 phone awake briefly while a notification is handled, and turning the screen off at your ear during a
-call; setting the unread count on Honor and Huawei home screens. Added by libraries: restarting
+call; asking for your fingerprint, face or screen lock for App lock (Android checks it; the app only
+learns whether it passed); setting the unread count on Honor and Huawei home screens. Added by libraries: restarting
 scheduled background work after the phone restarts, and a permission of the app's own that keeps
 messages from other apps away from its internal parts.
 

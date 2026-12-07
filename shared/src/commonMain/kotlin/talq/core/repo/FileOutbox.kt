@@ -21,6 +21,8 @@ import talq.core.UploadedFile
 import talq.core.files.ByteSource
 import talq.core.files.FileNames
 import talq.core.model.ChatMessage
+import talq.core.model.captionCarrier
+import talq.core.model.sendShowsQuote
 import kotlin.concurrent.Volatile
 
 /** What a [FileToSend.prepare] made: goes up instead of the file itself, under this name. */
@@ -87,7 +89,11 @@ data class FileOutboxEntry(
     val mimeType: String,
     /** [FileToSend.tag], untouched. */
     val tag: String,
-    /** Only the first file of a send carries the caption (the next one once that was discarded). */
+    /**
+     * One file of a send carries the caption: the first, or the last of 2 to 10 pictures and videos sent without a
+     * quote to draw (an album, see captionCarrier); once that one is discarded, the next one (of an album: the one
+     * that is its last now).
+     */
     val caption: String,
     /** The same for the quote. */
     val replyTo: ChatMessage?,
@@ -151,8 +157,11 @@ class FileOutbox internal constructor(
         val resume = UploadResume()
     }
 
-    /** What the files of one [send] share: the topic the first of them may be about to create. */
-    private class Batch(val topic: CompletableDeferred<Long>)
+    /**
+     * What the files of one [send] share: the topic the first of them may be about to create, and whether its text
+     * rides on its last file (an album) rather than on its first.
+     */
+    private class Batch(val topic: CompletableDeferred<Long>, val textOnLast: Boolean)
 
     /** [FileToSend.prepare] failed with [error]. */
     private class Unprepared(val error: TalkError) : Exception(error)
@@ -189,7 +198,10 @@ class FileOutbox internal constructor(
 
     /**
      * Queue [files] for this room: each becomes its own message, in order. [caption] and
-     * [replyTo] go with the first one. [threadId] > 0 files them in that topic, 0 in General.
+     * [replyTo] go with the first one, or, when 2 to 10 pictures and videos go without a quote to draw, with the
+     * last one, so they arrive as one album with the text under it ([captionCarrier]). With a quote both stay on the
+     * first: a quoted picture is never in an album. An answer to the root of the topic they go into draws none
+     * ([sendShowsQuote]). [threadId] > 0 files them in that topic, 0 in General.
      * With a [threadTitle] the first file STARTS a topic of that name and the others follow
      * into it (the quote is dropped then). [silent] goes with every file: nobody is notified
      * (only where the server has `media-caption`). [replyToId]: the quoted message where only its id is
@@ -209,19 +221,23 @@ class FileOutbox internal constructor(
         val thread = if (title.isEmpty()) threadId.coerceAtLeast(0) else 0L
         val names = FileNames.unique(files.map { FileNames.sanitize(it.name) })
         val keys = files.map { ClientRef.make() }
-        val batch = Batch(CompletableDeferred())
+        // Not in a send that starts a topic: its first file is the topic's root and holds what was written.
+        // UploadManager.enqueue works out the same index for its records: keep the two in step.
+        val quoted = sendShowsQuote(thread, if (replyToId != 0L) replyToId else replyTo?.id ?: 0L)
+        val carrier = if (title.isEmpty() && files.none { it.voiceMessage }) captionCarrier(files.map { it.mimeType }, quoted) else 0
+        val batch = Batch(CompletableDeferred(), textOnLast = carrier != 0)
         if (title.isEmpty()) batch.topic.complete(thread)
         val created = files.mapIndexed { i, f ->
             FileOutboxEntry(
                 referenceId = keys[i], token = token, name = names[i], size = f.source.size, mimeType = f.mimeType,
                 tag = f.tag,
-                caption = if (i == 0) caption.trim() else "",
-                replyTo = replyTo.takeIf { i == 0 && title.isEmpty() },
+                caption = if (i == carrier) caption.trim() else "",
+                replyTo = replyTo.takeIf { i == carrier && title.isEmpty() },
                 threadId = thread,
                 threadTitle = title,
                 state = FileSendState.Queued,
                 silent = silent,
-                replyToId = if (i == 0 && title.isEmpty()) replyToId else 0L,
+                replyToId = if (i == carrier && title.isEmpty()) replyToId else 0L,
             )
         }
         val fromScreen = session.onScreen(token)
@@ -284,9 +300,10 @@ class FileOutbox internal constructor(
 
     /**
      * [key] is being discarded: its caption and quote go to the next file of its send that has not been
-     * uploaded yet. Safe while that one is at work: [run] reads them once its state says Sharing, and none
-     * in that state is given any. Nothing is moved from a file whose post may have gone through unheard (it
-     * could be in the chat twice then), nor within a send whose topic does not exist (all of it goes).
+     * uploaded yet; of an album send to the last such file, the album's last one now. Safe while that one is at
+     * work: [run] reads them once its state says Sharing, and none in that state is given any. Nothing is moved
+     * from a file whose post may have gone through unheard (it could be in the chat twice then), nor within a send
+     * whose topic does not exist (all of it goes).
      */
     private fun handOver(key: String, p: Pending): DiscardedFile? {
         var carried: DiscardedFile? = null
@@ -295,10 +312,15 @@ class FileOutbox internal constructor(
             val entry = list.firstOrNull { it.referenceId == key }
             val posted = entry?.state == FileSendState.Sharing && p.uploaded == null
             if (entry == null || posted || (entry.caption.isEmpty() && entry.replyToId == 0L)) return@update list
-            val next = if (p.uploaded != null || !p.batch.topic.isCompleted) null else list.firstOrNull {
-                val other = pending.value[it.referenceId]
-                it.referenceId != key && it.state != FileSendState.Sharing &&
+            val takes = { e: FileOutboxEntry ->
+                val other = pending.value[e.referenceId]
+                e.referenceId != key && e.state != FileSendState.Sharing &&
                     other != null && other.batch === p.batch && other.uploaded == null
+            }
+            val next = when {
+                p.uploaded != null || !p.batch.topic.isCompleted -> null
+                p.batch.textOnLast -> list.lastOrNull(takes)
+                else -> list.firstOrNull(takes)
             }
             carried = DiscardedFile(entry.caption, entry.replyTo, entry.replyToId, next?.referenceId.orEmpty())
             if (next == null) list else list.map {

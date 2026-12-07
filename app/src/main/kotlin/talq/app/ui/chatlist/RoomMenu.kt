@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.MarkChatUnread
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.StarBorder
@@ -75,6 +76,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import talq.app.appContainer
 import talq.app.call.CallActivity
+import talq.app.push.ChatSoundOpen
+import talq.app.push.NotificationGate
 import talq.app.push.TalqNotifications
 import talq.app.theme.TalqTheme
 import talq.app.ui.chat.sayAnywhere
@@ -106,7 +109,8 @@ import talq.core.repo.classifyRoomRefusal
 //  - "Leave" first asks who is in the conversation (the row shows the progress): the server deletes one its
 //    only member leaves, and the question then says so. Where that cannot be found out it is the plain one;
 //  - the sheet keeps the conversation's TOKEN, never a list position, and closes when it leaves the list;
-//  - a control whose capability the server lacks is not there.
+//  - a control whose capability the server lacks is not there;
+//  - "Chat sound" is the phone's own (Android's settings for that conversation), so no capability gates it.
 
 /** Which conversation's menu, or whose "Leave" question, is open over the list. Saved tokens: turning the phone keeps it. */
 @Stable
@@ -150,6 +154,9 @@ fun RoomMenuHost(state: RoomMenuState, session: TalkSession, rooms: List<Room>, 
         } else {
             key(token) {
                 val canCall = remember { callOffered(room, callsAvailable, System.currentTimeMillis() / 1000) && !calls.busy }
+                // Whether the row is there at all, as it was when the sheet opened (no row slips in or out under the
+                // finger); the sheet greys it out, and a tap asks the list again, once the chat is no longer offered.
+                val chatSound = remember { TalqNotifications.chatSoundOffered(room) }
                 RoomMenuSheet(
                     session = session,
                     room = room,
@@ -160,6 +167,21 @@ fun RoomMenuHost(state: RoomMenuState, session: TalkSession, rooms: List<Room>, 
                         context.startActivity(
                             if (calls.busy) CallActivity.showIntent(context) else CallActivity.outgoingIntent(context, token, video = false),
                         )
+                    }) else null,
+                    onChatSound = if (chatSound) ({
+                        state.menuFor = null
+                        // The list as it is now: a chat marked sensitive since the sheet opened must not get a channel
+                        // bearing its name in Android's settings (its shortcut may not be retired yet). Gone = not offered.
+                        val now = session.rooms.room(token)
+                        if (now != null && TalqNotifications.chatSoundOffered(now)) {
+                            when (TalqNotifications.openChatSound(context, NotificationGate.accountKey(session), now)) {
+                                ChatSoundOpen.Opened -> Unit
+                                ChatSoundOpen.NoShortcut ->
+                                    sayAnywhere(context, "Android offers this once this chat has notified you on this phone.")
+                                ChatSoundOpen.NoSettingsPage ->
+                                    sayAnywhere(context, "This phone cannot open a chat's own notification settings.")
+                            }
+                        }
                     }) else null,
                     onMove = onMove?.let {
                         {
@@ -275,6 +297,8 @@ private fun RoomMenuSheet(
     /** Starts it; false when it did not start. */
     onAction: (RoomAction) -> Boolean,
     onCall: (() -> Unit)?,
+    /** Opens Android's settings of this chat's own notifications; null where they are not offered. */
+    onChatSound: (() -> Unit)?,
     onMove: (() -> Unit)?,
     /** Ask whether to leave; [deletes]: that deletes it. */
     onLeave: (deletes: Boolean) -> Unit,
@@ -351,6 +375,16 @@ private fun RoomMenuSheet(
                         ) { pick(ring) }
                     }
                 }
+            }
+            // Local (Android's own settings for this chat), so outside the server's notification-levels gate. Greyed out
+            // by the chat as it is now (`room`, not `shown`): one marked sensitive meanwhile is not offered any more.
+            if (onChatSound != null) {
+                MenuRow(
+                    "Chat sound",
+                    Icons.Outlined.MusicNote,
+                    enabled = !busy && TalqNotifications.chatSoundOffered(room),
+                    onClick = onChatSound,
+                )
             }
             if (caps.archivedConversations) {
                 if (shown.isArchived) Action("Unarchive", Icons.Outlined.Unarchive, RoomAction.Archive(false))

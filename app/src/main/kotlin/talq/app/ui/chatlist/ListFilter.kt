@@ -13,7 +13,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MarkChatUnread
+// Aliased: the same name as the filled one, on another receiver.
+import androidx.compose.material.icons.outlined.MarkChatUnread as MarkChatUnreadOutline
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -81,6 +85,29 @@ internal fun listShows(session: TalkSession, filter: RoomFilter, token: String):
     val room = session.rooms.room(token) ?: return false
     val listed = listedRoom(room, session.silencedUnread.figures.value[token], session.unreadHere.value[token])
     return showsRoom(filter, listed.room)
+}
+
+/**
+ * Beside the search field, before the menu: one tap to "Unread" and one back to the view that was on
+ * (ListSortStore.toggleUnread). Not a filter of its own: [on] = "Unread" is the view now, however it was picked,
+ * and picking another view in the menu turns it off. No number: the rows show theirs.
+ */
+@Composable
+internal fun UnreadButton(on: Boolean, onClick: () -> Unit) {
+    val colors = TalqTheme.colors
+    // The colour is not the only sign: the icon is filled while on, and a screen reader hears on or off.
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.semantics { stateDescription = if (on) "On" else "Off" },
+    ) {
+        Icon(
+            if (on) Icons.Filled.MarkChatUnread else Icons.Outlined.MarkChatUnreadOutline,
+            // One fixed name with the state beside it ("Unread only, On"), as desktop's accessible name: an
+            // action name read with "On" sounded like "Show all" was the thing switched on.
+            contentDescription = "Unread only",
+            tint = if (on) colors.accentText else colors.textSecondary,
+        )
+    }
 }
 
 /** Above the list while [filter] holds back some of it: a tap shows all again. */

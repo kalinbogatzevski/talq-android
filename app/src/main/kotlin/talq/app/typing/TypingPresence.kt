@@ -229,7 +229,8 @@ class TypingPresence(context: Context, private val container: AppContainer) {
 
     private fun serverFor(session: TalkSession): TypingServer {
         server?.let { if (serverOf === session) return it else it.close() }
-        return TypingServer(session.credentials) { Log.i(TAG, it) }.also {
+        // Its requests take the session's way in to the server (the account's route, when it has doors).
+        return TypingServer(session.credentials, session.client.route) { Log.i(TAG, it) }.also {
             server = it
             serverOf = session
         }

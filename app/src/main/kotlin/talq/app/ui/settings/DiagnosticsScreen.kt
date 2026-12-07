@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
@@ -30,6 +31,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,19 +51,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import talq.app.BuildConfig
 import talq.app.appContainer
 import talq.app.diag.Check
 import talq.app.diag.DiagAction
 import talq.app.diag.DiagReport
 import talq.app.diag.Diagnostics
 import talq.app.diag.Health
+import talq.app.net.EntryOverrideStore
 import talq.app.theme.TalqTheme
+import talq.core.net.EntryOverrideInput
+import talq.core.net.readEntryOverride
 import talq.core.repo.TalkSession
 
 /** Holds one run of the checks across rotations; a new run replaces the old one. */
@@ -92,7 +100,12 @@ class DiagnosticsViewModel(private val diagnostics: Diagnostics) : ViewModel() {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DiagnosticsScreen(session: TalkSession?, onBack: () -> Unit) {
+fun DiagnosticsScreen(
+    session: TalkSession?,
+    onBack: () -> Unit,
+    /** The signed-in account's server, also before it answered (debug builds: the test override is kept for it). */
+    accountServer: String? = session?.client?.serverUrl,
+) {
     val context = LocalContext.current
     val colors = TalqTheme.colors
     val vm: DiagnosticsViewModel = viewModel { DiagnosticsViewModel(Diagnostics(context.applicationContext, context.appContainer)) }
@@ -156,7 +169,104 @@ fun DiagnosticsScreen(session: TalkSession?, onBack: () -> Unit) {
                     ) { Text("Share report") }
                 }
             }
+            // Debug builds only (spec 5.14): never in what a release build shows.
+            if (BuildConfig.DEBUG) item(key = "entry-override") { EntryOverrideEditor(accountServer) }
         }
+    }
+}
+
+/**
+ * Debug builds only (spec 5.14): the test override of the ways in to the server, to try a door before the organisation's
+ * signed brand file lists it. Two values, by TalQ for desktop's rules (talq.core.net.EntryOverride): the ways in (used in
+ * place of the organisation's) and an optional pin (the one used, the automatic choice off). Kept for [accountServer]
+ * only and used from the next start of the app (see EntryOverrideStore). Saving writes no log line: desktop has no such
+ * step, and an `[ENTRY] override` line means a use. Each start with it writes desktop's lines.
+ */
+@Composable
+private fun EntryOverrideEditor(accountServer: String?) {
+    val context = LocalContext.current
+    val colors = TalqTheme.colors
+    val saved = remember { EntryOverrideStore.load(context) }
+    // Only an override made for the account on screen is in use for it (rule 26).
+    val inUse = context.appContainer.entries.testOverride?.takeIf { o -> accountServer != null && o.isFor(accountServer) }
+    var entries by rememberSaveable { mutableStateOf(saved?.entries?.joinToString("\n").orEmpty()) }
+    var pin by rememberSaveable { mutableStateOf(saved?.pin.orEmpty()) }
+    var note by rememberSaveable { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("TEST OVERRIDE (DEBUG BUILD)", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+        Text(
+            "Other ways in to this account's server, used in place of the organisation's, and optionally one to pin " +
+                "(the app then never switches by itself). Each: https://, a host name or address (a port if needed) and " +
+                "the server's own path, at most 8; none typed with a pin set means the server alone. Used from the next " +
+                "start of the app; the log says what was used.",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.textSecondary,
+        )
+        Text(
+            "In use now: " + (inUse?.let { o ->
+                (o.entries.ifEmpty { listOf("the server alone") }).joinToString(", ") +
+                    (o.pin?.let { ", pinned to $it" } ?: "")
+            } ?: "none"),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.textSecondary,
+        )
+        OutlinedTextField(
+            value = entries,
+            onValueChange = {
+                entries = it
+                note = null
+            },
+            label = { Text("Ways in, one per line") },
+            placeholder = { Text("https://door.example.org") },
+            minLines = 2,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = pin,
+            onValueChange = {
+                pin = it
+                note = null
+            },
+            label = { Text("Pin (optional): the server or a way in") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row {
+            TextButton(
+                enabled = accountServer != null,
+                onClick = {
+                    if (accountServer != null) {
+                        when (val input = readEntryOverride(accountServer, entries, pin)) {
+                            is EntryOverrideInput.Refused -> note = input.reason
+                            is EntryOverrideInput.Ok -> {
+                                val override = input.override
+                                EntryOverrideStore.save(context, override)
+                                note = when {
+                                    override == null -> "Cleared. Takes effect at the next start."
+                                    // Whether the list holds the pin is known only at start (the organisation's ways in count too).
+                                    override?.pin != null -> "Saved. Takes effect at the next start; a pin the list does not hold is left out (see the log)."
+                                    else -> "Saved. Takes effect at the next start."
+                                }
+                            }
+                        }
+                    }
+                },
+            ) { Text("Save") }
+            TextButton(
+                onClick = {
+                    EntryOverrideStore.save(context, null)
+                    entries = ""
+                    pin = ""
+                    note = "Cleared. Takes effect at the next start."
+                },
+            ) { Text("Clear") }
+        }
+        if (accountServer == null) {
+            Text("Sign in first: the override is kept for one server.", style = MaterialTheme.typography.bodySmall, color = colors.amber)
+        }
+        note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.amber) }
     }
 }
 

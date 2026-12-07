@@ -10,7 +10,7 @@ import talq.core.TalkClient
  */
 
 /** `https` + lower-case host + port (443 when none is written), or null when [url] is not https or has a user part. */
-private fun httpsAuthority(url: String): Pair<String, Int>? {
+internal fun httpsAuthority(url: String): Pair<String, Int>? {
     if (!url.startsWith("https://", ignoreCase = true)) return null
     val authority = url.substring(8).substringBefore('/').substringBefore('?').substringBefore('#')
     if (authority.isEmpty() || '@' in authority || '\\' in authority) return null

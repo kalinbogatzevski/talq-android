@@ -52,6 +52,8 @@ import talq.core.model.TalkCapabilities
 import talq.core.model.TalkNotification
 import talq.core.model.TalkThreadInfo
 import talq.core.model.UserInfo
+import talq.core.net.EntryPoints
+import talq.core.net.EntryRoute
 import talq.core.net.TalkJson
 import talq.core.net.asArray
 import talq.core.net.asObject
@@ -101,6 +103,9 @@ class OcsResponse(val status: Int, val data: JsonElement, val message: String, v
  *
  * API versions are not interchangeable: rooms are v4, chat/threads/reactions are v1,
  * notifications are v2.
+ *
+ * [serverUrl] is the account's own (canonical) address and stays its identity whichever way in carries
+ * the bytes: requests are built against it, and only the engine made with [route] sends them elsewhere.
  */
 class TalkClient(
     serverUrl: String,
@@ -108,14 +113,24 @@ class TalkClient(
     private val appPassword: String,
     /** Null: this client sends nothing, every request is a [TalkError.Network] (see `TalkSession.unchecked`). */
     private val engine: HttpClient? = newTalkHttpClient(),
+    /**
+     * The account's entry points (organisation key "entries"); null: home only. The [engine] must be made
+     * with the same route (`newTalkHttpClient(route = route)`), so pass both.
+     */
+    val route: EntryRoute? = null,
 ) {
-    constructor(credentials: Credentials, engine: HttpClient? = newTalkHttpClient()) :
-        this(credentials.server, credentials.loginName, credentials.appPassword, engine)
+    constructor(credentials: Credentials, engine: HttpClient? = newTalkHttpClient(), route: EntryRoute? = null) :
+        this(credentials.server, credentials.loginName, credentials.appPassword, engine, route)
 
     private val http: HttpClient
         get() = engine ?: throw TalkError.Network(IllegalStateException("the account is not checked yet"))
 
     val serverUrl: String = normalizeServerUrl(serverUrl)
+
+    private val homeOnly: EntryPoints by lazy { EntryPoints.homeOnly(this.serverUrl) }
+
+    /** Home and the doors as the route has them NOW (a door the organisation dropped is gone at once). */
+    val entries: EntryPoints get() = route?.points ?: homeOnly
 
     /** `Authorization` header value, for image loaders that fetch avatars and previews. */
     val authorizationHeader: String =
@@ -344,7 +359,8 @@ class TalkClient(
         revokeAppPassword()
         true
     } catch (e: TalkError) {
-        e is TalkError.Unauthorized
+        // A 401 through a door proves nothing until home or a second way in says the same (a door may drop the header).
+        e is TalkError.Unauthorized && route?.mayActOn401() != false
     }
 
     // ---------------------------------------------------------------- own status (user_status app, capability `user_status`)

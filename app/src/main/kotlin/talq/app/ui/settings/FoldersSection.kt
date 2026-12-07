@@ -108,9 +108,9 @@ fun FoldersSection() {
     }
 }
 
-/** A setting with a switch: the whole row toggles it (one control for TalkBack). */
+/** A setting with a switch: the whole row toggles it (one control for TalkBack). Also the settings sync row's. */
 @Composable
-private fun FolderSwitchRow(
+internal fun FolderSwitchRow(
     title: String,
     detail: String,
     checked: Boolean,
@@ -134,7 +134,7 @@ private fun FolderSwitchRow(
 }
 
 @Composable
-private fun FolderStatusLine(text: String, color: Color) {
+internal fun FolderStatusLine(text: String, color: Color) {
     Text(
         text,
         style = MaterialTheme.typography.bodySmall,

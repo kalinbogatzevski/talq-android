@@ -22,6 +22,8 @@ import talq.app.ui.chat.ComposerDrafts
 import talq.app.ui.common.userMessage
 import talq.core.TalkError
 import talq.core.model.ChatMessage
+import talq.core.model.captionCarrier
+import talq.core.model.sendShowsQuote
 import talq.core.repo.DiscardedFile
 import talq.core.repo.FileOutboxEntry
 import talq.core.repo.FileSendState
@@ -181,7 +183,9 @@ class UploadManager(context: Context, private val scope: CoroutineScope, private
      * Hand already staged files to the room's outbox and start the background work.
      * [voiceMessage]: post them as voice messages (a recording, see `VoiceMessages`). [silent]: without
      * notifying anyone (only where the server has `media-caption`). [originals]: videos as they are too
-     * (photos were shrunk, or not, when they were staged).
+     * (photos were shrunk, or not, when they were staged). [caption] and [replyTo] ride on the first file, or, when
+     * 2 to 10 pictures and videos go without a quote to draw (an answer to the root of topic [threadId] draws none),
+     * on the last, so they arrive as one album with the text under it (`captionCarrier`, `sendShowsQuote`).
      */
     fun enqueue(
         session: TalkSession,
@@ -209,13 +213,17 @@ class UploadManager(context: Context, private val scope: CoroutineScope, private
         sentHere.addAll(keys)
         val account = account(session)
         val trimmed = caption.trim()
+        // The file the outbox gave the text and the quote (the last of an album sent without a quote to draw, else the
+        // first), decided by the same rules from the same topic and quote: the record must say the same, or a retry after
+        // a restart posts the caption under another picture, or drops it.
+        val carrier = if (voiceMessage) 0 else captionCarrier(staged.map { it.mimeType }, quoted = sendShowsQuote(threadId, replyTo?.id ?: 0L))
         records.update { list ->
             list + staged.mapIndexed { i, f ->
                 UploadRecord(
                     id = keys[i], account = account, token = token, threadId = threadId, path = f.path, name = f.name,
-                    mimeType = f.mimeType, size = f.size, caption = if (i == 0) trimmed else "", referenceId = keys[i],
+                    mimeType = f.mimeType, size = f.size, caption = if (i == carrier) trimmed else "", referenceId = keys[i],
                     voiceMessage = voiceMessage, silent = silent, smaller = smaller(f),
-                    replyTo = if (i == 0) replyTo?.id ?: 0L else 0L,
+                    replyTo = if (i == carrier) replyTo?.id ?: 0L else 0L,
                 )
             }
         }

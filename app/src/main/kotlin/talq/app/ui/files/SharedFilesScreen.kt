@@ -250,7 +250,8 @@ private fun MediaGrid(
     onLongPress: (ChatMessage) -> Unit,
 ) {
     val context = LocalContext.current
-    val images = remember(section.items) { section.items.mapNotNull { m -> m.file?.takeIf { it.isImage && it.previewAvailable } } }
+    // Each with its message: the same file shared twice is two tiles here, and a tap opens the viewer on the one tapped.
+    val images = remember(section.items) { section.items.mapNotNull { m -> m.file?.takeIf { it.isImage && it.previewAvailable }?.let { m.id to it } } }
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
         modifier = Modifier.fillMaxSize(),
@@ -265,7 +266,7 @@ private fun MediaGrid(
                     .background(if (file.isVideo) Color.Black else TalqTheme.colors.bgSecondary)
                     .onSecondaryClick { onLongPress(m) }
                     .combinedClickable(
-                        onClick = { if (file.isImage && file.previewAvailable) fileUi.openImage(file, images) else fileUi.open(file) },
+                        onClick = { if (file.isImage && file.previewAvailable) fileUi.openImage(file, m.id, images) else fileUi.open(file) },
                         onLongClick = { onLongPress(m) },
                     ),
                 contentAlignment = Alignment.Center,

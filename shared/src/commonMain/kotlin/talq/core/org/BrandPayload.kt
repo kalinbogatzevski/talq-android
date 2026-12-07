@@ -32,12 +32,18 @@ class BrandPayload(
     val theme: String?,
     /** A PNG of at most 1024 x 1024. */
     val logoPng: ByteArray,
+    /**
+     * Other ways in to the same Nextcloud as [server] (key `"entries"`, see [orgEntries]), in the file's order:
+     * reverse proxies elsewhere that carry the same account's traffic when [server] cannot be reached. They
+     * never replace [server] as the account's identity. Empty when the file has none or its list broke a rule.
+     */
+    val entries: List<String> = emptyList(),
 ) {
     fun copy(
         id: String = this.id, issued: Long = this.issued, name: String = this.name, welcome: String? = this.welcome,
         server: String = this.server, erp: String? = this.erp, accent: Int = this.accent, theme: String? = this.theme,
-        logoPng: ByteArray = this.logoPng,
-    ) = BrandPayload(id, issued, name, welcome, server, erp, accent, theme, logoPng)
+        logoPng: ByteArray = this.logoPng, entries: List<String> = this.entries,
+    ) = BrandPayload(id, issued, name, welcome, server, erp, accent, theme, logoPng, entries)
 
     override fun toString(): String = "BrandPayload(id=$id, issued=$issued)"
 
@@ -55,8 +61,15 @@ private const val LOGO_MAX_SIDE = 1024
 private val ID = Regex("[a-z0-9]{8,32}")
 private val ACCENT = Regex("#[0-9A-Fa-f]{6}")
 
-/** The keys v1 understands; a `crit` entry outside them refuses the file. */
+/**
+ * The keys v1 understands; a `crit` entry outside them refuses the file. "entries" is left out on purpose,
+ * as TalQ for desktop leaves out its own optional keys: it must never be named in `crit`, or every older
+ * app (which does not know it) would refuse the whole file.
+ */
 private val KNOWN_KEYS = setOf("v", "id", "issued", "name", "welcome", "server", "erp", "accent", "theme", "logo")
+
+/** At most this many addresses in a brand file's "entries". */
+const val ORG_ENTRIES_MAX = 8
 
 /** A payload, or null when anything about it is outside the v1 rules. */
 fun parseBrandPayload(bytes: ByteArray): BrandPayload? {
@@ -93,6 +106,9 @@ fun parseBrandPayload(bytes: ByteArray): BrandPayload? {
         null -> null
         else -> (e as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { orgErp(it) } ?: return null
     }
+    // Optional and shared with TalQ for desktop: a list that breaks a rule is dropped whole and the rest of
+    // the file still applies (the app then has no other way in, exactly as before the key existed).
+    val entries = entriesOf(o["entries"], server)
     val accent = o.text("accent")?.takeIf { ACCENT.matches(it) }?.substring(1)?.toInt(16) ?: return null
     val theme = when (val t = o["theme"]) {
         null -> null
@@ -107,7 +123,42 @@ fun parseBrandPayload(bytes: ByteArray): BrandPayload? {
     } ?: return null
     val (w, h) = pngSize(logo) ?: return null
     if (w > LOGO_MAX_SIDE || h > LOGO_MAX_SIDE) return null
-    return BrandPayload(id, issued, name, welcome, server, erp, accent, theme, logo)
+    return BrandPayload(id, issued, name, welcome, server, erp, accent, theme, logo, entries)
+}
+
+/** The "entries" value [e] as [orgEntries] takes it, or an empty list when it is absent or breaks a rule. */
+private fun entriesOf(e: JsonElement?, server: String): List<String> {
+    val list = e as? JsonArray ?: return emptyList()
+    if (list.isEmpty() || list.size > ORG_ENTRIES_MAX) return emptyList()
+    val texts = ArrayList<String>(list.size)
+    for (item in list) texts += (item as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return emptyList()
+    return orgEntries(texts, server) ?: emptyList()
+}
+
+/**
+ * [list] when it is a valid "entries" value for an organisation whose server is [server]: 1 to
+ * [ORG_ENTRIES_MAX] addresses, each by the server rules ([canonicalOrgServer]) and with the server's own
+ * path, each host and port (443 when none is written) different from the server's and from the others'.
+ * Null otherwise: the list is taken whole or not at all, so an entry can never go missing unnoticed.
+ * Hosts are compared whole, never by suffix. Every entry will receive the account's app password, which
+ * is why only a signed brand file can name them and why each one waits for a tap that showed it (see [acceptedEntries]).
+ */
+fun orgEntries(list: List<String>, server: String): List<String>? {
+    if (list.isEmpty() || list.size > ORG_ENTRIES_MAX) return null
+    val home = httpsAuthority(server) ?: return null
+    val homePath = pathOf(server)
+    val seen = HashSet<Pair<String, Int>>().apply { add(home) }
+    for (entry in list) {
+        if (canonicalOrgServer(entry) != entry || pathOf(entry) != homePath) return null
+        val authority = httpsAuthority(entry) ?: return null
+        if (!seen.add(authority)) return null
+    }
+    return list
+}
+
+/** The path of an https address without query or fragment ("" for none). */
+private fun pathOf(url: String): String = url.removePrefix("https://").let { rest ->
+    rest.substring(rest.indexOf('/').takeIf { it >= 0 } ?: rest.length)
 }
 
 private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content

@@ -53,10 +53,13 @@ import talq.app.files.FileNotice
 import talq.app.files.ReceivedFiles
 import talq.app.files.RecordingState
 import talq.app.files.UploadManager
+import talq.app.files.UploadState
 import talq.app.files.VoiceMessages
 import talq.app.files.VoicePlayer
 import talq.app.folders.FolderController
 import talq.app.nav.DeepLink
+import talq.app.net.EntryOverrideStore
+import talq.app.net.EntryWatch
 import talq.app.net.NetLink
 import talq.app.net.NetworkWatch
 import talq.app.org.OrganisationController
@@ -66,6 +69,8 @@ import talq.app.push.NotificationGate
 import talq.app.push.PushRegistrar
 import talq.app.push.PushStatus
 import talq.app.push.UnifiedPushRegistrar
+import talq.app.settingssync.SettingsNative
+import talq.app.settingssync.SettingsSyncController
 import talq.app.share.ChatShortcuts
 import talq.app.shift.ShiftStatusService
 import talq.app.sound.SoundStore
@@ -81,6 +86,9 @@ import talq.core.TalkError
 import talq.core.TalqCore
 import talq.core.model.Credentials
 import talq.core.model.Room
+import talq.core.net.EntryRoute
+import talq.core.net.entryRoute
+import talq.core.net.newTalkHttpClient
 import talq.core.repo.SavedList
 import talq.core.repo.TalkSession
 import talq.core.repo.UnsentText
@@ -166,7 +174,7 @@ class AppContainer(context: Context) {
     /** "What's new", once after an update. */
     val whatsNew = talq.app.whatsnew.WhatsNew(appContext, scope)
 
-    /** The message sound and the ringtone (Settings > Sounds); not tied to an account. */
+    /** The message sounds and the ringtone (Settings > Sounds); not tied to an account. */
     val sounds = SoundStore(appContext)
 
     /** Store and release updates are handled outside the app. */
@@ -199,6 +207,16 @@ class AppContainer(context: Context) {
     /** Incoming calls ringing (see [CallRinger]). */
     val ringer = CallRinger(appContext, this)
 
+    /**
+     * "Keep my settings in sync": the look and the sounds through one file in the user's own Files, off by
+     * default (see [SettingsSyncController]). The ringtone is not changed while a call rings or runs.
+     */
+    val settingsSync = SettingsSyncController(
+        appContext,
+        scope,
+        SettingsNative(appearance, listSort, sounds) { ringer.ringing.value != null || calls.busy },
+    )
+
     /** "typing…" in the conversation in front (see [TypingPresence]). */
     val typing = TypingPresence(appContext, this)
 
@@ -210,6 +228,27 @@ class AppContainer(context: Context) {
 
     /** The phone's network, watched for the whole process: the connection line, and what goes again when it is back (see [NetworkWatch]). */
     val network = NetworkWatch(appContext, scope)
+
+    /**
+     * The account's other ways in to its server (organisation key "entries"): which one carries its requests now,
+     * checked and switched quietly (see [EntryWatch]). Without doors it runs nothing (an account on its organisation's
+     * server keeps an inert route, so a door taken later is used at once).
+     */
+    val entries = EntryWatch(
+        scope,
+        network,
+        organisation.state,
+        callBusy = { calls.busy || ringer.ringing.value != null },
+        transferBusy = {
+            uploads.pending.value.any { it.state is UploadState.Uploading || it.state == UploadState.Sharing } ||
+                received.active.value.isNotEmpty()
+        },
+        sessionOpen = { session != null },
+        onChanged = ::entryChanged,
+        onRefused = ::entryRefused,
+        // Debug builds only (spec 5.14): null in a release build, without reading anything.
+        testOverride = EntryOverrideStore.load(appContext),
+    )
 
     /** A dismissed "notifications are off" line of the conversation list (one value for both places the list is drawn). */
     val notifyNotices = NotifyNoticeStore(appContext)
@@ -271,6 +310,7 @@ class AppContainer(context: Context) {
         scope.launch { shortcuts.run(sessionState) }
         scope.launch { shift.run(sessionState) }
         scope.launch { folders.run(sessionState) }
+        scope.launch { settingsSync.run(sessionState) }
         scope.launch { ownStatus.run(sessionState) }
         scope.launch { ownPicture.run(sessionState) }
         scope.launch { drafts.run(sessionState) }
@@ -287,6 +327,7 @@ class AppContainer(context: Context) {
      */
     private fun onNetworkUsable() {
         restoreIfUnreachable()
+        settingsSync.onReachabilityRestored()
         val session = session ?: return
         session.networkBack()
         uploads.retryNetworkFailures()
@@ -360,6 +401,8 @@ class AppContainer(context: Context) {
         received.clearAll()
         clearImages()
         shift.signedOut()
+        // A way out of an account: the next sign-in, to any account, starts settings sync with a first contact.
+        settingsSync.forgetSidecars()
         notifyLevels.clear()
         notifyNotices.clear()
         roomTabs.clearAll()
@@ -418,17 +461,21 @@ class AppContainer(context: Context) {
                     _sessionState.value = SessionState.SignedOut
                     return@withLock
                 }
+                // The account's other ways in, when its organisation lists any; the same route on every try.
+                val route = entries.routeFor(stored)
                 try {
                     check = currentCoroutineContext().job
-                    val session = openSession(stored)
+                    val session = openSession(stored, route)
                     withContext(NonCancellable) { opened(session) }
                 } catch (e: TalkError.Unauthorized) {
-                    // The app password was revoked on the server: the stored one is dead. The phone may be lost.
-                    dropPush()
-                    clearStored()
-                    forgetAccount()
-                    _sessionState.value = SessionState.SignedOut
-                    dropSaved()
+                    if (route?.mayActOn401() == false) {
+                        // A 401 through a door (D10): nothing is wiped until home or a second way in says the same. The
+                        // entry watch probes once per hold-down, then signs out (entryRefused) or tries again (entryChanged).
+                        _sessionState.value = SessionState.Unreachable(TalkError.Network(e))
+                    } else {
+                        // The app password was revoked on the server: the stored one is dead. The phone may be lost.
+                        wipeStored()
+                    }
                 } catch (e: TalkError) {
                     Log.w(TAG, "the server was not reached at start: ${e.technical()}")
                     _sessionState.value = SessionState.Unreachable(e)
@@ -439,11 +486,21 @@ class AppContainer(context: Context) {
         }
     }
 
+    /** The stored account was refused by the server: everything of it goes, push too. Under [mutex]. */
+    private suspend fun wipeStored() {
+        dropPush()
+        clearStored()
+        entries.clear()
+        forgetAccount()
+        _sessionState.value = SessionState.SignedOut
+        dropSaved()
+    }
+
     /** Not on the main thread, where the first frame is being drawn: making the HTTP client takes a moment. */
-    private suspend fun openSession(credentials: Credentials): TalkSession {
+    private suspend fun openSession(credentials: Credentials, route: EntryRoute?): TalkSession {
         var session: TalkSession? = null
         try {
-            withContext(Dispatchers.Default) { session = TalkSession.open(credentials) }
+            withContext(Dispatchers.Default) { session = TalkSession.open(credentials, route) }
         } catch (e: CancellationException) {
             session?.close()
             throw e
@@ -498,10 +555,18 @@ class AppContainer(context: Context) {
      * account; nothing is stored when it does.
      */
     suspend fun signIn(credentials: Credentials): TalkSession = mutex.withLock {
-        val session = TalkSession.open(credentials)
+        val session = try {
+            // A fresh sign-in has just reached the server's own address through the Login Flow: no race (rule 17).
+            TalkSession.open(credentials, entries.routeFor(credentials), race = false)
+        } catch (e: Throwable) {
+            // Nothing of an account that could not sign in stays watched, its password included (rule 24).
+            entries.clear()
+            throw e
+        }
         if (!session.capabilities.hasTalk) {
             // Don't leave an orphaned app password behind on a server we can't use.
             session.logout()
+            entries.clear()
             throw TalkError.NotFound("Talk is not installed on this server")
         }
         try {
@@ -513,6 +578,7 @@ class AppContainer(context: Context) {
             // password back rather than leave it orphaned on the server.
             Log.w(TAG, "account could not be stored", e)
             session.logout()
+            entries.clear()
             throw CredentialStorageException(e)
         }
         _signOutNote.value = null
@@ -556,6 +622,7 @@ class AppContainer(context: Context) {
             // below is left (which can take seconds), nothing goes out on a dead password, nothing
             // is uploaded at sign-out. It sends nothing itself. The folder files stay on the device.
             folders.signedOut()
+            settingsSync.signedOut()
             ownStatus.signedOut()
             ownPicture.signedOut()
             typing.signedOut()
@@ -576,6 +643,7 @@ class AppContainer(context: Context) {
             revoked = revokeStored()
         }
         clearStored()
+        entries.clear()
         forgetAccount()
         // By the name the server's list of devices has for it, in every build.
         _signOutNote.value = if (revoked) null else "Remove ${TalqCore.NAME} under Security, Devices & sessions."
@@ -592,13 +660,17 @@ class AppContainer(context: Context) {
         when {
             stored == null -> true
             network.link.value == NetLink.None -> false
-            // Making a client takes a moment, and so does closing it.
-            else -> withContext(Dispatchers.Default) {
-                val client = TalkClient(stored)
-                try {
-                    withTimeoutOrNull(REVOKE_MILLIS) { client.signOff(pushMillis = REVOKE_MILLIS / 2) } ?: false
-                } finally {
-                    client.close()
+            else -> {
+                // Through the way in the account uses now (a door's 401 still waiting holds it back, D10).
+                val route = entries.routeFor(stored)
+                // Making a client takes a moment, and so does closing it.
+                withContext(Dispatchers.Default) {
+                    val client = TalkClient(stored, newTalkHttpClient(route = route), route)
+                    try {
+                        withTimeoutOrNull(REVOKE_MILLIS) { client.signOff(pushMillis = REVOKE_MILLIS / 2) } ?: false
+                    } finally {
+                        client.close()
+                    }
                 }
             }
         }
@@ -623,12 +695,23 @@ class AppContainer(context: Context) {
     }
 
     /** The server answered 401 in the middle of a session: the password is gone, sign out locally. */
-    fun onUnauthorized() {
+    fun onUnauthorized() = unauthorized(confirmed = false)
+
+    /**
+     * [onUnauthorized]; [confirmed]: a door's 401 check ended Confirmed (rule 8), which signs out at once, whatever a
+     * newer 401 through that door reopened since.
+     */
+    private fun unauthorized(confirmed: Boolean) {
         scope.launch {
             mutex.withLock {
                 val session = session ?: return@withLock
+                // With other ways in (D10): only a 401 through home, or a door's that home or a second way in confirmed,
+                // signs out. While a door's 401 waits for its check, an owner's 401 is not acted on; the entry watch
+                // probes and comes back here itself when it is real.
+                if (!confirmed && session.client.route?.mayActOn401() == false) return@withLock
                 // First, before the session closes: the folder sync stops and sends nothing more.
                 folders.signedOut()
+                settingsSync.signedOut()
                 ownStatus.signedOut()
                 ownPicture.signedOut()
                 typing.abort()
@@ -639,10 +722,36 @@ class AppContainer(context: Context) {
                 voiceMessages.signedOut()
                 session.dropUnsent()
                 clearStored()
+                entries.clear()
                 forgetAccount()
                 session.close()
                 _sessionState.value = SessionState.SignedOut
                 dropSaved()
+            }
+        }
+    }
+
+    /**
+     * The way in to the server changed, or a door's 401 turned out to be nothing: what the app does when the server
+     * answers again (feeds, polls, the list, files and texts that wait for a connection, a start that could not get
+     * through). Requests already sent stay where they went; what was not sent goes by the usual rules.
+     */
+    private fun entryChanged() {
+        restoreIfUnreachable()
+        val session = session ?: return
+        session.networkBack()
+        uploads.retryNetworkFailures()
+    }
+
+    /** A door's 401 was confirmed by home or a second way in: the password is refused, as on any 401. */
+    private fun entryRefused() {
+        if (session != null) {
+            unauthorized(confirmed = true)
+            return
+        }
+        scope.launch {
+            mutex.withLock {
+                if (_sessionState.value is SessionState.Unreachable) wipeStored()
             }
         }
     }
@@ -743,10 +852,14 @@ class TalqApp : Application(), SingletonImageLoader.Factory {
                         // Folder sync pulls on coming to the front (at most every 2 min) and polls
                         // only while in front.
                         container.folders.setForeground(true)
+                        // So does settings sync (its own file, gaps and poll).
+                        container.settingsSync.setForeground(true)
                         // The own status may have been changed on another device meanwhile.
                         container.ownStatus.refresh()
                         // Back in front: what could not be sent may go now (desktop does the same).
                         container.session?.tryUnsent()
+                        // While on another way in to the server, home is checked now.
+                        container.entries.onForeground()
                         // The update check is throttled inside (every two hours); asking now and
                         // then also covers an app that stays open all day on a desk.
                         if (container.updates.enabled) {
@@ -763,6 +876,8 @@ class TalqApp : Application(), SingletonImageLoader.Factory {
                         container.shift.setForeground(false)
                         // ... and pushes a pending change on leaving it.
                         container.folders.setForeground(false)
+                        container.settingsSync.setForeground(false)
+                        container.entries.onBackground()
                         updateTicks?.cancel()
                         updateTicks = null
                     }
@@ -781,12 +896,22 @@ class TalqApp : Application(), SingletonImageLoader.Factory {
     /**
      * Coil's app-wide loader. Requests add the `Authorization` header themselves, and every
      * image URL is built from the account's server URL; redirects are NOT followed, so that
-     * header can never travel on to another host.
+     * header can never travel on to another host. A picture of the account's server goes through
+     * the way in the account uses now (nothing changes for an account without other ways in).
      */
     @OptIn(ExperimentalCoilApi::class)
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
-            .components { add(KtorNetworkFetcherFactory(httpClient = HttpClient(OkHttp) { followRedirects = false })) }
+            .components {
+                add(
+                    KtorNetworkFetcherFactory(
+                        httpClient = HttpClient(OkHttp) {
+                            followRedirects = false
+                            engine { entryRoute { container.entries.current } }
+                        },
+                    ),
+                )
+            }
             .crossfade(true)
             .build()
 }

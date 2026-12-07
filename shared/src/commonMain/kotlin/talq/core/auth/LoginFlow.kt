@@ -13,6 +13,7 @@ import talq.core.TalkClient
 import talq.core.TalkError
 import talq.core.TalqCore
 import talq.core.model.Credentials
+import talq.core.net.EntryPoints
 import talq.core.net.TalkJson
 import talq.core.net.asObject
 import talq.core.net.newTalkHttpClient
@@ -41,6 +42,11 @@ class LoginFlow(
     deviceName: String = TalqCore.LOGIN_DEVICE_NAME,
     // The server names the app password after the User-Agent of this request.
     private val http: HttpClient = newTalkHttpClient(userAgent = deviceName),
+    /**
+     * The other ways in to this server that its organisation lists (null or home only: none). The sign-in itself
+     * only ever talks to [serverUrl]; this is only for reading the answer (rule L3).
+     */
+    private val entries: EntryPoints? = null,
 ) {
     val serverUrl: String = TalkClient.normalizeServerUrl(serverUrl)
 
@@ -66,9 +72,12 @@ class LoginFlow(
         if (status == 404) return null
         if (status !in 200..299) throw failure(status, text)
         val root = parse(text) ?: throw TalkError.Protocol("login flow poll: not JSON")
+        val answered = TalkClient.normalizeServerUrl(root.str("server").ifEmpty { serverUrl })
         val credentials = Credentials(
-            // The server tells us its canonical URL; trust that over what the user typed.
-            server = TalkClient.normalizeServerUrl(root.str("server").ifEmpty { serverUrl }),
+            // The server tells us its canonical URL; trust that over what the user typed. One of the organisation's
+            // doors (a server that names the address a request came in by) is the same server: the account keeps its
+            // own address, never a door's (L3). Any other host is the organisation check's to refuse.
+            server = entries?.toHome(answered) ?: answered,
             loginName = root.str("loginName"),
             appPassword = root.str("appPassword"),
         )

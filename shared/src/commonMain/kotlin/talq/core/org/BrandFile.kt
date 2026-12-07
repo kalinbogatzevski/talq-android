@@ -105,7 +105,39 @@ fun acceptsRefresh(storedIssued: Long, storedPayload: ByteArray, fresh: Opened.O
 /** Whether the server or the ERP address differs between two versions of a brand. */
 fun addressChanged(old: BrandPayload, new: BrandPayload): Boolean = old.server != new.server || old.erp != new.erp
 
-/** A brand's new addresses, held until the person agrees to them (they never apply by themselves). */
+/**
+ * The doors of [fileEntries] (a brand file's "entries", in its order) that [record] names: the ways in the person
+ * took, each with a tap that showed its host (spec 5.15, rule 1). Only these are ever used, and only while the file
+ * lists them. A door is named only when host, port (443 when none is written) and path are the same, never by suffix,
+ * and one taken away and listed again needs a new tap. The strings are the file's own, so the result is always a
+ * valid list for that file's server. TalQ for desktop's talq::org::acceptedEntries.
+ */
+fun acceptedEntries(fileEntries: List<String>, record: List<String>): List<String> = fileEntries.filter { namedIn(it, record) }
+
+/**
+ * The doors of [fileEntries] that [record] does not name: offered quietly with a Use button, never used before the tap
+ * (rule 2). Desktop's talq::org::entriesAwaitingTap.
+ */
+fun entriesAwaitingTap(fileEntries: List<String>, record: List<String>): List<String> = fileEntries.filterNot { namedIn(it, record) }
+
+private fun namedIn(entry: String, list: List<String>): Boolean {
+    val key = entryKey(entry) ?: return false
+    return list.any { entryKey(it) == key }
+}
+
+/** An https address as a door is compared: lower-case host, port (443 when none is written), path without a trailing slash. */
+private fun entryKey(url: String): Triple<String, Int, String>? {
+    val (host, port) = httpsAuthority(url) ?: return null
+    val rest = url.substring(8)
+    val start = rest.indexOfFirst { it == '/' || it == '?' || it == '#' }
+    val path = if (start < 0) "" else rest.substring(start).substringBefore('?').substringBefore('#').trimEnd('/')
+    return Triple(host, port, path)
+}
+
+/**
+ * A brand's new addresses, held until the person agrees to them (they never apply by themselves). The doors of a
+ * newer file are not part of it: one it adds waits for its own tap (rule 2), one it drops stops at once (rule 3).
+ */
 data class AddressChange(val oldServer: String, val newServer: String, val oldErp: String?, val newErp: String?)
 
 /** What a refresh does with a fetched file. */
@@ -113,16 +145,23 @@ sealed interface RefreshOutcome {
     /** Older, the same, or not acceptable: the stored brand stays as it is. */
     data object Keep : RefreshOutcome
 
-    /** Newer, with the same addresses: it takes the stored one's place. */
+    /**
+     * Newer, with the same addresses: it takes the stored one's place, everything in it at once. A door it adds is
+     * listed but unused until a tap; the record keeps only the doors it still lists ([acceptedEntries]).
+     */
     data object Replace : RefreshOutcome
 
-    /** Newer, with another server or ERP address: only offered, see [AddressChange]. */
+    /**
+     * Newer, with another server or ERP address: only offered, see [AddressChange]. Nothing of it applies but its
+     * removals: the record narrows to the doors it still lists, in the same write as the hold (rule 3).
+     */
     data class Hold(val change: AddressChange) : RefreshOutcome
 }
 
 /**
  * [heldIssued]: the `issued` of a change already held for the person. Nothing older than it is taken,
- * so a host that re-serves an older genuine file can neither re-point nor cancel the offer.
+ * so a host that re-serves an older genuine file can neither re-point nor cancel the offer. Added or removed
+ * doors never hold a file (rule 1): see [acceptedEntries] for what the caller writes with it.
  */
 fun refreshOutcome(stored: BrandPayload, storedBytes: ByteArray, fresh: Opened.Ok, heldIssued: Long? = null): RefreshOutcome = when {
     !acceptsRefresh(stored.issued, storedBytes, fresh) -> RefreshOutcome.Keep

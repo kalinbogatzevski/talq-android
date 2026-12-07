@@ -28,9 +28,11 @@ import talq.core.call.HpbState
 import talq.core.call.HpbUser
 import talq.core.call.SignalingSettings
 import talq.core.model.Credentials
+import talq.core.net.EntryRoute
 import talq.core.net.asObject
 import talq.core.net.bool
 import talq.core.net.newHpbHttpClient
+import talq.core.net.newTalkHttpClient
 import talq.core.net.str
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
@@ -77,9 +79,11 @@ enum class TypingEnd {
  * it has before its state is touched.
  *
  * Never logged: tickets, session ids.
+ *
+ * [route]: the account's entry points (the session's own); its requests take the same way in as the session's.
  */
-class TypingServer(credentials: Credentials, private val log: (String) -> Unit = {}) {
-    private val client = TalkClient(credentials)
+class TypingServer(credentials: Credentials, route: EntryRoute? = null, private val log: (String) -> Unit = {}) {
+    private val client = TalkClient(credentials, newTalkHttpClient(route = route), route)
     private val socketClient = lazy { newHpbHttpClient() }
 
     /** When the server session was last seen to keep what it joined. */

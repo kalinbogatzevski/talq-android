@@ -173,7 +173,10 @@ class ShareViewModel(app: Application) : AndroidViewModel(app) {
     var sent by mutableStateOf(false)
         private set
 
-    /** The shared text: the message, or the caption of the first file. Editable. */
+    /**
+     * The shared text: the message, or the caption of the first file (of 2 to 10 pictures and videos, the last one's:
+     * an album; UploadManager.enqueue decides). Editable.
+     */
     var text by mutableStateOf("")
 
     /** The chat tapped in the share sheet (a [ChatShortcuts] id, unless another app made it up); empty = none. */

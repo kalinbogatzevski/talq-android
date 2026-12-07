@@ -2,6 +2,7 @@ package talq.core.repo
 
 import talq.core.TalkError
 import talq.core.net.neverLeftThePhone
+import talq.core.net.refusedThroughDoor
 
 /**
  * The rules for sending an unsent text again: TalQ for desktop's `src/core/SendRetryPolicy.h` (which
@@ -32,6 +33,13 @@ internal object SendRetry {
 
     /** The request failed before anything could leave the phone: it cannot be on the server. */
     fun neverSent(e: TalkError): Boolean = e is TalkError.Network && e.cause?.let { neverLeftThePhone(it) } == true
+
+    /**
+     * A door answered 401 while its check was open (D10, spec 5.15 rule 8): the server refused the post, so it uses no
+     * post of [POST_BUDGET] and never makes a text SPENT (desktop refunds the attempt too). It did leave the phone, so it
+     * still goes again only by the check-then-resend rules.
+     */
+    fun doorRefused(e: TalkError): Boolean = e is TalkError.Network && e.cause?.let { refusedThroughDoor(it) } == true
 
     /** Posts, the first included, before a text no longer goes by itself (a Retry or a new network starts over). */
     const val POST_BUDGET = 5

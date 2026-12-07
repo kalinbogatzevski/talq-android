@@ -39,6 +39,8 @@ import talq.core.org.orgErp
 import talq.core.org.parseBrandPayload
 import talq.core.org.pngSize
 import talq.core.org.refreshOutcome
+import talq.core.org.acceptedEntries
+import talq.core.org.entriesAwaitingTap
 import talq.core.org.toHex
 import talq.core.org.writeBrandFile
 import java.awt.image.BufferedImage
@@ -302,6 +304,70 @@ object OrgCheck {
         check("refresh: older than held kept", refreshOutcome(stored.payload, stored.payloadBytes, ok(sample.copy(issued = 300, server = "https://old.example.com")), heldIssued = 400) == RefreshOutcome.Keep)
         check("refresh: older than held, same addresses, kept", refreshOutcome(stored.payload, stored.payloadBytes, ok(sample.copy(issued = 300, name = "Older")), heldIssued = 400) == RefreshOutcome.Keep)
         check("refresh: newer than held replaces", refreshOutcome(stored.payload, stored.payloadBytes, ok(sample.copy(issued = 500, name = "Newest")), heldIssued = 400) == RefreshOutcome.Replace)
+
+        // "entries" (other ways in to the same server): a shared key, never in crit; a broken list is dropped
+        // whole and the rest of the file applies. Meant to be the same vectors as TalQ for desktop's.
+        val doors = listOf("https://door1.example.net", "https://door2.example.net:8443")
+        val withDoors = sample.copy(entries = doors)
+        check("entries: round trip, in order", parseBrandPayload(encodePayload(withDoors))?.entries == doors)
+        fun dropped(list: List<String>) =
+            parseBrandPayload(encodePayload(sample.copy(entries = list)))?.let { it.name == sample.name && it.entries.isEmpty() } == true
+        check("entries: one bad address drops the list, the file stays", dropped(listOf("https://door1.example.net", "http://door2.example.net")))
+        check("entries: the server itself", dropped(listOf("https://cloud.example.com")))
+        check("entries: the server's host and port, 443 written", dropped(listOf("https://cloud.example.com:443")))
+        check("entries: one twice", dropped(listOf("https://door1.example.net", "https://door1.example.net:443")))
+        check("entries: another path than the server's", dropped(listOf("https://door1.example.net/nc")))
+        check("entries: more than 8", dropped((1..9).map { "https://door$it.example.net" }))
+        check("entries: an IP address", dropped(listOf("https://192.0.2.1")))
+        check("entries: the server's host on another port is another entry",
+            parseBrandPayload(encodePayload(sample.copy(entries = listOf("https://cloud.example.com:8443"))))?.entries?.size == 1)
+        check("entries: none written, the bytes of before", encodePayload(sample.copy(entries = emptyList())).contentEquals(payloadOfBefore(sample)))
+        val storedDoors = ok(withDoors)
+        fun refreshTo(list: List<String>) = refreshOutcome(storedDoors.payload, storedDoors.payloadBytes, ok(withDoors.copy(issued = 300, entries = list)))
+        // Spec 5.15 rule 1: doors never hold a file. A door the newer file adds is listed and waits for its own tap, one
+        // it drops is no longer taken; everything else of the file applies at once.
+        val door3 = "https://door3.example.net"
+        check("entries: an addition applies the file, the door waits", refreshTo(doors + door3) == RefreshOutcome.Replace)
+        check("entries: a removal applies with the file", refreshTo(doors.take(1)) == RefreshOutcome.Replace)
+        check("entries: a new order applies with the file", refreshTo(doors.reversed()) == RefreshOutcome.Replace)
+        check("entries: the first list applies the file", refreshOutcome(stored.payload, stored.payloadBytes, ok(withDoors.copy(issued = 300))) == RefreshOutcome.Replace)
+        check("entries: a server move is still held",
+            refreshOutcome(storedDoors.payload, storedDoors.payloadBytes, ok(withDoors.copy(issued = 300, server = "https://new.example.com"))) is RefreshOutcome.Hold)
+        // The record: the doors the person took with a tap that showed them, used only while the file lists them.
+        check("record: taken doors the file still lists stay taken, in the file's order",
+            acceptedEntries(listOf(door3) + doors.reversed(), doors) == doors.reversed())
+        check("record: a door the file adds waits for a tap", entriesAwaitingTap(doors + door3, doors) == listOf(door3))
+        check("record: a dropped door is no longer taken", acceptedEntries(doors.take(1), doors) == doors.take(1))
+        check("record: 443 written is the same door",
+            acceptedEntries(listOf("https://door1.example.net:443"), doors.take(1)) == listOf("https://door1.example.net:443"))
+        check("record: another port is another door", acceptedEntries(listOf("https://door2.example.net"), doors).isEmpty())
+        check("record: never by suffix",
+            acceptedEntries(listOf("https://x.door1.example.net", "https://evildoor1.example.net"), doors).isEmpty())
+        check("record: another path is another door", acceptedEntries(listOf("https://door1.example.net/nc"), doors.take(1)).isEmpty())
+        check("record: none kept (a build that did not know the key): every door waits",
+            acceptedEntries(doors, emptyList()).isEmpty() && entriesAwaitingTap(doors, emptyList()) == doors)
+
+        // The spec's shared vectors (an addition, a removal, acme.co.za, and the look-alike of the owner's own domain
+        // without the dot), with that domain written as example.net: this tree names no real brand. Hosts are
+        // compared whole, never by suffix.
+        val home = sample.copy(server = "https://home.example.net")
+        val door = "https://door.example.net"
+        val acme = sample.copy(server = "https://cloud.acme.co.za")
+        fun homeTo(from: BrandPayload, list: List<String>): RefreshOutcome {
+            val was = ok(from)
+            return refreshOutcome(was.payload, was.payloadBytes, ok(from.copy(issued = 300, entries = list)))
+        }
+        check("vectors: an addition applies the file, the door unused until a tap",
+            homeTo(home, listOf(door)) == RefreshOutcome.Replace && acceptedEntries(listOf(door), emptyList()).isEmpty() &&
+                entriesAwaitingTap(listOf(door), emptyList()) == listOf(door))
+        check("vectors: a removal applies", homeTo(home.copy(entries = listOf(door)), emptyList()) == RefreshOutcome.Replace &&
+            acceptedEntries(emptyList(), listOf(door)).isEmpty())
+        check("vectors: a look-alike of the domain without the dot is not the door",
+            homeTo(home, listOf("https://evilexample.net")) == RefreshOutcome.Replace &&
+                acceptedEntries(listOf("https://evilexample.net"), listOf(door)).isEmpty())
+        check("vectors: acme.co.za, cloud.evil.co.za waits for its own tap",
+            homeTo(acme, listOf("https://cloud.evil.co.za")) == RefreshOutcome.Replace &&
+                entriesAwaitingTap(listOf("https://cloud.evil.co.za"), listOf("https://door.acme.co.za")) == listOf("https://cloud.evil.co.za"))
     }
 
     // ---------------------------------------------------------------------------- colours
@@ -493,6 +559,23 @@ object OrgCheck {
             check("tool: the same folder issues once the value is right", runCatching {
                 BrandOps.issue(home, brandDir("Bad Case 0", "https://bad0.example.com", ",'cti':'https://cti.example.com'"), pass, now = 5_100)
             }.isSuccess)
+
+            // "entries", read by both apps: written in order, never in crit, refused by its name when it breaks a rule,
+            // and its hosts count as the brand's own for the look-alike rules.
+            val entryList = listOf("https://door1.example.net", "https://door2.example.net:8443")
+            val doorBrand = BrandOps.issue(home, brandDir("Door Co", "https://doors.example.com",
+                ",'entries':['" + entryList.joinToString("','") + "']"), pass, now = 5_200)
+            val doorCode = (parseInviteCode(activeRecords(home.records).first { it.fileId == doorBrand.fileId }.code) as CodeInput.Valid).symbols
+            val doorFile = openBrandFile(Files.readAllBytes(home.staged.resolve(doorBrand.fileId + ".bin")), deriveKeys(doorCode), trusted)
+            check("tool: entries in the payload, in order", (doorFile as? Opened.Ok)?.payload?.entries == entryList)
+            check("tool: entries never in crit", payloadJson(doorFile)?.let { "crit" !in it } == true)
+            val entryRefusal = runCatching {
+                BrandOps.issue(home, brandDir("Entry Case", "https://entrycase.example.com", ",'entries':['https://entrycase.example.com:443']"), pass, now = 5_300)
+            }.exceptionOrNull()?.message.orEmpty()
+            check("tool: a bad \"entries\" refused by name", "\"entries\"" in entryRefusal && "example.com" !in entryRefusal, entryRefusal)
+            check("tool: another brand's entry host refused as a server", runCatching {
+                BrandOps.issue(home, brandDir("Taken Host", "https://door1.example.net"), pass, now = 5_300)
+            }.isFailure)
         } finally {
             root.toFile().deleteRecursively()
         }

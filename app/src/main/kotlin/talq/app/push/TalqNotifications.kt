@@ -1,12 +1,15 @@
 package talq.app.push
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
@@ -19,6 +22,9 @@ import talq.app.MainActivity
 import talq.app.R
 import talq.app.nav.DeepLink
 import talq.app.share.ChatShortcuts
+import talq.app.sound.Sound
+import talq.core.model.Room
+import talq.core.model.RoomType
 
 /**
  * Which alert (channel) a notification belongs to; the user tunes sound and importance of each in Android's
@@ -48,6 +54,17 @@ enum class Alert {
 
     /** It sounds, also when it is up already: the sound [Later] held back. */
     Now,
+}
+
+/** What [TalqNotifications.openChatSound] did. */
+enum class ChatSoundOpen {
+    Opened,
+
+    /** The chat has no shortcut Android holds, so Android has no settings for it yet. */
+    NoShortcut,
+
+    /** No page of the phone takes the request (or the phone is older than Android 11). */
+    NoSettingsPage,
 }
 
 /** Everything needed to draw one server notification. */
@@ -92,9 +109,12 @@ data class NotificationContent(
  * Android notifications for server notifications: one per server notification (so a delete
  * push can remove exactly that one), bundled per conversation under a summary.
  *
- * Two alerts for messages, "Direct messages and mentions" and "Other messages": the channels that were
- * "Mentions" and "Messages" until 0.10.0, renamed, so what the user set for them stays. Everything here finds
- * its notifications by tag, group and extras, never by channel: a conversation's bundle may hold both.
+ * Two alerts for messages, "Direct messages and mentions" and "Group and other messages" (called "Other
+ * messages" before it had a sound of its own): the channels that were "Mentions" and "Messages" until 0.10.0,
+ * renamed, so what the user set for them stays. Each plays its own sound (talq.app.sound.SoundStore), and a
+ * chat can have settings of its own under the alert its ordinary messages come on ([openChatSound]).
+ * Everything here finds its notifications by tag, group and extras, never by channel: a conversation's bundle
+ * may hold both.
  */
 object TalqNotifications {
     private const val TAG_ITEM = "talq.item"
@@ -198,13 +218,22 @@ object TalqNotifications {
         }
     }
 
-    /** How [kind] alerts on this phone now: the app's notifications as a whole, then its channel. */
-    fun alertState(context: Context, kind: NotificationKind): AlertState {
+    /** How [kind] alerts on this phone now: the app's notifications as a whole, then its channel (the alert itself). */
+    fun alertState(context: Context, kind: NotificationKind): AlertState = alertState(context, kind, shortcut = null)
+
+    /**
+     * How [content] alerts on this phone now: through the channel it reaches ([carryingChannel]), so a chat given
+     * settings of its own through "Chat sound" is judged by them, not by the alert they hang under.
+     */
+    fun alertState(context: Context, content: NotificationContent): AlertState =
+        alertState(context, content.kind, shortcutOf(context, content))
+
+    private fun alertState(context: Context, kind: NotificationKind, shortcut: String?): AlertState {
         val manager = NotificationManagerCompat.from(context)
         if (!manager.areNotificationsEnabled()) return AlertState.Off
         // A sound picked a moment ago has given it a new channel that nothing has used yet.
         ensureChannels(context)
-        val channel = manager.getNotificationChannelCompat(channelId(context, kind)) ?: return AlertState.On
+        val channel = carryingChannel(context, kind, shortcut) ?: return AlertState.On
         return when {
             channel.importance == NotificationManagerCompat.IMPORTANCE_NONE -> AlertState.Off
             channel.importance < NotificationManagerCompat.IMPORTANCE_DEFAULT -> AlertState.Silent
@@ -215,13 +244,18 @@ object TalqNotifications {
 
     /**
      * The two message alerts sound and pop up alike, so it does not matter on which one a message alerts.
-     * They do until the user sets one of them differently.
+     * They do until the user sets one of them differently. With [content], for that chat: each alert as the channel
+     * its message would reach ([carryingChannel]). A group given settings of its own under Other through "Chat sound"
+     * then differs from Direct, so its first card waits for its kind like any group's where the two alerts differ: a
+     * mention of the user must play the Direct sound, never the chat's own one (or nothing, for a chat set to Silent),
+     * and a card that sounded on Other first would not sound again on Direct. A chat whose channel Android made itself
+     * (before "Chat sound", from a notification's menu) is judged by the alerts as it always was.
      */
-    fun messagesAlertAlike(context: Context): Boolean {
+    fun messagesAlertAlike(context: Context, content: NotificationContent? = null): Boolean {
         ensureChannels(context)
-        val manager = NotificationManagerCompat.from(context)
-        val direct = manager.getNotificationChannelCompat(channelId(context, NotificationKind.Direct)) ?: return true
-        val other = manager.getNotificationChannelCompat(channelId(context, NotificationKind.Other)) ?: return true
+        val shortcut = content?.let { shortcutOf(context, it) }
+        val direct = carryingChannel(context, NotificationKind.Direct, shortcut) ?: return true
+        val other = carryingChannel(context, NotificationKind.Other, shortcut) ?: return true
         return direct.importance == other.importance && direct.sound == other.sound &&
             direct.shouldVibrate() == other.shouldVibrate() &&
             direct.vibrationPattern.contentEquals(other.vibrationPattern) &&
@@ -229,28 +263,118 @@ object TalqNotifications {
             direct.canBypassDnd() == other.canBypassDnd()
     }
 
+    /**
+     * The shortcut a notification of [content] carries ([show]): about a chat Android holds a shortcut of, never one
+     * marked sensitive. Null for anything else, and below Android 11.
+     */
+    private fun shortcutOf(context: Context, content: NotificationContent): String? =
+        if (content.aboutChat && !content.sensitive) ChatShortcuts.heldId(context, context.appContainer.gate.account(), content.token) else null
+
+    /**
+     * The channel a notification of [kind] carrying [shortcut] goes through. A notification always names the alert's
+     * own channel, but where the chat has a channel of its own under that alert (Android 11+: a conversation channel)
+     * Android sounds and shows it through that one, so that is the one whose settings count. Found as Android finds it:
+     * by parent id and conversation id. Only a channel this app made through "Chat sound" counts here: one Android made
+     * itself existed before, and the app went by the alert then, so a chat set apart that way behaves as it always did
+     * (whether its cards show, and whether its first card waits for its kind).
+     */
+    private fun carryingChannel(context: Context, kind: NotificationKind, shortcut: String?): NotificationChannelCompat? {
+        val manager = NotificationManagerCompat.from(context)
+        val sounds = context.appContainer.sounds
+        val parent = channelId(context, kind)
+        if (shortcut != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val own = try {
+                manager.notificationChannelsCompat.firstOrNull {
+                    it.parentChannelId == parent && it.conversationId == shortcut && sounds.isChatCopy(it.id)
+                }
+            } catch (_: RuntimeException) {
+                null
+            }
+            if (own != null) return own
+        }
+        return manager.getNotificationChannelCompat(parent)
+    }
+
     /** Idempotent; cheap enough to call before every notification. */
     fun ensureChannels(context: Context) {
         val manager = NotificationManagerCompat.from(context)
         val sounds = context.appContainer.sounds
-        val picked = sounds.message.value
-        fun channel(id: String, name: String, description: String, withSound: Boolean) {
+        // [sound] null: the phone's default, untouched (a channel at version 0, made before any sound was picked for it).
+        fun channel(id: String, name: String, description: String, sound: Sound?) {
             val builder = NotificationChannelCompat.Builder(id, NotificationManagerCompat.IMPORTANCE_HIGH)
                 .setName(name)
                 .setDescription(description)
                 // The launcher may show a dot or a count for these (its choice).
                 .setShowBadge(true)
-            // The first channels (before any sound was picked) keep the phone's default untouched.
-            if (withSound && sounds.messagePicked) {
-                builder.setSound(sounds.uriOf(picked, ring = false), sounds.attributes(ring = false))
-            }
+            if (sound != null) builder.setSound(sounds.uriOf(sound, ring = false), sounds.attributes(ring = false))
             manager.createNotificationChannel(builder.build())
         }
         // Both as loud as messages always were. Never a lower importance here: Android takes it over for a
         // channel the user has not touched, and a direct message must not stop popping up with an update.
-        channel(sounds.directChannel, "Direct messages and mentions", "One-to-one chats, your name, and answers to you", withSound = true)
-        channel(sounds.otherChannel, "Other messages", "Groups, @all and reactions", withSound = true)
-        channel(CHANNEL_CALLS, "Missed calls", "Calls you did not answer, and calls that came while you were in another call", withSound = false)
+        channel(
+            sounds.directChannel, "Direct messages and mentions", "One-to-one chats, your name, and answers to you",
+            sounds.message.value.takeIf { sounds.messagePicked },
+        )
+        // Renaming an existing channel keeps what the person set for it; only its sound is fixed at creation.
+        channel(
+            sounds.otherChannel, "Group and other messages", "Group chats, @all, reactions, invitations and reminders",
+            sounds.otherSound.takeIf { sounds.otherPicked },
+        )
+        channel(CHANNEL_CALLS, "Missed calls", "Calls you did not answer, and calls that came while you were in another call", null)
+    }
+
+    /**
+     * Whether "Chat sound" is offered for [room] (the conversation menu): Android 11 and later (settings per
+     * conversation), a one-to-one, group or public chat (nobody else writes in the other kinds), and not marked
+     * sensitive (such a chat has no shortcut, and its name must not appear in Android's settings). With
+     * [chatSoundAvailable], the one switch for the row.
+     */
+    fun chatSoundOffered(room: Room): Boolean =
+        chatSoundAvailable && !room.isSensitive && room.type in RoomType.ONE_TO_ONE..RoomType.PUBLIC
+
+    /**
+     * Whether this phone offers chats' own settings at all: also the switch for the hint under Settings > Sounds, so
+     * that turning the row off here takes the words that point to it away too.
+     */
+    val chatSoundAvailable: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+
+    /**
+     * Opens Android's settings of [room]'s own notifications (Android 11 and later), for [account]
+     * (`NotificationGate.accountKey`). They hang on the chat's shortcut, so a chat Android holds no shortcut of (one
+     * that has never notified on this phone and is not among the newest) has none yet. They hang under ONE alert, the
+     * one the chat's ordinary messages come on: Direct for a one-to-one chat, Other for any other; a mention or an
+     * answer in a group comes on Direct and keeps that alert's sound (its first card waits for its kind where the chat's
+     * own settings differ from Direct: [messagesAlertAlike]). Where the chat has no channel of its own yet a
+     * copy of that alert is made first (SoundStore.makeChatChannel): Android's page would otherwise show, and change,
+     * the whole alert. A copy nobody changed goes again at the next resume (SoundStore.dropUnchangedChatChannels).
+     */
+    fun openChatSound(context: Context, account: String, room: Room): ChatSoundOpen {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return ChatSoundOpen.NoSettingsPage
+        val shortcut = ChatShortcuts.heldId(context, account, room.token) ?: return ChatSoundOpen.NoShortcut
+        ensureChannels(context)
+        val sounds = context.appContainer.sounds
+        val parent = if (room.isOneToOne) sounds.directChannel else sounds.otherChannel
+        val made = try {
+            sounds.makeChatChannel(parent, shortcut, room.displayName)
+        } catch (_: RuntimeException) {
+            null
+        }
+        // Without a channel of the chat's own (the copy failed, and Android has none) the page would show, and change,
+        // the whole alert: every group would get the tone picked for this one.
+        if (made == null && !sounds.hasChatChannel(parent, shortcut)) return ChatSoundOpen.NoSettingsPage
+        val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            .putExtra(Settings.EXTRA_CHANNEL_ID, parent)
+            .putExtra(Settings.EXTRA_CONVERSATION_ID, shortcut)
+        if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            context.startActivity(intent)
+            ChatSoundOpen.Opened
+        } catch (_: RuntimeException) {
+            // No page takes it (ActivityNotFoundException), or the phone refuses it: the copy made for it goes again.
+            made?.let { sounds.dropChatChannel(it) }
+            ChatSoundOpen.NoSettingsPage
+        }
     }
 
     /** [buttons]: what its "Reply" and "Mark as read" act on; null = it has none (see [MessageActions.offered]). */
@@ -271,8 +395,13 @@ object TalqNotifications {
             cancel(context, listOf(content.nid))
             return
         }
-        if (alertState(context, content.kind) == AlertState.Off) {
-            // Switched off by the user. Its first version may be up on the other alert: that one goes too.
+        // Android 11+: among the phone's conversations, with the picture of its shortcut, where it has one. Also what
+        // decides the channel it really goes through: the chat's own one, where "Chat sound" made one under this alert.
+        val shortcut = shortcutOf(context, content)
+        if (alertState(context, content.kind, shortcut) == AlertState.Off) {
+            // Switched off by the user (the alert, or this chat's own settings made through "Chat sound"). Its first
+            // version may be up on the other alert: that one goes too. A chat turned on that way under an alert that is
+            // off still shows (its bundle header is then on that alert and does not show: not checked on a phone).
             cancel(context, listOf(content.nid))
             return
         }
@@ -314,8 +443,6 @@ object TalqNotifications {
                 },
             )
         if (buttons != null) builder.addButtons(context, buttons)
-        // Android 11+: among the phone's conversations, with the picture of its shortcut, where it has one.
-        val shortcut = if (content.aboutChat && !content.sensitive) ChatShortcuts.heldId(context, context.appContainer.gate.account(), content.token) else null
         if (shortcut != null) builder.setShortcutId(shortcut).setLocusId(LocusIdCompat(shortcut))
 
         if (content.sender.isNotEmpty()) {

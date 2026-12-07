@@ -27,8 +27,8 @@ internal class DesktopKeys(val cti: String? = null, val hpb: List<String> = empt
 /**
  * The payload's bytes, padded to exactly [PAYLOAD_SIZE] with a trailing `"pad"` of zeros, so every
  * brand's file has the same size. Throws when the payload is too large to fit (a logo too big).
- * [desktop]'s keys are written only when set (an empty `hpb` list writes nothing), so a brand
- * without them gets the very bytes it got before they existed.
+ * [desktop]'s keys and the payload's `entries` are written only when set (an empty list writes nothing),
+ * so a brand without them gets the very bytes it got before they existed.
  */
 internal fun encodePayload(p: BrandPayload, desktop: DesktopKeys? = null): ByteArray {
     val json = buildJsonObject {
@@ -39,6 +39,8 @@ internal fun encodePayload(p: BrandPayload, desktop: DesktopKeys? = null): ByteA
         p.welcome?.let { put("welcome", it) }
         put("server", p.server)
         p.erp?.let { put("erp", it) }
+        // Only when there are some, so a brand without entries keeps the very bytes it had before the key.
+        p.entries.takeIf { it.isNotEmpty() }?.let { list -> put("entries", JsonArray(list.map { JsonPrimitive(it) })) }
         put("accent", "#" + p.accent.toString(16).padStart(6, '0').uppercase())
         p.theme?.let { put("theme", it) }
         desktop?.cti?.let { put("cti", it) }

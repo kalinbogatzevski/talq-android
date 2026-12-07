@@ -37,7 +37,8 @@ enum class ChatPattern(val id: String, val label: String, val description: Strin
 /**
  * How the app looks, on this device. Not tied to an account: signing out keeps it. Read
  * synchronously at start (a small preferences file) so the first frame already has the theme
- * (and whether the list shows folders).
+ * (and whether the list shows folders). Still stored here per device, but with "Keep my settings in
+ * sync" on, the theme and the chat background follow the account's settings file (talq.app.settingssync).
  */
 class AppearanceStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("appearance", Context.MODE_PRIVATE)
@@ -86,9 +87,19 @@ class AppearanceStore(context: Context) {
     /** The pattern behind the messages of a conversation; [ChatPattern.fromId]'s default until one is picked. */
     val chatPattern: StateFlow<ChatPattern> = _chatPattern.asStateFlow()
 
+    /**
+     * The pattern as stored, or null while none was ever picked (the season's default shows then). For
+     * settings sync, where a default is nobody's choice and is never sent.
+     */
+    val storedChatPattern: ChatPattern?
+        get() = prefs.getString(KEY_CHAT_PATTERN, null)?.let(ChatPattern::fromId)
+
     fun setChatPattern(pattern: ChatPattern) {
-        _chatPattern.value = pattern
+        // Stored BEFORE the flow changes: settings sync's collector runs on Main.immediate, inside this
+        // call, and reads [storedChatPattern] from the prefs. Emitted first, it read the old pattern, took
+        // the change for "back to the agreed value" and never scheduled the upload (found on a device).
         prefs.edit().putString(KEY_CHAT_PATTERN, pattern.id).apply()
+        _chatPattern.value = pattern
     }
 
     private companion object {

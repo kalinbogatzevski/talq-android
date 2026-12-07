@@ -63,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import talq.core.ClientRef
 import androidx.compose.runtime.derivedStateOf
@@ -121,6 +122,7 @@ import talq.app.ui.common.savedState
 import talq.app.ui.common.userMessage
 import talq.app.ui.files.FileOverlays
 import talq.app.ui.files.rememberFileUi
+import talq.app.ui.message.AlbumRow
 import talq.app.ui.message.ChatItem
 import talq.app.ui.message.DaySeparator
 import talq.app.ui.message.MessageRow
@@ -131,6 +133,7 @@ import talq.app.ui.message.PendingRow
 import talq.app.ui.message.SystemMessageRow
 import talq.app.ui.message.TopicChip
 import talq.app.ui.message.buildChatItems
+import talq.app.ui.message.holds
 import talq.app.ui.message.previewText
 import talq.core.TalkError
 import talq.core.model.ChatMessage
@@ -294,7 +297,9 @@ fun ChatPane(
         }
     }
     // What is picked, dropped or pasted waits in this tab's tray above the box (AttachTrays) until Send: the
-    // typed text is then the first file's caption and the reply target its quote.
+    // typed text is then the first file's caption and the reply target its quote; of 2 to 10 pictures and videos sent
+    // without a quote to draw (an answer to the topic's first message draws none), the last one's, so they arrive as
+    // one album with the text under it (FileOutbox.send).
     // In the whole-chat view a quoted topic message takes the file into its topic, as a text would go.
     fun sendTarget(quote: ChatMessage?): Long = vm.bucket?.takeIf { it > 0 } ?: quote?.topicId ?: 0L
     val trays = uploads.trays
@@ -464,11 +469,19 @@ fun ChatPane(
             dividerAfter = dividerAfter,
             hideTopicNotices = vm.scope is ChatScope.Topic,
             files = pendingFiles,
+            albumStarts = vm.albumStarts,
         ).asReversed()
     }
+    // A window pages too: its albums are held as drawn while it is open (a new window starts afresh). That keeps an
+    // album's key when OLDER pictures join it, not when NEWER ones do: a page at the window's newer edge that continues
+    // its album gives that album a new key (its newest message). The list's place then is kept by `newerFrom` below.
+    val windowAlbumStarts = remember(window) { HashSet<Long>() }
     val windowItems = remember(windowHeld?.value?.messages) {
         windowHeld?.value?.messages?.let {
-            buildChatItems(it, emptyList(), vm::isMe, dividerAfter = 0L, hideTopicNotices = vm.scope is ChatScope.Topic).asReversed()
+            buildChatItems(
+                it, emptyList(), vm::isMe, dividerAfter = 0L, hideTopicNotices = vm.scope is ChatScope.Topic,
+                albumStarts = windowAlbumStarts,
+            ).asReversed()
         }
     }
     val items = windowItems ?: ownItems
@@ -482,14 +495,39 @@ fun ChatPane(
     // The list as it is now, for code that waits (a coroutine keeps the composition it began in).
     val latestItems by rememberUpdatedState(items)
     val latestOwn by rememberUpdatedState(ownItems)
+    // A page of newer messages in a window: the newest message drawn when it was asked for (set by the load further
+    // down). The keyed list holds its lowest row by key, which fails here in two cases: an album at the window's newer
+    // edge that the page continues gets a new key (the list keeps only the index and shows another row there), and the
+    // "newer-end" row under the messages is held instead of them (the whole page goes in above the reader). Then the
+    // lowest message on screen keeps its place, found by message as when the window joins the tab's own list. In a
+    // SideEffect: before the new rows are measured, so no frame shows the jump. Otherwise the list is left alone.
+    val newerFrom = remember(window) { arrayOfNulls<Long>(1) }
+    val windowNewest = windowHeld?.value?.messages?.lastOrNull()?.id
+    SideEffect {
+        val from = newerFrom[0] ?: return@SideEffect
+        // Not yet drawn (an edit or a reaction meanwhile does not move the newer edge).
+        if (windowNewest == from) return@SideEffect
+        newerFrom[0] = null
+        if (windowNewest == null || vm.bringUp != null) return@SideEffect
+        val seen = listState.layoutInfo.visibleItemsInfo
+        val first = seen.firstOrNull { it.index == listState.firstVisibleItemIndex } ?: return@SideEffect
+        if (first.index >= lead && items.any { it.key == first.key }) return@SideEffect
+        val row = seen.firstOrNull { messageIdOfKey(it.key) != 0L } ?: return@SideEffect
+        val at = items.indexOfFirst { it.holds(messageIdOfKey(row.key)) }
+        // Same list, same padding: the row's offset as it was. A fling in progress stops, which beats a jump.
+        if (at >= 0) listState.requestScrollToItem(lead + at, -row.offset)
+    }
 
     suspend fun scrollToMessage(id: Long, animate: Boolean) {
-        val index = latestItems.indexOfFirst { messageIdOfKey(it.key) == id }
+        // A picture in an album: the album's row, and its tile is the one lit up.
+        val index = latestItems.indexOfFirst { it.holds(id) }
         if (index < 0) return
+        // Reversed list: a negative offset lifts the row off the bottom edge. An album is tall: lifted less, so
+        // more of it (the tile asked for may be at its top) is on screen. Read before the wait: the list may change.
+        val lift = if (latestItems[index] is ChatItem.Album) 0.15f else 0.4f
         val viewport = snapshotFlow { listState.layoutInfo.viewportSize.height }.first { it > 0 }
-        // Reversed list: a negative offset lifts the row off the bottom edge.
-        if (animate) listState.animateScrollToItem(lead + index, -(viewport * 0.4f).toInt())
-        else listState.scrollToItem(lead + index, -(viewport * 0.4f).toInt())
+        if (animate) listState.animateScrollToItem(lead + index, -(viewport * lift).toInt())
+        else listState.scrollToItem(lead + index, -(viewport * lift).toInt())
         highlight = id
     }
 
@@ -567,7 +605,7 @@ fun ChatPane(
         try {
             // What was just loaded may be a frame away from the list.
             withTimeoutOrNull(JUMP_WAIT_MILLIS) {
-                snapshotFlow { latestItems.any { messageIdOfKey(it.key) == bring.messageId } }.first { it }
+                snapshotFlow { latestItems.any { it.holds(bring.messageId) } }.first { it }
             }
             scrollToMessage(bring.messageId, animate = bring.animate && (positioned || window != null))
         } finally {
@@ -708,7 +746,8 @@ fun ChatPane(
     val newestKey = remember(vm) { arrayOfNulls<String>(1) }
     LaunchedEffect(newestItem?.key) {
         val newest = state.messages.lastOrNull()?.id ?: 0L
-        val older = newest < newestSoFar && (newestItem is ChatItem.Message || newestItem is ChatItem.System)
+        val older = newest < newestSoFar &&
+            (newestItem is ChatItem.Message || newestItem is ChatItem.Album || newestItem is ChatItem.System)
         newestSoFar = newest
         val before = newestKey[0]
         newestKey[0] = newestItem?.key
@@ -716,7 +755,8 @@ fun ChatPane(
         // Not yet in place: only what the user writes now, under what was kept, is followed.
         val written = before != null && (newestItem is ChatItem.Pending || newestItem is ChatItem.PendingFile)
         if (!positioned && !(state.saved && written)) return@LaunchedEffect
-        val own = newestItem is ChatItem.Pending || newestItem is ChatItem.PendingFile || (newestItem is ChatItem.Message && newestItem.mine)
+        val own = newestItem is ChatItem.Pending || newestItem is ChatItem.PendingFile ||
+            (newestItem is ChatItem.Message && newestItem.mine) || (newestItem is ChatItem.Album && newestItem.mine)
         if (own || ownList.firstVisibleItemIndex <= 2) ownList.animateScrollToItem(0)
     }
     // What the user sends from a window goes to the end of the chat, and the list with it.
@@ -766,10 +806,13 @@ fun ChatPane(
                     snapshotFlow { listState.isScrollInProgress }.first { !it }
                     if (listState.nearNewerEnd() && vm.repo.join(window)) {
                         fun anchor() = listState.layoutInfo.visibleItemsInfo.firstOrNull { messageIdOfKey(it.key) != 0L }
-                        val held = anchor()?.key
-                        withTimeoutOrNull(JUMP_WAIT_MILLIS) { snapshotFlow { latestOwn.any { it.key == held } }.first { it || held == null } }
+                        // By message, not by key: an album at the window's edge may have another key in the tab's own
+                        // list, where pictures the window did not hold join it.
+                        val held = anchor()?.let { messageIdOfKey(it.key) } ?: 0L
+                        withTimeoutOrNull(JUMP_WAIT_MILLIS) { snapshotFlow { latestOwn.any { it.holds(held) } }.first { it || held == 0L } }
                         anchor()?.let { row ->
-                            val at = latestOwn.indexOfFirst { it.key == row.key }
+                            val rowId = messageIdOfKey(row.key)
+                            val at = latestOwn.indexOfFirst { it.holds(rowId) }
                             val lower = listState.layoutInfo.beforeContentPadding - ownBottom
                             if (at >= 0) ownList.requestScrollToItem(at, -(row.offset + lower))
                         }
@@ -778,8 +821,12 @@ fun ChatPane(
                     }
                 } else {
                     val before = window.state.value.messages.size
+                    val newestBefore = window.state.value.messages.lastOrNull()?.id
+                    newerFrom[0] = windowHeld.value.messages.lastOrNull()?.id
                     vm.loadNewer(window).join()
                     quietNewer = if (window.state.value.messages.size == before) quietNewer + 1 else 0
+                    // Nothing newer came: nothing to hold the place for.
+                    if (window.state.value.messages.lastOrNull()?.id == newestBefore) newerFrom[0] = null
                 }
             },
         )
@@ -816,10 +863,11 @@ fun ChatPane(
     }
 
     var actionsFor by remember { mutableStateOf<ChatMessage?>(null) }
-    // Received files: the viewer swipes through the pictures loaded in this tab, oldest first.
+    // Received files: the viewer swipes through the pictures loaded in this tab, oldest first. Each with its message:
+    // a tap opens the viewer on that message's copy when the same file was shared twice (FileUi.openImage).
     val fileUi = rememberFileUi(snackbar)
     val images = remember(shownMessages) {
-        shownMessages.flatMap { m -> if (m.deleted) emptyList() else m.files.filter { it.isImage && it.previewAvailable } }
+        shownMessages.flatMap { m -> if (m.deleted) emptyList() else m.files.filter { it.isImage && it.previewAvailable }.map { m.id to it } }
     }
 
     // As the saved list has it until the list is there: what is drawn from the phone does not change its look then.
@@ -912,7 +960,7 @@ fun ChatPane(
                     of = window,
                     state = listState,
                     // A window is seen once it is on its message.
-                    visible = window == null || bring?.animate != false || items.none { messageIdOfKey(it.key) == bring.messageId },
+                    visible = window == null || bring?.animate != false || items.none { it.holds(bring.messageId) },
                 ) {
                     windowHeld?.value?.let { w ->
                         item(key = "newer-end") {
@@ -996,9 +1044,46 @@ fun ChatPane(
                                     },
                                     quoteLoading = vm.seeking?.from == m.id,
                                     onOpenTopic = onOpenTopic,
-                                    onOpenImage = { fileUi.openImage(it, images) },
+                                    onOpenImage = { fileUi.openImage(it, m.id, images) },
                                     onOpenFile = fileUi::open,
                                     onReaction = { emoji -> vm.toggleReaction(m.id, emoji) },
+                                )
+                            }
+                            is ChatItem.Album -> {
+                                val first = item.messages.first()
+                                val chip = if (vm.scope == ChatScope.All && first.topicId != 0L && item.startsGroup) {
+                                    val known = topicsById[first.topicId]
+                                    TopicChip(
+                                        id = first.topicId,
+                                        title = known?.title ?: first.threadTitle,
+                                        replies = if (first.isTopicRoot) known?.thread?.numReplies ?: first.threadReplies else null,
+                                    )
+                                } else null
+                                AlbumRow(
+                                    item = item,
+                                    session = session,
+                                    readMark = when {
+                                        !item.mine -> null
+                                        showRead && commonRead > 0 && item.last.id <= commonRead -> ReadMark.Read
+                                        else -> ReadMark.Delivered
+                                    },
+                                    showSender = !oneToOne,
+                                    topicChip = chip,
+                                    highlighted = highlight?.takeIf { item.holds(it) } ?: 0L,
+                                    onLongPress = { m -> if (!selecting) actionsFor = m },
+                                    onOpenTopic = onOpenTopic,
+                                    // A picture opens the viewer over the tab's pictures (this album's among them, in
+                                    // order) on the tapped message's copy, a video its player, a picture without a
+                                    // preview is fetched and opened.
+                                    onOpen = { tapped ->
+                                        tapped.file?.let { file ->
+                                            if (file.isImage && file.previewAvailable) fileUi.openImage(file, tapped.id, images) else fileUi.open(file)
+                                        }
+                                    },
+                                    onReaction = { m, emoji -> vm.toggleReaction(m.id, emoji) },
+                                    selecting = selecting,
+                                    isSelected = { id -> selection?.isSelected(id) == true },
+                                    onToggleSelect = { m -> selection?.toggle(m) },
                                 )
                             }
                         }
@@ -1317,7 +1402,10 @@ private fun SheetActionRow(label: String, icon: @Composable () -> Unit, color: C
 /** What the reading effect hands to [ChatViewModel.onSeen]. */
 private data class Seen(val upTo: Long, val roomLast: Long, val settle: Boolean)
 
-/** The message id of a list key ("m<id>", see ChatItem), 0 for any other row (day, divider, outbox). */
+/**
+ * The message id of a list key ("m<id>", see ChatItem; an album's is its newest message), 0 for any other row (day,
+ * divider, outbox). For "the newest message this row shows" only: whether a row draws a message is `ChatItem.holds`.
+ */
 private fun messageIdOfKey(key: Any): Long {
     val k = key as? String ?: return 0L
     return if (k.length > 1 && k[0] == 'm') k.substring(1).toLongOrNull() ?: 0L else 0L

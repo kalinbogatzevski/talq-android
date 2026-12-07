@@ -40,6 +40,12 @@ import talq.core.call.HpbState
 import talq.core.call.IceServer
 import talq.core.call.hpbCandidates
 import talq.core.call.hpbHost
+import talq.core.net.EntryHealth
+import talq.core.net.EntryPoints
+import talq.core.net.EntryProbeResult
+import talq.core.net.EntryProber
+import talq.core.net.EntryRoute
+import talq.core.net.entryTestValueHost
 import talq.core.net.newHpbHttpClient
 import talq.core.repo.TalkSession
 import java.net.Inet6Address
@@ -85,6 +91,9 @@ class Diagnostics(private val context: Context, private val container: AppContai
         pushChecks().forEachIndexed { i, c -> put("push$i", c) }
         networkChecks().forEachIndexed { i, c -> put("net$i", c) }
         shiftCheck()?.let { put("shift", it) }
+        // The other ways in to the server, when the account has any (spec 5.12). Also without a session: a start that
+        // could not get through is exactly when they matter. Without doors none of this exists and nothing is checked.
+        val route = container.entries.current?.takeIf { it.points.hasDoors }
         if (session == null) {
             val why = when (val state = container.sessionState.value) {
                 is SessionState.Unreachable -> "${state.error.userMessage()} ${state.error.technical()}"
@@ -92,10 +101,15 @@ class Diagnostics(private val context: Context, private val container: AppContai
                 else -> "Not signed in"
             }
             put("server", Check(SERVER, "Server", why, Health.Warn))
+            overrideCheck()?.let { put("override", it) }
+            route?.let { entryChecks(it) { key, check -> put(key, check) } }
             return
         }
         put("server", Check(SERVER, "Server", "Checking…", Health.Running))
+        overrideCheck()?.let { put("override", it) }
         put("server", serverCheck(session))
+        // Every line of the server's group before the calls' (the screen keys a group's header by its name).
+        route?.let { entryChecks(it) { key, check -> put(key, check) } }
         callChecks(session) { key, check -> put(key, check) }
     }
 
@@ -165,6 +179,8 @@ class Diagnostics(private val context: Context, private val container: AppContai
 
     private suspend fun serverCheck(session: TalkSession): Check {
         val host = hostOf(session.client.serverUrl)
+        // Through another way in when the account is on one: this check goes where its requests go.
+        val via = session.client.route?.state?.value?.let { s -> s.active.takeIf { it > 0 }?.let { " · through " + s.points.logHost(it) } }.orEmpty()
         val account = session.user.userId
         val started = SystemClock.elapsedRealtime()
         return try {
@@ -174,11 +190,78 @@ class Diagnostics(private val context: Context, private val container: AppContai
                 caps.serverVersion.takeIf { it.isNotBlank() }?.let { "Nextcloud $it" },
                 caps.talkVersion.takeIf { it.isNotBlank() }?.let { "Talk $it" },
             ).joinToString(" · ")
-            Check(SERVER, "Server $host", "Reachable, $ms ms · $versions · signed in as $account", if (ms < 1500) Health.Good else Health.Warn)
+            Check(SERVER, "Server $host", "Reachable, $ms ms$via · $versions · signed in as $account", if (ms < 1500) Health.Good else Health.Warn)
         } catch (e: TalkError) {
             val ms = SystemClock.elapsedRealtime() - started
-            Check(SERVER, "Server $host", "Not reachable after $ms ms: ${e.technical()} (signed in as $account)", Health.Bad)
+            Check(SERVER, "Server $host", "Not reachable after $ms ms$via: ${e.technical()} (signed in as $account)", Health.Bad)
         }
+    }
+
+    /**
+     * One line per way in to the server (spec 5.12): its host, whether it is the one in use, a check made now, and the
+     * app's own last check of it with its time. The check made now is GET status.php without the password on a client
+     * of its own, as the app's own checks are: it changes nothing about which way in is used (no hold is set or lifted),
+     * and it may go while a 401 through a door waits for confirmation, when nothing authenticated may. The signed-in
+     * check above is the one that goes through the way in in use, with the password.
+     */
+    private suspend fun entryChecks(route: EntryRoute, put: (String, Check) -> Unit) {
+        val points = route.points
+        val titles = List(points.size) { i -> "Way in ${points.logHost(i)}" + if (i == 0) " (the server's own)" else "" }
+        titles.forEachIndexed { i, title -> put("entry$i", Check(SERVER, title, "Checking…", Health.Running)) }
+        val prober = withContext(Dispatchers.IO) { EntryProber() }
+        try {
+            coroutineScope {
+                for (i in 0 until points.size) {
+                    launch {
+                        val now = withContext(Dispatchers.IO) { prober.health(points.urls[i]) }
+                        val check = entryCheck(route, points, i, titles[i], now)
+                        // put() rebuilds the list for the screen: one writer at a time.
+                        synchronized(this@Diagnostics) { put("entry$i", check) }
+                    }
+                }
+            }
+        } finally {
+            prober.close()
+        }
+    }
+
+    private fun entryCheck(route: EntryRoute, points: EntryPoints, i: Int, title: String, now: EntryProbeResult): Check {
+        val s = route.state.value
+        val at = route.now()
+        // The entry as the route has it now (its list may have been refreshed meanwhile); -1: no longer listed.
+        val here = points.origin(i)?.let { s.points.indexOf(it) } ?: -1
+        val parts = ArrayList<String>()
+        if (here >= 0 && s.active == here) parts += "In use"
+        parts += when (now.health) {
+            EntryHealth.Healthy -> "Reachable, ${now.ms} ms"
+            EntryHealth.Maintenance -> "In maintenance, ${now.ms} ms"
+            EntryHealth.Dead ->
+                if (now.trustedDomain) "Refused by the server as an unknown address (${now.ms} ms)" else "Not reachable after ${now.ms} ms"
+        }
+        parts += s.checks[points.urls[i]]?.let { "the app's last check: ${healthWord(it.health)}, ${it.ms} ms, ${ago(at - it.atMs)} ago" }
+            ?: "not checked by the app yet"
+        s.holds[here]?.takeIf { it.isHeld(at) }?.let { parts += "set aside for ${ago(it.untilMs - at)} more" }
+        if (here > 0 && s.door401.active && s.door401.door == here) parts += "a 401 through it waits for confirmation"
+        if (here >= 0 && route.pinned == here) parts += "pinned by the test override"
+        val health = when (now.health) {
+            EntryHealth.Healthy -> if (now.ms < 1500) Health.Good else Health.Warn
+            EntryHealth.Maintenance -> Health.Warn
+            EntryHealth.Dead -> Health.Bad
+        }
+        return Check(SERVER, title, parts.joinToString(" · "), health)
+    }
+
+    /** Debug builds only: the test override of the ways in (spec 5.14), so that a shared report says it was on. */
+    private fun overrideCheck(): Check? {
+        if (!BuildConfig.DEBUG) return null
+        val o = container.entries.testOverride ?: return null
+        // What the rules both apps share take from it (desktop's), by host only: a value left out may carry a password.
+        val ways = o.doorsFor(o.server)?.let { d ->
+            d.doors.joinToString(", ") { hostOf(it) }.ifEmpty { "none (the server alone)" } +
+                if (d.refused.isEmpty()) "" else " (${d.refused.size} left out, see the log)"
+        } ?: "none"
+        val pin = o.pin?.let { "pinned to ${entryTestValueHost(it)}" } ?: "chosen automatically"
+        return Check(SERVER, "Test override", "For ${hostOf(o.server)} (debug build): ways in $ways, $pin", Health.Warn)
     }
 
     private fun pushChecks(): List<Check> {
@@ -212,7 +295,7 @@ class Diagnostics(private val context: Context, private val container: AppContai
             !allowed -> Check(PUSH, "Notifications", "Blocked for this app", Health.Bad, DiagAction.Notifications)
             directOff && otherOff -> Check(PUSH, "Notifications", "Allowed, but all messages are off", Health.Bad, DiagAction.Notifications)
             directOff -> Check(PUSH, "Notifications", "Allowed, but direct messages and mentions are off", Health.Bad, DiagAction.Notifications)
-            otherOff -> Check(PUSH, "Notifications", "Allowed, but other messages are off", Health.Warn, DiagAction.Notifications)
+            otherOff -> Check(PUSH, "Notifications", "Allowed, but group and other messages are off", Health.Warn, DiagAction.Notifications)
             else -> Check(PUSH, "Notifications", "Allowed", Health.Good, DiagAction.Notifications)
         }
         val power = context.getSystemService(PowerManager::class.java)
@@ -391,6 +474,12 @@ class Diagnostics(private val context: Context, private val container: AppContai
                 else -> "STUN"
             }
             return "$kind $rest" + (transport?.let { " ($it)" } ?: "")
+        }
+
+        fun healthWord(health: EntryHealth): String = when (health) {
+            EntryHealth.Healthy -> "reachable"
+            EntryHealth.Maintenance -> "in maintenance"
+            EntryHealth.Dead -> "not reachable"
         }
 
         fun ago(millis: Long): String {

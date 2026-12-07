@@ -60,6 +60,45 @@ tasks.register<JavaExec>("folderCheck") {
     mainClass.set("talq.core.smoke.FolderCheck")
 }
 
+// Offline checks of settings sync: the shared settings file's golden bytes, its hostile inputs and the merge
+// vectors of the interop contract with TalQ for desktop, and a few cycles against an in-memory server (see
+// SettingsSyncCheck.kt): no network, no env file, nothing written. Exits non-zero on any failed check.
+//   ./gradlew :shared:settingsSyncCheck
+tasks.register<JavaExec>("settingsSyncCheck") {
+    group = "verification"
+    description = "Check the settings sync file, merge and cycle against the shared test vectors (offline)."
+    val main = kotlin.jvm().compilations.getByName("main")
+    dependsOn(main.compileTaskProvider)
+    classpath = files(main.output.allOutputs, main.runtimeDependencyFiles)
+    mainClass.set("talq.core.smoke.SettingsSyncCheck")
+}
+
+// Offline checks of the entry point rules (several ways in to one account's server: the list and its gate,
+// the readings, the choice and its timing, the URL rules; see EntryCheck.kt): no network, nothing written.
+// Exits non-zero on any failed check.
+//   ./gradlew :shared:entryCheck
+tasks.register<JavaExec>("entryCheck") {
+    group = "verification"
+    description = "Check the entry point rules (offline)."
+    val main = kotlin.jvm().compilations.getByName("main")
+    dependsOn(main.compileTaskProvider)
+    classpath = files(main.output.allOutputs, main.runtimeDependencyFiles)
+    mainClass.set("talq.core.smoke.EntryCheck")
+}
+
+// Offline check of which message channels a new message sound makes anew, and that no channel id is ever
+// made twice (the vectors of the chat sounds design; see SoundCheck.kt): no network, nothing written.
+// Exits non-zero on any failed check.
+//   ./gradlew :shared:soundCheck
+tasks.register<JavaExec>("soundCheck") {
+    group = "verification"
+    description = "Check the message channel plan against the chat sounds vectors (offline)."
+    val main = kotlin.jvm().compilations.getByName("main")
+    dependsOn(main.compileTaskProvider)
+    classpath = files(main.output.allOutputs, main.runtimeDependencyFiles)
+    mainClass.set("talq.core.smoke.SoundCheck")
+}
+
 // Organisation mode's security core: invite codes, key derivation, brand files, signatures, payload
 // rules, colour rules and the issuing tool, with throwaway keys (offline, nothing kept).
 //   ./gradlew :shared:orgCheck

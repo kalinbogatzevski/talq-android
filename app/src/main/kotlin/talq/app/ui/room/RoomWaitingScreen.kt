@@ -61,12 +61,14 @@ import talq.app.ui.common.SavedLine
 import talq.app.ui.common.WAITING_FOR_SERVER
 import talq.app.ui.common.savedState
 import talq.app.ui.common.userMessage
+import talq.app.ui.message.AlbumRow
 import talq.app.ui.message.ChatItem
 import talq.app.ui.message.DaySeparator
 import talq.app.ui.message.MessageRow
 import talq.app.ui.message.ReadMark
 import talq.app.ui.message.SystemMessageRow
 import talq.app.ui.message.buildChatItems
+import talq.app.ui.message.holds
 import talq.core.TalkError
 import talq.core.model.ChatMessage
 import talq.core.model.Room
@@ -280,7 +282,7 @@ private fun KeptMessages(
                             onReply = {},
                             onLongPress = { if (copyable(m)) menuFor = m else waiting() },
                             onQuoteClick = { id ->
-                                val at = items.indexOfFirst { it is ChatItem.Message && it.message.id == id }
+                                val at = items.indexOfFirst { it.holds(id) }
                                 if (at >= 0) launcher.launch { list.animateScrollToItem(at) } else waiting()
                             },
                             onOpenTopic = onOpenTopic,
@@ -289,6 +291,22 @@ private fun KeptMessages(
                             onReaction = { waiting() },
                         )
                     }
+                    is ChatItem.Album -> AlbumRow(
+                        item = item,
+                        session = session,
+                        readMark = when {
+                            !item.mine -> null
+                            showRead && chat.commonRead > 0L && item.last.id <= chat.commonRead -> ReadMark.Read
+                            else -> ReadMark.Delivered
+                        },
+                        showSender = !drawnWithoutNames(room),
+                        topicChip = null,
+                        highlighted = 0L,
+                        onLongPress = { m -> if (copyable(m)) menuFor = m else waiting() },
+                        onOpenTopic = onOpenTopic,
+                        onOpen = { waiting() },
+                        onReaction = { _, _ -> waiting() },
+                    )
                     // Not here: nothing is on its way, and nothing is known to be new.
                     ChatItem.NewMessages, is ChatItem.Pending, is ChatItem.PendingFile -> Unit
                 }

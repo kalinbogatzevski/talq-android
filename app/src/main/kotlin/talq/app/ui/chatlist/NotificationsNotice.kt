@@ -75,7 +75,7 @@ sealed interface NotifyProblem {
 
     /** The app may post, but the alert (channel [channelId]) of [kind] is switched off. */
     data class ChannelOff(val channelId: String, val kind: NotificationKind) : NotifyProblem {
-        override val text = if (kind == NotificationKind.Direct) "Direct message alerts are off" else "Other message alerts are off"
+        override val text = if (kind == NotificationKind.Direct) "Direct message alerts are off" else "Group and other message alerts are off"
         override val state = if (kind == NotificationKind.Direct) "mentions-off" else "messages-off"
     }
 

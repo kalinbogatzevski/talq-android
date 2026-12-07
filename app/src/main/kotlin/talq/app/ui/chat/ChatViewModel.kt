@@ -70,6 +70,14 @@ class ChatViewModel(
         private set
 
     /**
+     * The first message of each album as this tab last drew it, brought up to date by `buildChatItems` with every
+     * build of the stream. Kept like [dividerAfter], for the tab's life: a page of older messages that lengthens a run
+     * of more than ten pictures then adds albums above instead of cutting the ones on screen anew (core `albumRuns`).
+     * Main thread only, and no state: a change never asks for a redraw (the next build gives the same albums).
+     */
+    val albumStarts: MutableSet<Long> = HashSet()
+
+    /**
      * The room (and so its read marker) is known. False only when the tab was opened before
      * the rooms list had answered (a notification tap on a cold start): the divider is set
      * when it does, and the pane waits for that before it settles on a position.

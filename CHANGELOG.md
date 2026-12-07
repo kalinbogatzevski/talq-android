@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.15.0
+
+- **Several ways in**: when your organisation's own server cannot be reached from the network you are on, TalQ goes on
+  through another entry point that the organisation publishes in its settings file. It does this quietly, with no
+  message and no sound, and your account, chats, drafts and links stay exactly as they were. While it is on one,
+  Settings > Account shows a second grey line under the server, "Connected through <host>". TalQ goes back to the
+  organisation's own server by itself once that is reachable again, never in the middle of a call or while a file is
+  being sent, and Diagnostics lists every entry point with its last check. It never switches while a call rings or
+  runs. Signing in still needs the organisation's own server. When the organisation adds a new entry point, TalQ asks
+  you once to accept it, as it does for a changed server address.
+- **A run of photos is one album**: two to ten pictures or videos in a row from the same person, sent within two
+  minutes of each other, show as one gallery in a single bubble, two side by side, three with one big, four as a
+  square, more in rows sized by each picture's shape. Every picture keeps its own menu, reactions, selection and
+  highlight when you jump to it, and tapping one opens it in the viewer, also when the same picture was shared twice.
+  Your own reactions are drawn first on a picture, so a narrow one drops other people's before yours, and a video
+  that has no preview yet shows its name and size. A caption in an album sits under the last picture. Sending
+  several pictures or videos at once, from the tray, by paste or drop, or from another app, now sends them as one
+  album, with the text and the quote on the last one. An album that gains newer pictures while you read no longer
+  moves the picture you jumped to.
+- **Keep my settings in sync**: Settings > Sync has a new switch, off until you turn it on. With it on, your theme,
+  chat background, chat list sort and view, message sound and ringtone follow you between your TalQ apps, on the phone
+  and on the desktop, through one hidden file in your own Nextcloud Files. The newest change wins, a setting you never
+  picked is not sent, and what this phone cannot use stays in the file for the other apps. A sound you picked from
+  the phone's own list stays on this phone, and a sound from another device is not applied if it would undo what you
+  set for the phone's own channels (Priority, Silent, override Do not disturb); the sync line says so while that
+  lasts. A new ringtone waits until the call has ended. Signing out stops the sync on this phone and leaves the
+  file where it is.
+- **A sound for direct messages, one for groups, and one per chat**: Settings > Sounds has "Direct messages and
+  mentions" (the sound you already had) and "Group and other messages", which is "Same as direct messages" until you
+  pick one. On Android 11 and later the menu of a conversation has "Chat sound", which opens the phone's own settings
+  for that chat alone, so one chat can have its own sound, vibration or silence. A chat you never change keeps
+  following its group.
+- **One-tap Unread**: the chat list has an Unread button between the search field and the sort button. One tap shows
+  only the conversations with unread messages, and a second tap goes back to the view you had before.
+- **Privacy policy**: brought up to date with the app lock, the "sent with" line, people search and the copies of the
+  APK, and it now says what the settings file holds.
+
 ## 0.14.3
 
 - **Opening a chat takes you to its unread topic**: when the only new messages in a conversation are in its topics,

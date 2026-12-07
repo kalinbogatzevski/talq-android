@@ -8,7 +8,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,6 +28,7 @@ import talq.core.model.Credentials
 import talq.core.model.Room
 import talq.core.model.TalkCapabilities
 import talq.core.model.UserInfo
+import talq.core.net.EntryRoute
 import talq.core.net.newTalkHttpClient
 import kotlin.concurrent.Volatile
 import kotlin.time.TimeSource
@@ -456,15 +456,29 @@ class TalkSession private constructor(
          * Validate [credentials] against the server and build a session. Throws
          * [TalkError.Unauthorized] when the app password no longer works, [TalkError.Network]
          * when offline.
+         *
+         * [route]: the account's entry points (its organisation's other ways in to the same server); the
+         * client's engine is made with it. Null: home only, exactly as without entry points. [race]: a restore
+         * from the stored app password, whose first answer may come through a door ([firstAnswerThroughEntries])
+         * while the route is on home; false for a fresh sign-in, which has just reached home through the Login
+         * Flow (rule 17).
          */
-        suspend fun open(credentials: Credentials, http: HttpClient = newTalkHttpClient()): TalkSession {
-            val client = TalkClient(credentials, http)
+        suspend fun open(
+            credentials: Credentials,
+            route: EntryRoute? = null,
+            http: HttpClient = newTalkHttpClient(route = route),
+            race: Boolean = true,
+        ): TalkSession {
+            val client = TalkClient(credentials, http, route)
             try {
-                // At once: neither needs the other's answer, and a 401 to either ends both.
-                val (capabilities, user) = coroutineScope {
-                    val user = async { client.currentUser() }
-                    client.capabilities() to user.await()
-                }
+                // No race on a door the route is already on (a re-open goes through it, with no switch line; the
+                // back-home rules bring it home later), nor while the test override pins an entry (debug builds only).
+                val (capabilities, user) =
+                    if (race && route != null && route.points.hasDoors && route.pinned == null && route.state.value.active == 0) {
+                        firstAnswerThroughEntries(client, route)
+                    } else {
+                        firstAnswer(client)
+                    }
                 return TalkSession(credentials.copy(server = client.serverUrl), client, capabilities, user)
             } catch (e: Throwable) {
                 client.close()
