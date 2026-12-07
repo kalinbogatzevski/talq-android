@@ -57,7 +57,11 @@ import talq.core.repo.FileToSend
 import talq.core.repo.TalkSession
 import talq.core.shift.ErpBase
 import talq.core.shift.ShiftState
+import talq.core.shift.ShiftEntry
 import talq.core.shift.approveTarget
+import talq.core.shift.shiftBreakTimesFor
+import talq.core.shift.shiftBreakUntilToShow
+import talq.core.shift.shiftTimeFromWire
 import talq.core.shift.buildShiftBatch
 import talq.core.shift.sanitizeShiftLabel
 import talq.core.shift.shiftEntryIsStale
@@ -115,6 +119,23 @@ object SmokeMain {
             ShiftState.fromWire("on_break") == ShiftState.OnBreak && ShiftState.fromWire("off_shift") == ShiftState.OffShift &&
             ShiftState.fromWire("On_shift") == ShiftState.Unknown && ShiftState.fromWire(" on_shift") == ShiftState.Unknown &&
             ShiftState.fromWire(null) == ShiftState.Unknown && ShiftState.fromWire("") == ShiftState.Unknown)
+        check("out of office is a state of its own, spelt exactly",
+            ShiftState.fromWire("out_of_office") == ShiftState.OutOfOffice && ShiftState.fromWire("Out_of_office") == ShiftState.Unknown &&
+                ShiftState.fromWire("out of office") == ShiftState.Unknown)
+        check("break times: whole positive numbers only, a break only, a sane pair only",
+            shiftTimeFromWire(true, 1_765_000_000.0) == 1_765_000_000L && shiftTimeFromWire(false, 1_765_000_000.0) == 0L &&
+                shiftTimeFromWire(true, 1_765_000_000.5) == 0L && shiftTimeFromWire(true, 0.0) == 0L &&
+                shiftTimeFromWire(true, -5.0) == 0L && shiftTimeFromWire(true, 1e18) == 0L && shiftTimeFromWire(true, Double.NaN) == 0L &&
+                shiftBreakTimesFor(ShiftState.OnBreak, 100, 200) == (100L to 200L) &&
+                shiftBreakTimesFor(ShiftState.OnShift, 100, 200) == (0L to 0L) &&
+                shiftBreakTimesFor(ShiftState.OutOfOffice, 100, 200) == (0L to 0L) &&
+                shiftBreakTimesFor(ShiftState.OnBreak, 300, 200) == (0L to 0L) &&
+                shiftBreakTimesFor(ShiftState.OnBreak, 0, 200) == (0L to 200L))
+        check("break end is shown only while ahead, only for a break",
+            shiftBreakUntilToShow(ShiftState.OnBreak, 200, 150) == 200L && shiftBreakUntilToShow(ShiftState.OnBreak, 200, 200) == 0L &&
+                shiftBreakUntilToShow(ShiftState.OnBreak, 200, 201) == 0L && shiftBreakUntilToShow(ShiftState.OnBreak, 0, 1) == 0L &&
+                shiftBreakUntilToShow(ShiftState.OnShift, 200, 150) == 0L &&
+                ShiftEntry(ShiftState.OnBreak, "", 1, 100, 200).breakUntilToShow(150) == 200L)
         check("label: control characters become spaces, 24 at most",
             sanitizeShiftLabel("On\nshift\u007f!") == "On shift !" && sanitizeShiftLabel("x".repeat(40)).length == 24 &&
                 sanitizeShiftLabel(null) == "")

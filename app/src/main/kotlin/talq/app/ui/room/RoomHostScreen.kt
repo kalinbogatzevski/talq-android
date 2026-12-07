@@ -778,8 +778,9 @@ fun RoomHostScreen(
                                 vm.select(to)
                                 vm.jump = to to messageId
                             },
-                            // Nor before the room itself (its read marker) is known.
-                            readingEnabled = topicsKnown && room != null,
+                            // Nor before the room itself (its read marker) is known, nor while the room may
+                            // still move to a topic with older unread messages (#182, vm.pullPending).
+                            readingEnabled = topicsKnown && room != null && !vm.pullPending,
                             snackbar = snackbar,
                             selection = selection,
                             // One message: the same forward as the selection bar's, with it picked.

@@ -20,14 +20,7 @@ sealed interface UpdateState {
     data class Failed(val message: String) : UpdateState
 }
 
-/**
- * The app learning about its own updates from its organisation's channel: the branded build
- * only, which is shared as an APK and has no store to update it. "Update" hands the new
- * version's APK to Android's download manager, and the user installs the finished download from
- * its notification or the Downloads app, as any downloaded app. The app itself installs nothing
- * and holds no permission to (an unknown app that installs APKs is what Play Protect blocks as a
- * "dropper"). The generic build (Google Play, F-Droid, GitHub) gets [NoAppUpdates].
- */
+/** Legacy update UI contract. Store and release channels update this app externally. */
 interface AppUpdates {
     /** False: nothing about updates is shown anywhere. */
     val enabled: Boolean
@@ -55,7 +48,7 @@ interface AppUpdates {
     fun dismiss()
 }
 
-/** The generic build: no update channel. */
+/** This app has no internal update channel. */
 object NoAppUpdates : AppUpdates {
     override val enabled = false
     override val state: StateFlow<UpdateState> = MutableStateFlow<UpdateState>(UpdateState.Idle).asStateFlow()

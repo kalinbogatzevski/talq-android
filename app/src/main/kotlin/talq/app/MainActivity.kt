@@ -156,14 +156,12 @@ class MainActivity : ComponentActivity() {
         if (intent == null) return
         // Reopened from the recents list: the intent is the old one, don't jump again.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        // Organisation mode's link (public app only): it only offers a code, for the screen in front
+        // Organisation mode's link: it only offers a code, for the screen in front
         // to look up and show as a card. Kept nowhere else; never logged.
         val data = intent.data
         if (intent.action == Intent.ACTION_VIEW && data?.scheme == "talq" && data.host == "organisation") {
-            if (!Brand.isBranded) {
-                val code = intent.getStringExtra(EXTRA_ORG_CODE) ?: data.getQueryParameter("code")
-                if (!code.isNullOrBlank()) appContainer.organisation.pendingCode.value = code.take(40)
-            }
+            val code = intent.getStringExtra(EXTRA_ORG_CODE) ?: data.getQueryParameter("code")
+            if (!code.isNullOrBlank()) appContainer.organisation.pendingCode.value = code.take(40)
             return
         }
         DeepLink.fromIntent(this, intent)?.let { appContainer.pendingDeepLink.value = it }

@@ -6,7 +6,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import talq.app.Brand
 import talq.app.appContainer
 import talq.app.ui.login.rememberOrgLogo
 import androidx.compose.foundation.clickable
@@ -60,7 +59,7 @@ fun ProfileBar(
     val name = session.user.displayName.ifEmpty { session.user.userId }
     // Organisation mode: the organisation's logo, small, before the bar's buttons (not a button itself).
     val organisation by LocalContext.current.appContainer.organisation.state.collectAsStateWithLifecycle()
-    val org = organisation.takeIf { !Brand.isBranded }
+    val org = organisation
     val orgLogo = org?.let { rememberOrgLogo(it.logo, it.issued) }
     // Two lines at a large font size must not be cut by the bar's fixed height.
     val barHeight = with(LocalDensity.current) { (24 + 16).sp.toDp() + 16.dp }

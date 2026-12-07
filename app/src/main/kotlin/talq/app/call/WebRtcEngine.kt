@@ -22,6 +22,7 @@ import org.webrtc.CameraVideoCapturer
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
+import org.webrtc.EncodedImage
 import org.webrtc.EglBase
 import org.webrtc.IceCandidate
 import org.webrtc.JavaI420Buffer
@@ -35,9 +36,14 @@ import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
+import org.webrtc.VideoCodecInfo
+import org.webrtc.VideoCodecStatus
+import org.webrtc.VideoEncoder
+import org.webrtc.VideoEncoderFactory
 import org.webrtc.VideoFrame
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
+import org.webrtc.WrappedNativeVideoEncoder
 import org.webrtc.audio.JavaAudioDeviceModule
 import kotlinx.coroutines.flow.update
 import talq.core.call.IceServer
@@ -47,12 +53,15 @@ import talq.core.call.MediaEngine
 import talq.app.net.NetTransport
 import talq.core.call.PublishRights
 import talq.core.call.ReceivedSound
+import talq.core.call.ReceivedVideo
 import talq.core.call.SignalQuality
 import talq.core.call.RemoteStatus
 import talq.core.call.StreamKind
 import talq.core.call.SubscriberKey
 import talq.core.call.parseRemoteStatus
 import java.nio.ByteBuffer
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -78,11 +87,14 @@ import kotlin.coroutines.resumeWithException
  *   or from a screen they share, built from the media server's offer. Each subscriber's data
  *   channel brings that person's status messages ([remoteStatus]); every 500 ms the received audio
  *   level adds speaking / stoppedSpeaking for clients that do not send them, and our own level
- *   sends ours.
+ *   sends ours. The same statistics tell when a camera's picture froze, and give the video lines of
+ *   the call log ([receivedVideo]).
  *
  * The camera (front first, 1280x720 at 30 fps where it can, else 640x480) runs only while it
  * is switched on; switching it off stops the device. While it is off, black frames go out for
- * 5 s (as TalQ desktop does) and then nothing. Echo cancellation and noise suppression are the
+ * 5 s (as TalQ desktop does) and then nothing. Each Java video encoder sends a key frame every 4 s,
+ * when its input changes size or kind, and for the first camera frame after the camera comes on
+ * ([PeriodicKeyFrameEncoder]). Echo cancellation and noise suppression are the
  * phone's own where it has them (libwebrtc then switches its own off), else libwebrtc's.
  *
  * Threads: libwebrtc runs its peer connections on its own signaling thread, and several of its
@@ -104,6 +116,7 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
     private val audioSource: AudioSource
     private val audioTrack: AudioTrack
     private val videoSource: VideoSource
+    private val encoders: PeriodicKeyFrameEncoderFactory
 
     /** Our camera picture (also while it is off: then it carries nothing). For the preview. */
     val localVideo: VideoTrack
@@ -130,6 +143,9 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
     val mediaNetwork: StateFlow<NetTransport?> = _mediaNetwork.asStateFlow()
 
     override val receivedSound: Flow<ReceivedSound> = _receivedSound.asSharedFlow()
+
+    private val _receivedVideo = MutableSharedFlow<ReceivedVideo>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    override val receivedVideo: Flow<ReceivedVideo> = _receivedVideo.asSharedFlow()
 
     private val _signalQuality = MutableStateFlow<Map<String, Int>>(emptyMap())
 
@@ -190,6 +206,16 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
         var rxJitterMs = 0.0
         var rxValid = false
         var wasConnected = false
+
+        // The video: the last stats read, when its packets last grew, since when packets come but no
+        // frame is decoded (0 = not now), the frames decoded at the last read (-1 = not reported),
+        // frames decoded since the last round, and the packets at the last line for the call log.
+        var video: VideoIn? = null
+        var videoPacketsAt = 0L
+        var stuckSince = 0L
+        var lastDecoded = -1L
+        var decodedNow = false
+        var reportedPackets = -1L
     }
 
     /** Steps for the call's timeline (the first sound received from each person). Any thread. */
@@ -226,6 +252,8 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
     private var blackBuffer: JavaI420Buffer? = null
     private var stats: ScheduledFuture<*>? = null
     private var localSpeaking = false
+    private var sentVideo: VideoOut? = null
+    private var reportedEncoded: Long? = -1L
 
     init {
         initialize(appContext)
@@ -249,9 +277,10 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
                 override fun onWebRtcAudioTrackError(message: String?) = playbackFailed("play")
             })
             .createAudioDeviceModule()
+        encoders = PeriodicKeyFrameEncoderFactory(DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, false))
         factory = PeerConnectionFactory.builder()
             .setAudioDeviceModule(adm)
-            .setVideoEncoderFactory(DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, false))
+            .setVideoEncoderFactory(encoders)
             .setVideoDecoderFactory(DefaultVideoDecoderFactory(eglBase.eglBaseContext))
             .createPeerConnectionFactory()
         audioSource = factory.createAudioSource(MediaConstraints())
@@ -518,6 +547,8 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
         if (cameraWanted) {
             stopBlack()
             localVideo.setEnabled(true)
+            // The first camera frame goes out as a key frame: the encoder has just seen black frames.
+            encoders.keyFrameOnCamera()
             startCamera()
         } else {
             _cameraFailed.value = false
@@ -634,8 +665,13 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
                     var lost = 0L
                     var received = 0L
                     var jitter = 0.0
+                    var video: VideoIn? = null
                     for (st in report.statsMap.values) {
                         if (st.type != "inbound-rtp") continue
+                        if (st.members["kind"] == "video") {
+                            val v = VideoIn(st.members)
+                            if (v.packets > (video?.packets ?: -1L)) video = v
+                        }
                         val got = (st.members["packetsReceived"] as? Number)?.toLong() ?: 0L
                         received += got
                         lost += (st.members["packetsLost"] as? Number)?.toLong() ?: 0L
@@ -651,6 +687,7 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
                         s.rxRecv = received
                         s.rxJitterMs = jitter * 1000.0
                         s.rxValid = true
+                        videoStats(s, video)
                     }
                 }
             }
@@ -659,7 +696,12 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
                 p.getStats { report ->
                     var level = 0.0
                     var pairId: String? = null
+                    var video: VideoOut? = null
                     for (st in report.statsMap.values) {
+                        if (st.type == "outbound-rtp" && st.members["kind"] == "video") {
+                            val v = VideoOut(st.members)
+                            if ((v.encoded ?: 0L) >= (video?.encoded ?: 0L)) video = v
+                        }
                         if (st.type == "media-source" && st.members["kind"] == "audio") {
                             level = maxOf(level, (st.members["audioLevel"] as? Number)?.toDouble() ?: 0.0)
                         }
@@ -669,6 +711,7 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
                     val net = transportOfCandidate(local?.members?.get("networkAdapterType") as? String, local?.members?.get("networkType") as? String)
                     onWorker {
                         ownStats(level)
+                        sentVideo = video
                         if (net != _mediaNetwork.value) {
                             Log.i(TAG, "media network: ${net ?: "unknown"}")
                             _mediaNetwork.value = net
@@ -678,6 +721,7 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
             }
             refreshAudioArrives()
             if (++statsRounds % 4 == 0) refreshSignalQuality()
+            refreshVideo(report = statsRounds % VIDEO_REPORT_ROUNDS == 0)
         }, STATS_MS, STATS_MS, TimeUnit.MILLISECONDS)
     }
 
@@ -695,6 +739,65 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
         if (speaking != s.speaking) {
             s.speaking = speaking
             statusIn.trySend(RemoteStatus(s.key.sid, if (speaking) "speaking" else "stoppedSpeaking"))
+        }
+    }
+
+    /**
+     * Worker thread. [v]: [s]'s received video this round. Its picture is frozen (see [refreshVideo])
+     * once video packets have kept coming for over [VIDEO_FROZEN_MS] without a frame decoded: counted
+     * from the first packets that brought none, so video that comes back after a pause (a camera
+     * switched on again) starts from zero. Unreported decoded frames are never taken for none.
+     */
+    private fun videoStats(s: Sub, v: VideoIn?) {
+        if (subs[s.key] !== s || v == null) return
+        val now = SystemClock.elapsedRealtime()
+        val packetsGrew = v.packets > (s.video?.packets ?: 0L)
+        if (packetsGrew) s.videoPacketsAt = now
+        s.video = v
+        val decoded = v.decoded
+        val decodedGrew = decoded != null && s.lastDecoded >= 0 && decoded > s.lastDecoded
+        if (decodedGrew) s.decodedNow = true
+        s.stuckSince = when {
+            decoded == null || decodedGrew || s.lastDecoded < 0 -> 0L
+            !packetsGrew -> if (now - s.videoPacketsAt > VIDEO_PACKETS_RECENT_MS) 0L else s.stuckSince
+            s.stuckSince == 0L -> now
+            else -> s.stuckSince
+        }
+        s.lastDecoded = decoded ?: -1L
+    }
+
+    /**
+     * Worker thread, every round: which camera subscribers decoded frames, and whose picture froze;
+     * with [report] (every 10 s) also the lines for the call log, for video that moved since the last.
+     * Read one round late, as the signal bars.
+     */
+    private fun refreshVideo(report: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        val received = HashMap<SubscriberKey, String>()
+        val decoding = HashSet<SubscriberKey>()
+        val frozen = HashSet<SubscriberKey>()
+        for (s in subs.values) {
+            if (s.key.kind != StreamKind.Camera) continue
+            val v = s.video ?: continue
+            if (s.decodedNow) decoding += s.key
+            s.decodedNow = false
+            if (s.stuckSince != 0L && now - s.stuckSince > VIDEO_FROZEN_MS && now - s.videoPacketsAt <= VIDEO_PACKETS_RECENT_MS) {
+                frozen += s.key
+            }
+            // By packets, not frames: a picture that froze still gets its line.
+            if (report && v.packets != s.reportedPackets) {
+                s.reportedPackets = v.packets
+                received[s.key] = v.line()
+            }
+        }
+        var sent: String? = null
+        val out = sentVideo
+        if (report && out != null && out.encoded != reportedEncoded) {
+            reportedEncoded = out.encoded
+            sent = out.line()
+        }
+        if (sent != null || received.isNotEmpty() || decoding.isNotEmpty() || frozen.isNotEmpty()) {
+            _receivedVideo.tryEmit(ReceivedVideo(sent, received, decoding, frozen))
         }
     }
 
@@ -735,6 +838,7 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
         _audioArrives.value = true
         _mediaNetwork.value = null
         _signalQuality.value = emptyMap()
+        sentVideo = null
     }
 
     /** Worker thread, every 2 s: each camera subscriber's window, read one round late (as desktop). */
@@ -1067,6 +1171,16 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
         private const val STATS_MS = 500L
         private const val AUDIO_SILENCE_MS = 5_000L
 
+        /**
+         * Video lines for the call log every 20th round (10 s); a picture is frozen after 3 s of video
+         * packets without a decoded frame, packets having come in the last second.
+         */
+        private const val VIDEO_REPORT_ROUNDS = 20
+        // Over one periodic key frame interval (4 s, VideoEncoderWithKeyFrames) and then some: a key
+        // frame from the sender is the cheap repair; a resubscribe also drops the person's sound for a moment.
+        private const val VIDEO_FROZEN_MS = 6_000L
+        private const val VIDEO_PACKETS_RECENT_MS = 1_000L
+
         /** TalQ for desktop's speaking thresholds (`CallParticipant.h`, `CallManager.cpp`). */
         private const val REMOTE_SPEAKING_LEVEL = 0.20
         private const val OWN_SPEAKING_LEVEL = 0.05
@@ -1095,6 +1209,139 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
         /** One EGL context for the whole process: the engine's codecs and the call screen share it. */
         fun egl(): EglBase = sharedEgl ?: synchronized(this) { sharedEgl ?: EglBase.create().also { sharedEgl = it } }
     }
+}
+
+/**
+ * The default factory's encoders (its codec choices, software fallback and encoder selection), each
+ * Java one in a [PeriodicKeyFrameEncoder]. libwebrtc runs a native encoder (its software VP8, the
+ * software/hardware fallback pair) without its Java methods, so those are passed on as they are: their
+ * key frames are libwebrtc's own. [keyFrameOnCamera] reaches every wrapped encoder in use.
+ */
+private class PeriodicKeyFrameEncoderFactory(private val delegate: VideoEncoderFactory) : VideoEncoderFactory by delegate {
+    private val live: MutableSet<PeriodicKeyFrameEncoder> = Collections.newSetFromMap(ConcurrentHashMap<PeriodicKeyFrameEncoder, Boolean>())
+
+    override fun createEncoder(info: VideoCodecInfo): VideoEncoder? = when (val e = delegate.createEncoder(info)) {
+        null, is WrappedNativeVideoEncoder -> e
+        else -> PeriodicKeyFrameEncoder(e, live)
+    }
+
+    /** The camera came on: each encoder's next camera frame goes out as a key frame. */
+    fun keyFrameOnCamera() {
+        for (e in live) e.keyFrameOnCamera()
+    }
+}
+
+/**
+ * A key frame at least every [KEY_FRAME_INTERVAL_MS] (a receiver that lost one waits no longer), and
+ * at once when the input changes size or kind: the camera taking over from the black frames (camera
+ * textures instead of frames in memory, another size) makes a hardware encoder start again, and it
+ * sends a key frame only when asked. [keyFrameOnCamera]: the next camera frame is one, asked again
+ * every [KEY_FRAME_RETRY_MS] until a key frame has come out.
+ */
+private class PeriodicKeyFrameEncoder(
+    private val delegate: VideoEncoder,
+    private val live: MutableSet<PeriodicKeyFrameEncoder>,
+) : VideoEncoder by delegate {
+    @Volatile private var lastKeyFrameAt = 0L
+    @Volatile private var cameraKeyWanted = false
+    @Volatile private var cameraKeyAskedAt = 0L
+
+    // Encoder thread only: the last input frame.
+    private var lastWidth = 0
+    private var lastHeight = 0
+    private var lastTexture = false
+    private var keyAskedAt = 0L   // when this wrapper last asked the encoder for a key frame
+
+    fun keyFrameOnCamera() {
+        cameraKeyAskedAt = 0L
+        cameraKeyWanted = true
+    }
+
+    override fun initEncode(settings: VideoEncoder.Settings, callback: VideoEncoder.Callback): VideoCodecStatus {
+        lastKeyFrameAt = 0L
+        keyAskedAt = 0L
+        live += this
+        return delegate.initEncode(settings) { image, info ->
+            if (image.frameType == EncodedImage.FrameType.VideoFrameKey) {
+                lastKeyFrameAt = SystemClock.elapsedRealtime()
+                // Asked for on a camera frame: this key frame is the camera's.
+                if (cameraKeyAskedAt != 0L) cameraKeyWanted = false
+            }
+            callback.onEncodedFrame(image, info)
+        }
+    }
+
+    override fun release(): VideoCodecStatus {
+        live -= this
+        return delegate.release()
+    }
+
+    override fun encode(frame: VideoFrame, info: VideoEncoder.EncodeInfo): VideoCodecStatus {
+        val now = SystemClock.elapsedRealtime()
+        val buffer = frame.buffer
+        val texture = buffer is VideoFrame.TextureBuffer
+        val changed = buffer.width != lastWidth || buffer.height != lastHeight || texture != lastTexture
+        lastWidth = buffer.width
+        lastHeight = buffer.height
+        lastTexture = texture
+        val camera = texture && cameraKeyWanted && (cameraKeyAskedAt == 0L || now - cameraKeyAskedAt >= KEY_FRAME_RETRY_MS)
+        if (camera) cameraKeyAskedAt = now
+        val key = EncodedImage.FrameType.VideoFrameKey
+        // lastKeyFrameAt moves only when a key frame really comes out (initEncode's callback): a request
+        // the encoder drops is asked again after KEY_FRAME_RETRY_MS, not after a whole interval.
+        val due = lastKeyFrameAt == 0L || now - lastKeyFrameAt >= KEY_FRAME_INTERVAL_MS
+        val retryOk = keyAskedAt == 0L || now - keyAskedAt >= KEY_FRAME_RETRY_MS
+        val forced = changed || camera || (due && retryOk)
+        if (forced) keyAskedAt = now
+        val types = if (forced) Array(info.frameTypes.size.coerceAtLeast(1)) { key } else info.frameTypes
+        return delegate.encode(frame, if (forced) VideoEncoder.EncodeInfo(types) else info)
+    }
+
+    // Java default methods: passed on by name, whatever the delegation does with them.
+    override fun createNative(webrtcEnvRef: Long): Long = delegate.createNative(webrtcEnvRef)
+    override fun isHardwareEncoder(): Boolean = delegate.isHardwareEncoder()
+    override fun setRates(parameters: VideoEncoder.RateControlParameters): VideoCodecStatus = delegate.setRates(parameters)
+    override fun getEncoderInfo(): VideoEncoder.EncoderInfo = delegate.getEncoderInfo()
+    override fun getResolutionBitrateLimits(): Array<VideoEncoder.ResolutionBitrateLimits> = delegate.getResolutionBitrateLimits()
+
+    private companion object {
+        const val KEY_FRAME_INTERVAL_MS = 4_000L
+        const val KEY_FRAME_RETRY_MS = 300L
+    }
+}
+
+/** A counter of a statistics entry; null when libwebrtc does not report it. */
+private fun Map<String, Any?>.counter(name: String): Long? = (this[name] as? Number)?.toLong()
+
+private fun Long?.orUnknown(): String = this?.toString() ?: "?"
+
+private fun frameSize(width: Long?, height: Long?): String = if (width == null || height == null) "?" else "${width}x$height"
+
+/** One camera subscriber's received video, from its "inbound-rtp" statistics. */
+private class VideoIn(m: Map<String, Any?>) {
+    val packets = m.counter("packetsReceived") ?: 0L
+    val received = m.counter("framesReceived")
+    val decoded = m.counter("framesDecoded")
+    private val keyFrames = m.counter("keyFramesDecoded")
+    private val plis = m.counter("pliCount")
+    private val freezes = m.counter("freezeCount")
+    private val size = frameSize(m.counter("frameWidth"), m.counter("frameHeight"))
+
+    fun line() = "$size, packets $packets, frames received ${received.orUnknown()} decoded ${decoded.orUnknown()} key ${keyFrames.orUnknown()}, " +
+        "pli sent ${plis.orUnknown()}, freezes ${freezes.orUnknown()}"
+}
+
+/** Our camera's encoded video, from the publisher's "outbound-rtp" statistics. */
+private class VideoOut(m: Map<String, Any?>) {
+    val encoded = m.counter("framesEncoded")
+    private val keyFrames = m.counter("keyFramesEncoded")
+    private val plis = m.counter("pliCount")
+    private val size = frameSize(m.counter("frameWidth"), m.counter("frameHeight"))
+    private val encoder = m["encoderImplementation"] as? String
+    private val limit = m["qualityLimitationReason"] as? String
+
+    fun line() = "$size, frames encoded ${encoded.orUnknown()} key ${keyFrames.orUnknown()}, pli received ${plis.orUnknown()}, " +
+        "encoder ${encoder ?: "?"}, limited by ${limit ?: "?"}"
 }
 
 internal suspend fun PeerConnection.awaitCreate(offer: Boolean, iceRestart: Boolean = false): SessionDescription =

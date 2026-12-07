@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import talq.app.Brand
 import talq.app.SessionState
 import talq.app.data.ErpStore
 import talq.app.data.StoredPairing
@@ -71,7 +70,7 @@ sealed interface ErpLink {
 class ShiftStatusService(
     context: Context,
     private val scope: CoroutineScope,
-    /** The ERP address that needs no typing (branded build, organisation mode), read each time; null = typed. */
+    /** The ERP address that needs no typing (organisation mode), read each time; null = typed. */
     private val fixedErp: () -> String?,
     /** Bring the app back over the browser once the approval has arrived. */
     private val bringToFront: () -> Unit,
@@ -97,7 +96,7 @@ class ShiftStatusService(
 
     private val _address = MutableStateFlow("")
 
-    /** The ERP address typed in the generic build (a branded build has its own built in). */
+    /** The ERP address typed when no organisation supplies one. */
     val address: StateFlow<String> = _address.asStateFlow()
 
     private val _statuses = MutableStateFlow<Map<String, ShiftEntry>>(emptyMap())
@@ -272,7 +271,10 @@ class ShiftStatusService(
                     val next = HashMap(_statuses.value)
                     for (id in batch) {
                         val answer = result.statuses[id]
-                        next[id] = ShiftEntry(answer?.state ?: ShiftState.Unknown, answer?.label.orEmpty(), stamp)
+                        next[id] = ShiftEntry(
+                            answer?.state ?: ShiftState.Unknown, answer?.label.orEmpty(), stamp,
+                            answer?.breakSinceSec ?: 0, answer?.breakUntilSec ?: 0,
+                        )
                     }
                     _statuses.value = next
                     // More than one request's worth of colleagues: the rest right away.
@@ -297,7 +299,7 @@ class ShiftStatusService(
 
     // ---------------------------------------------------------------- settings
 
-    /** The generic build's "ERP address" field. Only while not paired: a key never moves to another address. */
+    /** The "ERP address" field. Only while not paired: a key never moves to another address. */
     fun setAddress(text: String) {
         val account = account ?: return
         if (fixedErp() != null || _link.value != ErpLink.NotPaired) return

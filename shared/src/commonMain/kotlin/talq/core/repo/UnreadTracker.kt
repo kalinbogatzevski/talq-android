@@ -51,6 +51,9 @@ class UnreadState internal constructor(
 
     fun of(topicId: Long): UnreadCount = byTopic[topicId] ?: UnreadCount()
 
+    /** The oldest message of [topicId] (0 = General) that is unread here; 0 when none. Exact only when [complete]. */
+    fun oldestUnread(topicId: Long): Long = entries.filter { it.topicId == topicId && isLive(it) }.minOfOrNull { it.id } ?: 0L
+
     /**
      * How many messages past the read marker [after] the tabs do not show as unread: those in [topicIds], and
      * those that are not unread (the user's own, or looked at this session). That part of the room's

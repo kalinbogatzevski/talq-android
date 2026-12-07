@@ -30,6 +30,7 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToInt
@@ -52,17 +53,20 @@ fun ChatBackground(modifier: Modifier = Modifier) {
     ChatBackground(pattern, modifier)
 }
 
-/** [pattern] behind whatever comes after this in a Box; [strength] scales the ink (the small previews in Settings). */
+/**
+ * [pattern] behind whatever comes after this in a Box; [strength] scales the ink and [tileSize] the
+ * drawings (the small previews in Settings show more of the pattern at a smaller size).
+ */
 @Composable
-fun ChatBackground(pattern: ChatPattern, modifier: Modifier = Modifier, strength: Float = 1f) {
+fun ChatBackground(pattern: ChatPattern, modifier: Modifier = Modifier, strength: Float = 1f, tileSize: Dp = TILE) {
     if (pattern == ChatPattern.Plain) return
     val colors = TalqTheme.colors
     val ink = colors.textPrimary
     val alpha = ((if (colors.isLight) LIGHT_INK_ALPHA else DARK_INK_ALPHA) * strength).coerceAtMost(1f)
     val context = LocalContext.current
     val density = LocalDensity.current
-    val tile = remember(pattern, ink, density) {
-        PatternTiles.get(pattern, ink, density) { bake(PatternTiles.mask(context, pattern), ink, density) }
+    val tile = remember(pattern, ink, density, tileSize) {
+        PatternTiles.get(pattern, ink, density, tileSize) { bake(PatternTiles.mask(context, pattern), ink, density, tileSize) }
     }
     val brush = remember(tile) { ShaderBrush(ImageShader(tile, TileMode.Repeated, TileMode.Repeated)) }
     var origin by remember { mutableStateOf(Offset.Zero) }
@@ -83,8 +87,8 @@ fun ChatBackground(pattern: ChatPattern, modifier: Modifier = Modifier, strength
  * opaque [ink]. Opposite edges surround the source during scaling so filtering at the tile
  * boundary sees the pixels that will follow it in the repeated shader.
  */
-private fun bake(mask: Bitmap, ink: Color, density: Density): ImageBitmap {
-    val target = with(density) { TILE.toPx().roundToInt() }
+private fun bake(mask: Bitmap, ink: Color, density: Density, tileSize: Dp): ImageBitmap {
+    val target = with(density) { tileSize.toPx().roundToInt() }
     val width = mask.width
     val height = mask.height
     val pixels = IntArray(width * height)
@@ -130,11 +134,11 @@ private fun bake(mask: Bitmap, ink: Color, density: Density): ImageBitmap {
 
 /** The last few tiles made (main thread): the chat, the pane beside the list and the previews in Settings share them. */
 private object PatternTiles {
-    private val tiles = LinkedHashMap<Triple<ChatPattern, Color, Float>, ImageBitmap>(8, 0.75f, true)
+    private val tiles = LinkedHashMap<List<Any>, ImageBitmap>(8, 0.75f, true)
     private val masks = mutableMapOf<ChatPattern, Bitmap>()
 
-    fun get(pattern: ChatPattern, ink: Color, density: Density, make: () -> ImageBitmap): ImageBitmap {
-        val key = Triple(pattern, ink, density.density)
+    fun get(pattern: ChatPattern, ink: Color, density: Density, tileSize: Dp, make: () -> ImageBitmap): ImageBitmap {
+        val key = listOf(pattern, ink, density.density, tileSize.value)
         tiles[key]?.let { return it }
         return make().also {
             tiles[key] = it
@@ -160,5 +164,8 @@ private const val DARK_INK_ALPHA = 0.055f
 private const val LIGHT_INK_ALPHA = 0.07f
 
 private val TILE = 360.dp
+
+/** The tile of the small previews in Settings: smaller drawings, so a swatch shows several. */
+val PREVIEW_TILE = 140.dp
 private const val WRAP_MARGIN = 8
-private const val MAX_TILES = 4
+private const val MAX_TILES = 8   // the chat's tile and the four previews

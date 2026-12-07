@@ -75,7 +75,7 @@ import talq.app.typing.TypingPresence
 import talq.app.ui.chat.ComposerDrafts
 import talq.app.ui.common.technical
 import talq.app.update.AppUpdates
-import talq.app.update.newAppUpdates
+import talq.app.update.NoAppUpdates
 import talq.core.TalkClient
 import talq.core.TalkError
 import talq.core.TalqCore
@@ -169,8 +169,8 @@ class AppContainer(context: Context) {
     /** The message sound and the ringtone (Settings > Sounds); not tied to an account. */
     val sounds = SoundStore(appContext)
 
-    /** The app updating itself: the branded build's own channel; nothing in the generic build. */
-    val updates: AppUpdates = newAppUpdates(appContext)
+    /** Store and release updates are handled outside the app. */
+    val updates: AppUpdates = NoAppUpdates
 
     /** Whether a notification may be shown: a muted conversation or topic shows nothing. */
     val gate = NotificationGate(appContext, notifyLevels) { session }
@@ -185,7 +185,7 @@ class AppContainer(context: Context) {
     val shift = ShiftStatusService(appContext, scope, { fixedErp }) { bringToFront() }
 
     /** Conversation folders of the signed-in account, and their opt-in sync with the user's own Files (see [FolderController]). */
-    val folders = FolderController(appContext, scope, appearance) { !Brand.isBranded && organisation.state.value != null }
+    val folders = FolderController(appContext, scope, appearance) { organisation.state.value != null }
 
     /** The user's own status: read after sign-in and on coming to the front, set in Settings (see [OwnStatusController]). */
     val ownStatus = OwnStatusController(scope)
@@ -353,6 +353,8 @@ class AppContainer(context: Context) {
      */
     private suspend fun forgetAccount() {
         forgetKept()
+        talq.app.diag.DiagStore.clearLastPush(appContext)
+        calls.timeline.clear()
         uploads.clearAll()
         voice.stop()
         received.clearAll()

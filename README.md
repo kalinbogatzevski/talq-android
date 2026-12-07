@@ -99,10 +99,11 @@ Android 8.0 (API 26) or newer, on ARM phones and tablets.
 Requires JDK 21 and the Android SDK with compileSdk 37.2.
 
     ./gradlew :app:assembleGenericGoogleDebug     # debug build
-    ./gradlew :app:assembleGenericGoogleRelease   # shrunk release build (unsigned: sign it yourself)
+    ./gradlew :app:assembleGenericGoogleRelease   # shrunk release build (signed when configured)
     ./gradlew :app:assembleGenericFossRelease     # the same without the Google push route (F-Droid)
 
-The APKs land in `app/build/outputs/apk/<variant>/<debug|release>/`:
+The APKs land in `app/build/outputs/apk/genericGoogle/<debug|release>/` and
+`app/build/outputs/apk/genericFoss/<debug|release>/`:
 `TalQ-android-<version>.apk` and `TalQ-android-<version>-foss.apk`. Release APKs are signed
 only when `~/.talq-android/signing.properties` names a key (see the top of
 `app/build.gradle.kts`).
@@ -114,18 +115,11 @@ the top of `shared/src/jvmMain/kotlin/talq/core/smoke/SmokeMain.kt`). By default
 lasting changes, but one check is a deliberate wrong-password login, which counts toward the
 server's brute-force throttle. `--args=--write` also writes into that room.
 
-## Branded builds
+## Organisation mode
 
-Besides the public app (`generic` flavor) the build can produce an organisation's own app
-(`branded` flavor): its own name, colours for the launcher icon, logo, and a built-in
-server address (its sign-in screen has no server field) and ERP address. It has its own application id, so it installs next to the public
-app. Everything that names the brand comes from a private store,
-`private/branding/<brand>/`, which is not part of this repository; the top of
-`app/build.gradle.kts` describes its layout. Without it only the `generic` flavor is built.
-A branded app can also learn about its updates from an update channel on its organisation's
-server (a JSON manifest written by `scripts/publish-update.sh`, with a download link the app
-opens in the browser); only the `branded` flavor contains that code. No flavor installs
-anything itself.
+Everyone installs the same app. An organisation invite code can set the server and ERP
+addresses, organisation name, logo, accent colour and welcome line at runtime. The user
+approves the organisation before signing in. The launcher name and icon stay TalQ.
 
 ## Layout
 

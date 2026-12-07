@@ -137,7 +137,7 @@ object CallNotifications {
     }
 
     /** The call service's notification while a call is being set up. */
-    fun connecting(context: Context): Notification = ongoing(context, talq.app.Brand.appName(context), video = false, activeSince = null)
+    fun connecting(context: Context): Notification = ongoing(context, talq.app.appDisplayName(context), video = false, activeSince = null)
 
     /** A plain placeholder for a call service that has nothing left to show. */
     fun ended(context: Context): Notification =

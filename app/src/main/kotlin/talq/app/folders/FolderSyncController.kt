@@ -20,7 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import talq.app.Brand
+import talq.app.appDisplayName
 import talq.app.data.FolderStore
 import talq.core.folders.ApplyResult
 import talq.core.folders.BaseChoice
@@ -297,7 +297,7 @@ class FolderSyncController(
 
     private fun now(): Long = SystemClock.elapsedRealtime()
 
-    private fun appName(): String = Brand.appName(appContext)
+    private fun appName(): String = appDisplayName(appContext)
 
     // ------------------------------------------------------------------------------ the switch key
 

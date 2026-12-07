@@ -20,7 +20,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import talq.app.AppContainer
-import talq.app.Brand
+import talq.app.appDisplayName
 import talq.app.BuildConfig
 import talq.app.fixedErp
 import talq.app.SessionState
@@ -100,9 +100,9 @@ class Diagnostics(private val context: Context, private val container: AppContai
     }
 
     private fun appChecks(): List<Check> {
-        val flavor = (if (Brand.isBranded) "branded" else "generic") + if (BuildConfig.GOOGLE_PUSH) "" else ", without Google push"
+        val flavor = if (BuildConfig.GOOGLE_PUSH) "google" else "foss"
         return listOf(
-            Check(APP, "${Brand.appName(context)} ${BuildConfig.VERSION_NAME}", "Build ${BuildConfig.VERSION_CODE}, $flavor", Health.Info),
+            Check(APP, "${appDisplayName(context)} ${BuildConfig.VERSION_NAME}", "Build ${BuildConfig.VERSION_CODE}, $flavor", Health.Info),
             Check(APP, "${Build.MANUFACTURER} ${Build.MODEL}", "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})", Health.Info),
             googleServicesCheck(),
             containerCheck(),
@@ -200,7 +200,7 @@ class Diagnostics(private val context: Context, private val container: AppContai
         }
         val last = DiagStore.lastPushAt(context)
         val lastCheck = if (last == 0L) {
-            Check(PUSH, "Last push", "None received since this version was installed", Health.Info)
+            Check(PUSH, "Last push", "None recorded yet", Health.Info)
         } else {
             Check(PUSH, "Last push", "${ago(System.currentTimeMillis() - last)} ago", Health.Info)
         }

@@ -14,7 +14,6 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import androidx.core.content.LocusIdCompat
-import talq.app.Brand
 import talq.app.appContainer
 import talq.app.MainActivity
 import talq.app.R
@@ -106,7 +105,7 @@ object TalqNotifications {
 
     /** The notifications' colour: the organisation's (organisation mode), else the app's teal. */
     fun accentColor(context: Context): Int =
-        context.appContainer.organisation.state.value?.takeIf { !Brand.isBranded }?.let { 0xFF000000.toInt() or it.accent } ?: ACCENT
+        context.appContainer.organisation.state.value?.let { 0xFF000000.toInt() or it.accent } ?: ACCENT
 
     /** Missed calls; the message channels' ids come from [talq.app.sound.SoundStore]. */
     private const val CHANNEL_CALLS = "calls"

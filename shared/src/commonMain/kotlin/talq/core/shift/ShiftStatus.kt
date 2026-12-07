@@ -7,6 +7,10 @@ package talq.core.shift
 //
 //   {"statuses": {"<user id>": {"state": "on_shift", "label": "Working"}}}
 //
+// The ERP MAY add two optional things; an answer without them behaves exactly as it always did:
+// for "on_break", "since" and "until" (UTC unix seconds, integers) say when the break started and
+// when it is due to end; and the state "out_of_office", which the ERP ranks above every other state.
+//
 // Unknown is on purpose the same as "never asked": a refused request, a timeout and a
 // colleague the ERP does not know all draw nothing.
 
@@ -15,7 +19,10 @@ enum class ShiftState {
     Unknown,
     OnShift,
     OnBreak,
-    OffShift;
+    OffShift,
+
+    /** Away for the day or longer; the ERP ranks it above every other state. */
+    OutOfOffice;
 
     /** Unknown draws nothing, anywhere. */
     val isKnown: Boolean get() = this != Unknown
@@ -29,13 +36,56 @@ enum class ShiftState {
             "on_shift" -> OnShift
             "on_break" -> OnBreak
             "off_shift" -> OffShift
+            "out_of_office" -> OutOfOffice
             else -> Unknown
         }
     }
 }
 
-/** What is known about one colleague, and when it was asked ([fetchedAtMs], wall clock). */
-data class ShiftEntry(val state: ShiftState, val label: String, val fetchedAtMs: Long)
+/**
+ * What is known about one colleague, and when it was asked ([fetchedAtMs], wall clock).
+ * [breakSinceSec] and [breakUntilSec] are UTC unix seconds, 0 when the ERP gave none (always 0
+ * unless the state is OnBreak).
+ */
+data class ShiftEntry(
+    val state: ShiftState,
+    val label: String,
+    val fetchedAtMs: Long,
+    val breakSinceSec: Long = 0,
+    val breakUntilSec: Long = 0,
+) {
+    /** The break's end to show at [nowSec], or 0 for "say nothing": see [shiftBreakUntilToShow]. */
+    fun breakUntilToShow(nowSec: Long): Long = shiftBreakUntilToShow(state, breakUntilSec, nowSec)
+}
+
+/** 9999-12-31 in seconds: keeps the arithmetic far from overflow. */
+const val MAX_SHIFT_UNIX_SECONDS = 253_402_300_799L
+
+/**
+ * One wire number as unix seconds. Anything but a positive whole number in range is "not given"
+ * (0): a string, a fraction, zero, a negative, a boolean, null. [isNumber] is the JSON type check
+ * the caller makes.
+ */
+fun shiftTimeFromWire(isNumber: Boolean, value: Double): Long {
+    if (!isNumber) return 0
+    if (!(value >= 1.0) || value > MAX_SHIFT_UNIX_SECONDS.toDouble()) return 0 // also false for NaN
+    val whole = value.toLong()
+    return if (whole.toDouble() == value) whole else 0
+}
+
+/** The two break times that are kept: only a break has them, and a pair that ends before it starts is not trusted. */
+fun shiftBreakTimesFor(state: ShiftState, sinceSec: Long, untilSec: Long): Pair<Long, Long> {
+    if (state != ShiftState.OnBreak) return 0L to 0L
+    if (sinceSec > 0 && untilSec > 0 && untilSec <= sinceSec) return 0L to 0L
+    return maxOf(sinceSec, 0L) to maxOf(untilSec, 0L)
+}
+
+/**
+ * The end of a break to SHOW, in UTC seconds, or 0 for "say nothing". A time already past is not
+ * shown: the break is over (or the answer is old), and "until 12:30" at 12:45 would be wrong.
+ */
+fun shiftBreakUntilToShow(state: ShiftState, untilSec: Long, nowSec: Long): Long =
+    if (state == ShiftState.OnBreak && untilSec > 0 && untilSec > nowSec) untilSec else 0
 
 /** A request never carries more names than this. */
 const val MAX_SHIFT_BATCH = 100

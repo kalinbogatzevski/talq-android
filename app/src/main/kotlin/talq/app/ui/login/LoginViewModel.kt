@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import talq.app.AppContainer
-import talq.app.Brand
 import talq.app.CredentialStorageException
 import talq.app.fixedServer
 import talq.core.TalkClient
@@ -57,10 +56,10 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
     private var loginUrl: String? = null
 
     init {
-        // A branded build, and the public app with an organisation (0.11.0), sign in to that server
+        // The app with an organisation signs in to that server
         // only: there is no address to type or pick, and the remembered one is not read. Leaving the
         // organisation brings the remembered address back.
-        if (Brand.isBranded) _state.update { it.copy(serverUrl = Brand.serverUrl) } else viewModelScope.launch {
+        viewModelScope.launch {
             container.organisation.state.map { it?.server }.distinctUntilChanged().collect { orgServer ->
                 if (orgServer != null) {
                     _state.update { it.copy(serverUrl = orgServer, error = null) }
@@ -108,14 +107,13 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
         if (_state.value.busy) return
         val fixed = container.fixedServer
         // In organisation mode every address of the sign-in must stay on this server (see signIn).
-        val orgServer = if (Brand.isBranded) null else container.organisation.state.value?.server
+        val orgServer = container.organisation.state.value?.server
         val url = normalize(fixed ?: _state.value.serverUrl)
         if (url == null) {
             val empty = _state.value.serverUrl.isBlank()
             _state.update {
                 it.copy(
                     error = when {
-                        Brand.isBranded -> "This app has no valid server address built in."
                         fixed != null -> "The organisation's server address is not valid."
                         empty -> "Enter the address of your Nextcloud server."
                         else -> "That isn't a valid server address."
@@ -178,11 +176,11 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
                 fail(NOT_THE_ORGANISATION, browserOnTop = true)
                 return
             }
-            // The server names its own canonical address in the answer, and the generic app
-            // follows it. A fixed server (branded build, organisation) stays whatever the answer says.
+            // The server names its own canonical address in the answer, and the app
+            // follows it. An organisation server stays whatever the answer says.
             val credentials = if (fixedServer) answered.copy(server = flow.serverUrl) else answered
             // An organisation applied while this sign-in ran (a link, the transfer): its server only.
-            val orgNow = if (Brand.isBranded) null else container.organisation.state.value?.server
+            val orgNow = container.organisation.state.value?.server
             if (orgNow != null && !sameServer(orgNow, flow.serverUrl)) {
                 fail(NOT_THE_ORGANISATION, browserOnTop = true)
                 return
@@ -216,7 +214,7 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
         if (browserOnTop) container.bringToFront()
     }
 
-    private fun startError(e: TalkError): String = if (container.fixedServer != null) brandedStartError(e) else when (e) {
+    private fun startError(e: TalkError): String = if (container.fixedServer != null) fixedServerStartError(e) else when (e) {
         is TalkError.Network -> when (e.cause) {
             is UnknownHostException -> "Can't find that server. Check the address and your connection."
             is SSLException -> "Couldn't make a secure connection to that server."
@@ -227,8 +225,8 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
         else -> "That address doesn't look like a Nextcloud server."
     }
 
-    /** The branded build has no address the user could check: say what is left to try. */
-    private fun brandedStartError(e: TalkError): String = when (e) {
+    /** A fixed organisation server has no address the user could edit: say what is left to try. */
+    private fun fixedServerStartError(e: TalkError): String = when (e) {
         is TalkError.Network -> when (e.cause) {
             is SSLException -> "Couldn't make a secure connection to the server."
             else -> "Can't reach the server. Check your connection."

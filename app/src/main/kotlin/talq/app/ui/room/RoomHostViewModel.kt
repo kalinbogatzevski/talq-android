@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -37,6 +38,7 @@ import talq.core.TalkError
 import talq.core.UploadedFile
 import talq.core.model.ChatMessage
 import talq.core.model.ForwardPlan
+import talq.core.model.NotificationLevel
 import talq.core.model.TalkThreadInfo
 import talq.core.model.editableText
 import talq.core.model.forwardPlan
@@ -46,9 +48,11 @@ import talq.core.repo.ChatScope
 import talq.core.repo.OutboxMessage
 import talq.core.repo.OutboxStatus
 import talq.core.repo.OutboxStop
+import talq.core.repo.TOPIC_PULL_WINDOW_MILLIS
 import talq.core.repo.TalkSession
 import talq.core.repo.TopicsRepository
 import talq.core.repo.UnreadTracker
+import talq.core.repo.topicToOpen
 
 /**
  * One open conversation: which tab is selected, the order of the strip, and when the room's
@@ -165,6 +169,15 @@ class RoomHostViewModel(
     var forwarding by mutableStateOf(false)
         private set
 
+    /**
+     * #182: this open may still move to the topic holding the room's oldest unread message ([decidePull]), once,
+     * after the first reload. The tab on screen does not count as read until then: read first, its unread would
+     * be gone from what decides.
+     */
+    var pullPending by mutableStateOf(false)
+        private set
+    private val openedAtMillis = System.currentTimeMillis()
+
     init {
         drafts.opened(topicKey)
         // The first time this entry is shown (not the same one back after the process or the screen was ended).
@@ -203,6 +216,15 @@ class RoomHostViewModel(
         // Opened from its "Draft:" line: on the draft. On a tab that was asked for: on that. Else as it was left.
         if (fresh && route.tab == RoomTab.KEY_NEW_TOPIC) drafts.changeTopic(topicKey) { it.copy(selected = true) }
         if (fresh && given) drafts.changeTopic(topicKey) { it.copy(selected = false) }
+        // #182: opened from the chat list (no tab, no message asked for) for the first time, not on a topic just
+        // made nor on the topic being started, where the server has topics.
+        pullPending = fresh && route.tab == RoomRoute.REMEMBERED && route.messageId == null &&
+            saved.get<Long>(KEY_TAB) == null && session.supportsTopics && !onDraft
+        // Bounded: a reload that hangs must not keep the tab on screen from counting as read.
+        if (pullPending) viewModelScope.launch {
+            delay(TOPIC_PULL_WINDOW_MILLIS)
+            pullPending = false
+        }
         viewModelScope.launch {
             snapshotFlow { draft to draftText }.collect { (topic, text) ->
                 saved[KEY_NEW_TITLE] = topic?.title
@@ -304,7 +326,9 @@ class RoomHostViewModel(
             try {
                 session.rooms.refresh()
                 if (session.supportsTopics && topics.refresh()) settleTopics()
-                unread.refresh()
+                // No topics: nowhere to move to, and its chat may count as read now, not after the scan.
+                if (pullPending && topics.state.value.loaded && topics.topics.value.isEmpty()) pullPending = false
+                val scanned = unread.refresh()
                 // The first answer after opening: the counts are now real, so take the order
                 // again, unless the user has already started using the strip as it was.
                 if (!orderSettled) {
@@ -314,11 +338,42 @@ class RoomHostViewModel(
                         order = snapshot(topics.topics.value)
                     }
                 }
+                // Only on a scan that answered now: an older state may count what was read elsewhere since.
+                if (pullPending && scanned) decidePull()
                 if (byUser && shown != null) session.chat(token, shown.scope).refresh()
             } finally {
+                // Decided, failed or cancelled: either way the tab on screen reads as usual from now on.
+                pullPending = false
                 pulling = false
             }
         }
+    }
+
+    /**
+     * #182: a room tapped in the chat list whose unread messages are only in topics moves to the topic holding the
+     * oldest of them (the rule and why: `talq.core.repo.topicToOpen`; TalQ for desktop does the same). Once, after
+     * the first reload, and only while nothing the user did has picked a place: still the tab it opened on, no other
+     * tab, message or selection since, nothing typed or replied to in that tab's box, and soon enough after the
+     * open. The topic opens the way a chip tap opens it: at its "New messages" line (ChatPane).
+     */
+    private suspend fun decidePull() {
+        // The tab it opened on may still be loading (RoomTabStore.awaitLoaded in init sets openedOn): wait for it within
+        // the window, or this one chance would end before it could be judged.
+        while (openedOn == null && System.currentTimeMillis() - openedAtMillis < TOPIC_PULL_WINDOW_MILLIS) delay(50)
+        pullPending = false
+        val opened = openedOn ?: return
+        if (userSwitched || jump != null || onDraft || tab != opened || selection.active) return
+        if (System.currentTimeMillis() - openedAtMillis > TOPIC_PULL_WINDOW_MILLIS) return
+        val box = ComposerDrafts.Key(account, token, opened.boxKey)
+        if (drafts.text(box).isNotBlank() || drafts.replyTo(box) != null) return
+        val bucket = opened.bucket ?: return
+        // Listed topics only: the level of one the server did not list is not known here, and one on Never never pulls.
+        val mayPull = topics.topics.value.filter { it.attendee.notificationLevel != NotificationLevel.NEVER }.map { it.id }.toSet()
+        if (mayPull.isEmpty()) return
+        val to = topicToOpen(unread.state.value, bucket, mayPull) ?: return
+        // Not select(): that is the user's own switch, which this is not.
+        tab = RoomTab.Topic(to)
+        saved[KEY_TAB] = to
     }
 
     /** What opening the room did not get: its list of topics, and what else of [refresh] is missing. Not on the caller's thread. */

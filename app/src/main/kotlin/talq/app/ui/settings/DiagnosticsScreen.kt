@@ -147,7 +147,7 @@ fun DiagnosticsScreen(session: TalkSession?, onBack: () -> Unit) {
                             sharing = true
                             scope.launch {
                                 try {
-                                    DiagReport.share(context, DiagReport.text(vm.checks, DiagReport.recentLog(), context.appContainer.calls.timeline.text()))
+                                    DiagReport.share(context, DiagReport.text(vm.checks, DiagReport.recentLog(), context.appContainer.calls.timeline.calls()))
                                 } finally {
                                     sharing = false
                                 }

@@ -1,5 +1,6 @@
 package talq.app.ui.common
 
+import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -10,6 +11,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -17,6 +23,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -26,6 +33,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
 import talq.app.theme.TalqColors
 import talq.app.theme.TalqTheme
 import talq.core.model.Room
@@ -66,21 +77,44 @@ fun shiftColor(state: ShiftState, colors: TalqColors): Color? = when (state) {
     ShiftState.OnShift -> colors.online
     ShiftState.OnBreak -> colors.amber
     ShiftState.OffShift -> colors.textMuted
+    ShiftState.OutOfOffice -> colors.outOfOffice
     ShiftState.Unknown -> null
 }
 
-/** The ERP's own wording when it sent one, else the app's word. Empty for Unknown. */
-fun shiftLabel(entry: ShiftEntry?): String = when (entry?.state) {
-    null, ShiftState.Unknown -> ""
-    ShiftState.OnShift -> entry.label.ifBlank { "On shift" }
-    ShiftState.OnBreak -> entry.label.ifBlank { "On break" }
-    ShiftState.OffShift -> entry.label.ifBlank { "Off shift" }
+/**
+ * The ERP's own wording when it sent one, else the app's word. Empty for Unknown.
+ *
+ * With [clockFor] a break whose end the ERP gave, and that is still ahead of [nowSec], reads
+ * "On break until 12:30" ([clockFor] turns UTC seconds into the clock text); otherwise the words
+ * alone, which is all an answer without a time ever gets.
+ */
+fun shiftLabel(
+    entry: ShiftEntry?,
+    clockFor: ((Long) -> String)? = null,
+    nowSec: Long = System.currentTimeMillis() / 1000,
+): String {
+    val words = when (entry?.state) {
+        null, ShiftState.Unknown -> ""
+        ShiftState.OnShift -> entry.label.ifBlank { "On shift" }
+        ShiftState.OnBreak -> entry.label.ifBlank { "On break" }
+        ShiftState.OffShift -> entry.label.ifBlank { "Off shift" }
+        ShiftState.OutOfOffice -> entry.label.ifBlank { "OOO" }
+    }
+    if (entry == null || clockFor == null || words.isEmpty()) return words
+    val until = entry.breakUntilToShow(nowSec)
+    return if (until > 0) "$words until ${clockFor(until)}" else words
 }
+
+/** A time in UTC seconds as the phone's clock shows it: local zone, its 12/24-hour setting (`clockPattern`). */
+private fun clockText(context: Context, seconds: Long): String =
+    Instant.ofEpochSecond(seconds).atZone(ZoneId.systemDefault())
+        .format(DateTimeFormatter.ofPattern(clockPattern(context), UiLocale))
 
 private fun shiftWord(state: ShiftState): String = when (state) {
     ShiftState.OnShift -> "on shift"
     ShiftState.OnBreak -> "on break"
     ShiftState.OffShift -> "off shift"
+    ShiftState.OutOfOffice -> "out of office"
     ShiftState.Unknown -> ""
 }
 
@@ -128,7 +162,7 @@ fun StatusAvatar(
             .then(if (description.isEmpty()) Modifier else Modifier.semantics { contentDescription = description }),
     ) {
         // Off shift recedes: the mark says which state, the dimming is what the eye skips.
-        Avatar(url, authorization, name, Modifier.alpha(if (shift == ShiftState.OffShift) 0.55f else 1f), size)
+        Avatar(url, authorization, name, Modifier.alpha(if (shift == ShiftState.OffShift || shift == ShiftState.OutOfOffice) 0.55f else 1f), size)
         if (dot != null || square != null) {
             Canvas(Modifier.fillMaxSize()) {
                 // Scaled from the avatar: 12dp marks on a 48dp avatar, 9dp on the top bar's 36dp.
@@ -166,7 +200,19 @@ fun StatusAvatar(
 @Composable
 fun StatusLine(room: Room, shift: ShiftEntry?, modifier: Modifier = Modifier) {
     val colors = TalqTheme.colors
-    val work = shiftLabel(shift)
+    val context = LocalContext.current
+    // The clock the break's end is judged by: it moves on when that end passes, so "until 12:30"
+    // goes away by itself even if the ERP keeps answering on break with the same end.
+    var nowSec by remember(shift) { mutableLongStateOf(System.currentTimeMillis() / 1000) }
+    val breakEnd = shift?.breakUntilSec ?: 0L
+    LaunchedEffect(shift) {
+        val wait = breakEnd * 1000 - System.currentTimeMillis()
+        if (breakEnd > 0 && wait > 0) {
+            delay(wait + 1000)
+            nowSec = System.currentTimeMillis() / 1000
+        }
+    }
+    val work = shiftLabel(shift, { clockText(context, it) }, nowSec)
     // Null when no shift part is drawn.
     val workColor = shift?.let { shiftColor(it.state, colors) }?.takeIf { work.isNotEmpty() }
     val message = room.statusMessage.replace('\n', ' ').trim()

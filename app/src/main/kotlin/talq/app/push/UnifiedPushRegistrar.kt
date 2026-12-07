@@ -19,7 +19,7 @@ import org.unifiedpush.android.connector.UnifiedPush
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.ResolvedDistributor
 import talq.app.AppContainer
-import talq.app.Brand
+import talq.app.appDisplayName
 import talq.app.BuildConfig
 import talq.app.SessionState
 import talq.app.ui.common.userMessage
@@ -40,9 +40,11 @@ import java.time.OffsetDateTime
  * sends Web Push to the distributor's endpoint, and the connector library decrypts it for us.
  * The distributor is an app such as ntfy, or, in the google variant, Google Play services
  * through the embedded FCM distributor in this app (our own package name in the list). The
- * Google route is the default where Play services exist; Settings can switch ([useRoute]).
- * The route last in use is remembered outside the connector (which forgets its distributor at
- * every sign-out), so a sign-out does not move anyone from their own choice back to Google.
+ * Google route is used directly when no other distributor is installed; Settings can switch ([useRoute]).
+ * The app never moves an account to or from Google by itself: it asks ([googleOffer]) only when the
+ * chosen push app stops working (missing, or it dropped the subscription), and keeps a "Keep" answer
+ * per account. The route in use is remembered outside the connector while the account is signed in;
+ * a sign-out deletes it with every other key of the account ([forgetOnPhone]).
  *
  * The chain, each step triggered by the one before:
  * 1. [onLoggedIn]: pick a distributor, fetch the server's VAPID key, `UnifiedPush.register`.
@@ -56,7 +58,7 @@ import java.time.OffsetDateTime
  */
 class UnifiedPushRegistrar(context: Context, private val container: AppContainer) : PushRegistrar {
     private val appContext = context.applicationContext
-    private val appName = Brand.appName(appContext)
+    private val appName = appDisplayName(appContext)
 
     private val _status = MutableStateFlow<PushStatus>(PushStatus.Unknown)
     override val status: StateFlow<PushStatus> = _status.asStateFlow()
@@ -80,10 +82,16 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
     @Volatile
     private var lastRoute: String? = null
 
+    @Volatile
+    private var missingChosen = false
+
     private val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private val _routes = MutableStateFlow(PushRoutes())
     override val routes: StateFlow<PushRoutes> = _routes.asStateFlow()
+
+    private val _googleOffer = MutableStateFlow<GooglePushOffer?>(null)
+    override val googleOffer: StateFlow<GooglePushOffer?> = _googleOffer.asStateFlow()
 
     init {
         TalqNotifications.ensureChannels(appContext)
@@ -135,28 +143,70 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
 
     override fun useRoute(packageName: String) {
         container.scope.launch {
-            if (withContext(Dispatchers.IO) { currentRoute() } == packageName) return@launch
-            routeGeneration++
-            try {
-                // Makes it the primary distributor and tells the previous one to drop us (the
-                // connector discards that one's answer); the registration below hands the
-                // server the new endpoint, which replaces the old one.
-                withContext(Dispatchers.IO) { UnifiedPush.saveDistributor(appContext, packageName) }
-            } catch (e: Exception) {
-                Log.w(TAG, "switching distributor failed", e)
-                return@launch
+            if (withContext(Dispatchers.IO) { currentRoute() } != packageName) {
+                routeGeneration++
+                try {
+                    // Makes it the primary distributor and tells the previous one to drop us (the
+                    // connector discards that one's answer); the registration below hands the
+                    // server the new endpoint, which replaces the old one.
+                    withContext(Dispatchers.IO) { UnifiedPush.saveDistributor(appContext, packageName) }
+                } catch (e: Exception) {
+                    Log.w(TAG, "switching distributor failed", e)
+                    return@launch
+                }
             }
+            // A pick in Settings is the choice of that app, not an answer to the question about Google.
             remember(packageName)
+            _googleOffer.value = null
             watchdog?.cancel()
             _status.value = PushStatus.Registering
             setUp()
         }
     }
 
-    /** The user's route, kept across sign-outs (the connector forgets its own at each one). */
+    /** The account's route while it is signed in (the connector forgets its own at each sign-out; [forgetOnPhone] deletes this). */
     private fun remember(packageName: String) {
         lastRoute = packageName
-        prefs.edit().putString(KEY_ROUTE, packageName).apply()
+        val editor = prefs.edit().putString(KEY_ROUTE, packageName)
+            .putString(KEY_ROUTE_LABEL, if (packageName == appContext.packageName) GOOGLE_ROUTE else labelOf(packageName))
+        container.session?.let {
+            val account = NotificationGate.accountKey(it)
+            editor.putString(KEY_ROUTE_OWNER, account).putString(KEY_ACCOUNT_ROUTE + account, packageName)
+                .putString(KEY_ACCOUNT_ROUTE_LABEL + account,
+                    if (packageName == appContext.packageName) GOOGLE_ROUTE else labelOf(packageName))
+        }
+        editor.apply()
+    }
+
+    private fun answerKey(): String? = container.session?.let { KEY_GOOGLE_ANSWER + NotificationGate.accountKey(it) }
+
+    private fun rememberGoogleAnswer(yes: Boolean) {
+        answerKey()?.let { prefs.edit().putBoolean(it, yes).apply() }
+    }
+
+    override fun answerGoogleOffer(useGoogle: Boolean) {
+        if (_googleOffer.value == null) return
+        if (useGoogle) useRoute(appContext.packageName) else {
+            rememberGoogleAnswer(false)
+            _googleOffer.value = null
+        }
+    }
+
+    /** Back or a tap outside: no answer, so the question comes again at the next failure. */
+    override fun dismissGoogleOffer() {
+        _googleOffer.value = null
+    }
+
+    /** Only where the chosen push app stopped working (missing, or it dropped us); never while it works. */
+    private fun offerGoogle(distributor: String, available: List<String>) {
+        val key = answerKey() ?: return
+        if (BuildConfig.GOOGLE_PUSH && appContext.packageName in available &&
+            distributor != appContext.packageName && !prefs.contains(key)
+        ) _googleOffer.value = GooglePushOffer(
+            if (distributor in available) labelOf(distributor)
+            else container.session?.let { prefs.getString(KEY_ACCOUNT_ROUTE_LABEL + NotificationGate.accountKey(it), null) }
+                ?: prefs.getString(KEY_ROUTE_LABEL, null) ?: distributor,
+        )
     }
 
     private fun labelOf(pkg: String): String = try {
@@ -194,10 +244,26 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
     }
 
     private fun forgetOnPhone() {
+        _googleOffer.value = null
+        // Every key of the account (server and login name are in them), of earlier accounts too, and the
+        // route: whoever signs in next starts afresh. Also with no session (a 401 at start, the saved list).
+        lastRoute = null
+        val routeKeys = prefs.edit()
+        prefs.all.keys.filter { key ->
+            key == KEY_ROUTE || key == KEY_ROUTE_LABEL || key == KEY_ROUTE_OWNER ||
+                ACCOUNT_PREFIXES.any { key.startsWith(it) }
+        }.forEach { routeKeys.remove(it) }
+        routeKeys.apply()
         try {
             UnifiedPush.unregister(appContext, INSTANCE)
         } catch (e: Exception) {
             Log.w(TAG, "distributor unregister failed", e)
+        }
+        if (BuildConfig.GOOGLE_PUSH) {
+            val embedded = appContext.getSharedPreferences(EMBEDDED_FCM_PREFS, Context.MODE_PRIVATE)
+            val editor = embedded.edit()
+            embedded.all.keys.filter { it.startsWith(EMBEDDED_FCM_VAPID_PREFIX) }.forEach { editor.remove(it) }
+            editor.apply()
         }
         TalqNotifications.cancelAll(appContext)
         _status.value = PushStatus.Unknown
@@ -211,9 +277,13 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         updateRoutes()
         if (!chosen) {
             watchdog?.cancel()
-            _status.value = PushStatus.NoDistributor
+            _status.value = if (missingChosen)
+                PushStatus.Error(if (viaGoogle()) "$GOOGLE_ROUTE is not available." else "Your chosen push app is not available.")
+            else PushStatus.NoDistributor
             return
         }
+        // A push app is there again: a question about its failure no longer applies.
+        _googleOffer.value = null
         _status.value = PushStatus.Registering
         val vapid = try {
             when (val result = session.client.webPushVapidKey()) {
@@ -245,35 +315,43 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
     /** True when a distributor is (now) selected. Never shows UI: this runs without an activity. */
     private fun chooseDistributor(): Boolean {
         try {
+            missingChosen = false
+            val available = UnifiedPush.getDistributors(appContext)
+            val google = appContext.packageName
+            val owner = prefs.getString(KEY_ROUTE_OWNER, null)
+            val account = container.session?.let { NotificationGate.accountKey(it) }
+            val remembered = account?.let { prefs.getString(KEY_ACCOUNT_ROUTE + it, null) }
+                ?: prefs.getString(KEY_ROUTE, null).takeIf { owner == null || owner == account }
             val inUse = UnifiedPush.getAckDistributor(appContext) ?: UnifiedPush.getSavedDistributor(appContext)
-            if (inUse != null) {
+            // The route in use stays, Google too (also one stored before the question existed): no move by itself.
+            if (inUse != null && inUse in available && (remembered == null || inUse == remembered)) {
                 remember(inUse)
                 return true
             }
-            val available = UnifiedPush.getDistributors(appContext)
-            // The route the user had before (kept across sign-outs), if it is still there.
-            val remembered = prefs.getString(KEY_ROUTE, null)
+            // The route the account had before, if it is still there.
             if (remembered != null && remembered in available) {
                 UnifiedPush.saveDistributor(appContext, remembered)
                 remember(remembered)
                 return true
             }
-            // The google variant lists itself when Play services are there: that route needs
-            // nothing else installed, so it is the default. Another app stays selectable.
-            if (BuildConfig.GOOGLE_PUSH && appContext.packageName in available) {
-                UnifiedPush.saveDistributor(appContext, appContext.packageName)
-                remember(appContext.packageName)
-                return true
+            // A chosen route that is missing is never replaced by itself: a push app not by Google (the question
+            // is asked instead), Google not by a push app.
+            if (BuildConfig.GOOGLE_PUSH && remembered != null && remembered !in available &&
+                (remembered == google || google in available)) {
+                missingChosen = true
+                offerGoogle(remembered, available)
+                return false
             }
             val resolved = UnifiedPush.resolveDefaultDistributor(appContext)
-            if (resolved is ResolvedDistributor.Found) {
+            if (resolved is ResolvedDistributor.Found && resolved.packageName != google && resolved.packageName in available) {
                 UnifiedPush.saveDistributor(appContext, resolved.packageName)
                 remember(resolved.packageName)
                 return true
             }
-            // Several installed and no system default (or none at all): take the first one
-            // rather than interrupting with a chooser.
-            val first = available.firstOrNull() ?: return false
+            // First setup: another distributor if one is installed, else Google. Nothing is asked while it works.
+            val first = available.firstOrNull { it != google }
+                ?: available.firstOrNull { it == google && BuildConfig.GOOGLE_PUSH }
+                ?: return false
             UnifiedPush.saveDistributor(appContext, first)
             remember(first)
             return true
@@ -348,7 +426,7 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         if (loggingOut) return
         // The connector has already forgotten the route (it unregisters before calling us), so
         // what was lost is the route last in use.
-        val lost = lastRoute
+        val lost = lastRoute ?: prefs.getString(KEY_ROUTE, null)
         container.scope.launch {
             try {
                 container.session?.client?.webPushUnregister()
@@ -366,15 +444,7 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
                 }
             }
             val google = appContext.packageName
-            // A push app went away (uninstalled, subscription removed there) and Google Play
-            // services are here: carry on through them. One step only, never back and forth:
-            // a route that keeps refusing must not loop.
-            if (BuildConfig.GOOGLE_PUSH && lost != null && lost != google && google in available) {
-                Log.i(TAG, "push app $lost dropped us; switching to $GOOGLE_ROUTE")
-                prefs.edit().remove(KEY_ROUTE).apply()
-                setUp()
-                return@launch
-            }
+            if (lost != null) offerGoogle(lost, available)
             updateRoutes()
             val who = if (lost == google) GOOGLE_ROUTE else "Your push app"
             fail(if (available.isNotEmpty()) PushStatus.Error("$who dropped $appName's subscription.") else PushStatus.NoDistributor)
@@ -383,7 +453,8 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
 
     /** A decrypted push from the server. */
     fun onMessage(content: ByteArray) {
-        talq.app.diag.DiagStore.pushReceived(appContext)
+        // Not after a sign-out: a push still on its way must not stamp the time again.
+        if (!loggingOut) talq.app.diag.DiagStore.pushReceived(appContext)
         val payload = PushPayload.parse(content)
         if (payload == null) {
             Log.w(TAG, "unreadable push payload (${content.size} bytes)")
@@ -745,7 +816,7 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         val sensitive = container.gate.isSensitive(session, token) ?: aboutChat
         val title = subjectObjects["call"]?.name?.takeIf { it.isNotEmpty() }
             ?: room?.displayName?.takeIf { it.isNotEmpty() && !sensitive }
-            ?: Brand.appName(appContext)
+            ?: appDisplayName(appContext)
         val sender = (subjectObjects["user"] ?: subjectObjects["actor"])?.name.orEmpty()
         // A chat message comes as its raw text (markdown and escapes included): show it as the
         // bubble would, unstyled, from the version with placeholders, so a name with "_" or "*"
@@ -849,6 +920,16 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         private const val ANSWER_TIMEOUT_MS = 60_000L
         private const val PREFS = "push_route"
         private const val KEY_ROUTE = "route"
+        private const val KEY_ROUTE_OWNER = "route_owner"
+        private const val KEY_ACCOUNT_ROUTE = "account_route_"
+        private const val KEY_ACCOUNT_ROUTE_LABEL = "account_route_label_"
+        private const val KEY_ROUTE_LABEL = "route_label"
+        private const val KEY_GOOGLE_ANSWER = "google_answer_"
+        /** No longer written; still removed at sign-out. */
+        private const val KEY_GOOGLE_DIRECT = "google_direct_"
+        private val ACCOUNT_PREFIXES = listOf(KEY_ACCOUNT_ROUTE, KEY_ACCOUNT_ROUTE_LABEL, KEY_GOOGLE_ANSWER, KEY_GOOGLE_DIRECT)
+        private const val EMBEDDED_FCM_PREFS = "UP-embedded_fcm"
+        private const val EMBEDDED_FCM_VAPID_PREFIX = "UP-embedded_fcm:vapid:"
 
         /** How the built-in route is named in the app. */
         const val GOOGLE_ROUTE = "Google Play services"

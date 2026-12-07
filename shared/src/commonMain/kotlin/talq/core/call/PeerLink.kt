@@ -29,6 +29,8 @@ internal class PeerLink(val sid: String) {
 
     /** A camera `requestoffer` is out and its retry runs: a second one would make a second handle. */
     var offerRequested: Boolean = false
+    /** The pending request was sent before our own join was confirmed. */
+    var earlyCameraRequest: Boolean = false
     var offerGeneration: Int = 0
     var offerRequests: Int = 0
     var retryJob: Job? = null
@@ -42,6 +44,13 @@ internal class PeerLink(val sid: String) {
      */
     var silentAsks: Int = 0
     var silentAskAt: Long = 0L
+
+    /**
+     * Their camera asked for again because their picture froze (CallSession.receivedVideo), and when the
+     * last time was. Back to 0 once frames are decoded again.
+     */
+    var frozenAsks: Int = 0
+    var frozenAskAt: Long = 0L
 
     /** First seen (by CallSession.receivedSound): their microphone on, their camera connected, their silence. 0 = not now. */
     var audioOnAt: Long = 0L

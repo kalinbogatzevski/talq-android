@@ -144,6 +144,7 @@ class CallSession(
         data class Subscribers(val connections: Map<SubscriberKey, MediaConnection>) : Input
         data class Status(val status: RemoteStatus) : Input
         data class Sound(val sound: ReceivedSound) : Input
+        data class Video(val video: ReceivedVideo) : Input
         data object NetworkChanged : Input
         data object JoinOk : Input
         data class JoinError(val error: TalkError) : Input
@@ -324,6 +325,7 @@ class CallSession(
             cs.launch(start = CoroutineStart.UNDISPATCHED) { engine.subscribers.collect { inbox.send(Input.Subscribers(it)) } }
             cs.launch(start = CoroutineStart.UNDISPATCHED) { engine.remoteStatus.collect { inbox.send(Input.Status(it)) } }
             cs.launch(start = CoroutineStart.UNDISPATCHED) { engine.receivedSound.collect { inbox.send(Input.Sound(it)) } }
+            cs.launch(start = CoroutineStart.UNDISPATCHED) { engine.receivedVideo.collect { inbox.send(Input.Video(it)) } }
             cs.launch { setup(cs) }.also { setupJob = it }
         }
         setup.join()
@@ -394,6 +396,7 @@ class CallSession(
             is Input.Subscribers -> subscriberStates(input.connections)
             is Input.Status -> remoteStatus(input.status)
             is Input.Sound -> receivedSound(input.sound)
+            is Input.Video -> receivedVideo(input.video)
             Input.NetworkChanged -> moveToNewNetwork()
             Input.JoinOk -> joinConfirmed("the server answered")
             is Input.JoinError -> joinError(input.error)
@@ -428,6 +431,8 @@ class CallSession(
         log("in the room; joining the call")
         if (oneToOne != null) startTimer(TimerKind.NoAnswer, NO_ANSWER_MS)
         postJoin(silent = joinSilently)
+        // On an answer the caller is already publishing, even while our join is still pending.
+        if (!outgoing) for (l in links.values) requestCamera(l)
         // Our media is offered while the join is on its way (its answer is the slowest step): the
         // signaling server takes a publisher from a session in the room. Refused that early, it is
         // offered again once the join is confirmed (see hpbError).
@@ -711,7 +716,7 @@ class CallSession(
         if (changed and CallFlags.WITH_AUDIO != 0) l.audio = flags and CallFlags.WITH_AUDIO != 0
         if (changed and CallFlags.WITH_VIDEO != 0) l.video = flags and CallFlags.WITH_VIDEO != 0
         publishParticipants()
-        if (joined) requestCamera(l)
+        if (joined || (joinSent && !outgoing)) requestCamera(l)
     }
 
     /** The REST rows of everyone in the call: people the signaling server has not reported yet. */
@@ -944,6 +949,7 @@ class CallSession(
     private fun sendRequestOffer(l: PeerLink) {
         l.offerRequests++
         l.offerRequested = true
+        l.earlyCameraRequest = !joined && !outgoing
         send(l.sid, "requestoffer", requestOffer(l.sid))
         log("asked for ${whose(l)} media (${l.offerRequests})")
         // The backend refuses it until the other side publishes: ask again until an offer comes.
@@ -987,6 +993,7 @@ class CallSession(
         l.state[kind] = MediaConnection.New
         if (kind == StreamKind.Camera) {
             l.offerRequested = false
+            l.earlyCameraRequest = false
             l.retryJob?.cancel()
             l.retryJob = null
             l.sentSubstream = -1
@@ -1209,6 +1216,35 @@ class CallSession(
         }
     }
 
+    /**
+     * The engine's video statistics go to the call log (one line per round that has any, people as
+     * "them" / "person N"). A person whose camera is on, whose picture froze (video packets come, nothing
+     * is decoded), has their camera asked for again: once per [FROZEN_ASK_GAP_MS], [MAX_FROZEN_ASKS]
+     * times in a row at most until frames are decoded again, as for a silence (the request waits until
+     * the old subscriber has been let go). Nothing is done while the signaling is down.
+     */
+    private fun receivedVideo(video: ReceivedVideo) {
+        val parts = buildList {
+            video.sent?.let { add("sent $it") }
+            for ((key, line) in video.received) links[key.sid]?.let { add("from ${who(it)} $line") }
+        }
+        if (parts.isNotEmpty()) log("video: ${parts.joinToString("; ")}")
+        for (key in video.decoding) links[key.sid]?.frozenAsks = 0
+        if (!joined || !signalingUp) return
+        val t = now()
+        for (key in video.frozen) {
+            if (key.kind != StreamKind.Camera) continue
+            val l = links[key.sid] ?: continue
+            // Their camera is on, and their flags say they send: the request after the drop goes out.
+            if (!l.video || l.flags and (CallFlags.WITH_AUDIO or CallFlags.WITH_VIDEO) == 0) continue
+            if (l.handle[StreamKind.Camera] == null || l.frozenAsks >= MAX_FROZEN_ASKS) continue
+            if (l.frozenAskAt != 0L && t - l.frozenAskAt < FROZEN_ASK_GAP_MS) continue
+            l.frozenAsks++
+            l.frozenAskAt = t
+            resubscribe(l, StreamKind.Camera, "${whose(l)} picture froze: video comes but nothing is decoded (ask ${l.frozenAsks})", SILENT_ASK_DELAY_MS)
+        }
+    }
+
     /** Asks [l]'s publisher for the layer the call screen wants, once per change. */
     private fun selectStream(l: PeerLink) {
         val handle = l.handle[StreamKind.Camera] ?: return
@@ -1375,6 +1411,19 @@ class CallSession(
                     cancelTimer(TimerKind.Reconnect)
                 }
                 refreshState()
+            }
+        }
+        if (e.code == "not_allowed" && !e.message.contains("publish", ignoreCase = true)) {
+            // The error has no peer id. Only attribute it when one early camera request is pending.
+            val early = links.values.filter { it.offerRequested && it.earlyCameraRequest }
+            if (early.size == 1) {
+                val l = early.single()
+                l.retryJob?.cancel()
+                l.retryJob = null
+                l.offerRequested = false
+                l.earlyCameraRequest = false
+                ++l.offerGeneration
+                if (joined) requestCamera(l)
             }
         }
     }
@@ -2031,6 +2080,10 @@ class CallSession(
         const val SILENCE_COUNTS_MS = 7_000L
         val SILENT_ASK_GAPS_MS = longArrayOf(0L, 10_000L, 20_000L, 40_000L, 60_000L)
         const val SILENT_ASK_DELAY_MS = 1_500L
+
+        /** receivedVideo: the least time between two asks for a frozen picture, and the asks in a row. */
+        const val FROZEN_ASK_GAP_MS = 15_000L
+        const val MAX_FROZEN_ASKS = 3
         /** Screen requests per share (each rebuilds the media server's subscriber). */
         const val MAX_SCREEN_REQUESTS = 3
         const val REPUBLISH_GAP_MS = 5_000L

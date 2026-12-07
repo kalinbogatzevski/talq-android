@@ -1,7 +1,7 @@
 # Third-party notices
 
 TalQ for Android is licensed under the Apache License 2.0 (see `LICENSE`). The app as built
-(`genericGoogle` variant, release runtime classpath; the `genericFoss` variant built for F-Droid
+(`google` variant, release runtime classpath; the `foss` variant built for F-Droid
 is the same minus the UnifiedPush embedded FCM distributor) includes the components below. The list is
 grouped by license and was taken from each component's own published metadata (its Maven
 POM); a release build may leave out parts that R8 found unused.

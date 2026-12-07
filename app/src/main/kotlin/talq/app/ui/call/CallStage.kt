@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -251,10 +252,25 @@ internal fun SignalBars(level: Int, modifier: Modifier = Modifier) {
     }
 }
 
+/** A shared screen's view, placed with a modifier and what a single tap does. */
+typealias ScreenView = @Composable (Modifier, () -> Unit) -> Unit
+
+/**
+ * The view of a shared screen [track] (null without one), kept as long as the track: [ScreenStage]
+ * (upright) and [FullScreenShare] (sideways) both place it, so turning the phone moves the view, and
+ * the picture it shows, instead of building a new one that stays empty until the sharer's screen
+ * changes (a still screen sends no new frames).
+ */
+@Composable
+fun rememberScreenView(track: VideoTrack?, egl: EglBase): ScreenView? = remember(track, egl) {
+    track?.let { t -> movableContentOf { modifier: Modifier, onTap: () -> Unit -> ZoomableScreen(t, egl, modifier, onTap) } }
+}
+
 /**
  * A shared screen on top, the people as a strip of small pictures under it. Pinch to zoom (up to
  * 4x) and drag; a double tap goes back to the whole screen. Several shares at once: chips above
- * switch between them. In landscape the call screen shows [FullScreenShare] instead.
+ * switch between them. In landscape the call screen shows [FullScreenShare] instead. [screen]: the
+ * sharer's [rememberScreenView].
  */
 @Composable
 fun ScreenStage(
@@ -262,11 +278,11 @@ fun ScreenStage(
     sharer: CallParticipant,
     participants: List<CallParticipant>,
     videos: Map<SubscriberKey, VideoTrack>,
+    screen: ScreenView?,
     onPick: (String) -> Unit,
     modifier: Modifier,
 ) {
     val colors = TalqTheme.colors
-    val track = videos[SubscriberKey(sharer.sid, StreamKind.Screen)]
     LowestCameras(call, participants)
     Column(modifier) {
         SharerChips(sharer, participants, onPick, Modifier.padding(bottom = 4.dp))
@@ -274,7 +290,7 @@ fun ScreenStage(
             Modifier.weight(1f).fillMaxWidth().clipToBounds().background(colors.bgPrimary),
             contentAlignment = Alignment.Center,
         ) {
-            if (track != null) ZoomableScreen(track, call.engine.eglBase)
+            screen?.invoke(Modifier, {})
             ScreenLabel(sharer, Modifier.align(Alignment.TopStart).padding(8.dp))
         }
         PeopleStrip(call, participants, videos, Modifier.padding(top = 8.dp))
@@ -288,7 +304,8 @@ fun ScreenStage(
  * and [bottom] (the call's buttons). [onTap] shows or hides them: on a tap, on Enter, Space or a
  * D-pad centre while the screen has the keyboard focus, and with `assisted` true when an
  * accessibility service asked for it (the screen's click action). [onTouch] hears every press and
- * key anywhere on it, also on the controls, without taking it.
+ * key anywhere on it, also on the controls, without taking it. [screen]: the sharer's
+ * [rememberScreenView].
  */
 @Composable
 fun FullScreenShare(
@@ -296,6 +313,7 @@ fun FullScreenShare(
     sharer: CallParticipant,
     participants: List<CallParticipant>,
     videos: Map<SubscriberKey, VideoTrack>,
+    screen: ScreenView?,
     onPick: (String) -> Unit,
     controlsShown: Boolean,
     onTap: (assisted: Boolean) -> Unit,
@@ -304,7 +322,6 @@ fun FullScreenShare(
     bottom: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = TalqTheme.colors
-    val track = videos[SubscriberKey(sharer.sid, StreamKind.Screen)]
     val touch by rememberUpdatedState(onTouch)
     LowestCameras(call, participants)
     Box(
@@ -320,10 +337,9 @@ fun FullScreenShare(
         },
         contentAlignment = Alignment.Center,
     ) {
-        if (track != null) {
-            ZoomableScreen(
-                track, call.engine.eglBase, onTap = { onTap(false) },
-                modifier = Modifier.semantics {
+        if (screen != null) {
+            screen(
+                Modifier.semantics {
                     contentDescription = "${sharer.displayName}'s screen"
                     onClick(label = if (controlsShown) "Hide call controls" else "Show call controls") {
                         onTap(true)
@@ -336,6 +352,7 @@ fun FullScreenShare(
                     if (activates && it.type == KeyEventType.KeyUp) onTap(false)
                     activates
                 }.focusable(),
+                { onTap(false) },
             )
         }
         val featured = featuredCamera(participants, videos)
@@ -519,6 +536,12 @@ private fun ZoomableScreen(track: VideoTrack, egl: EglBase, modifier: Modifier =
             },
         contentAlignment = Alignment.Center,
     ) {
+        // A new size (the phone turned, the people strip grew): the offset stays within the zoomed picture.
+        LaunchedEffect(constraints.maxWidth, constraints.maxHeight) {
+            val maxX = constraints.maxWidth * (scale - 1f) / 2f
+            val maxY = constraints.maxHeight * (scale - 1f) / 2f
+            offset = Offset(offset.x.coerceIn(-maxX, maxX), offset.y.coerceIn(-maxY, maxY))
+        }
         VideoTexture(
             track, egl, fill = false,
             onFrameSize = { w, h -> if (w > 0 && h > 0) aspect = w.toFloat() / h },
@@ -552,7 +575,9 @@ fun VideoTexture(track: VideoTrack, egl: EglBase, fill: Boolean, modifier: Modif
 /**
  * libwebrtc's EglRenderer drawing into a TextureView. [fill] crops the picture to the view's
  * aspect ratio; otherwise the whole picture is drawn (the view has its aspect ratio). Frame sizes
- * are reported on the main thread.
+ * are reported on the main thread. Taken off the window and put back (moved elsewhere on the
+ * screen), it keeps its surface and the renderer's drawing surface on it: the surface still holds
+ * the last picture, which a new one would not have until the next frame.
  */
 @SuppressLint("ViewConstructor")
 class VideoTextureView(context: Context, shared: EglBase.Context, private val fill: Boolean) : TextureView(context), TextureView.SurfaceTextureListener, VideoSink {
@@ -561,6 +586,9 @@ class VideoTextureView(context: Context, shared: EglBase.Context, private val fi
     private var frameWidth = 0
     private var frameHeight = 0
     private var released = false
+
+    // Main thread: the surface kept while the view is off the window.
+    private var kept: SurfaceTexture? = null
 
     init {
         renderer.init(shared, EglBase.CONFIG_PLAIN, GlRectDrawer())
@@ -586,7 +614,24 @@ class VideoTextureView(context: Context, shared: EglBase.Context, private val fi
 
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = aspect(width, height)
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        val k = kept ?: return
+        kept = null
+        // The view's own surface comes from the window only once it is drawn: none yet here.
+        if (!released && surfaceTexture == null) {
+            setSurfaceTexture(k)
+        } else {
+            renderer.releaseEglSurface { k.release() }
+        }
+    }
+
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        if (!released) {
+            // Off the window (only then does a TextureView let go of its surface): kept for a return.
+            kept = surface
+            return false
+        }
         val done = CountDownLatch(1)
         renderer.releaseEglSurface { done.countDown() }
         done.await(SURFACE_RELEASE_WAIT_MS, TimeUnit.MILLISECONDS)
@@ -603,6 +648,9 @@ class VideoTextureView(context: Context, shared: EglBase.Context, private val fi
         if (released) return
         released = true
         renderer.release()
+        // After the renderer: its drawing surface was on it.
+        kept?.release()
+        kept = null
     }
 
     private companion object {

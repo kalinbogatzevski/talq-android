@@ -2,6 +2,7 @@ package talq.core.call
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 
 /** The state of one media connection (the publisher, or one subscriber). */
 enum class MediaConnection { New, Connecting, Connected, Failed }
@@ -32,6 +33,20 @@ sealed interface LocalCandidate {
  * one that never had any). A subscriber not measured yet is in neither.
  */
 data class ReceivedSound(val heard: Set<SubscriberKey>, val silent: Set<SubscriberKey>)
+
+/**
+ * One statistics round over the camera subscribers' video, for the call log and for a picture that
+ * froze. [sent] (what our camera's encoder did) and [received] (per camera subscriber) are short lines
+ * of counters, only every 10 s and only for video that moved since the last ones; null and empty
+ * otherwise. [decoding] = frames were decoded since the last round; [frozen] = video packets keep
+ * coming but no frame was decoded for over 3 s.
+ */
+data class ReceivedVideo(
+    val sent: String?,
+    val received: Map<SubscriberKey, String>,
+    val decoding: Set<SubscriberKey>,
+    val frozen: Set<SubscriberKey>,
+)
 
 /**
  * The media of one call (WebRTC on Android), driven by [CallSession]: one publisher that sends
@@ -112,6 +127,9 @@ interface MediaEngine {
      * also when nothing changed.
      */
     val receivedSound: Flow<ReceivedSound>
+
+    /** [ReceivedVideo] for each statistics round that has something in it; never from an engine without video. */
+    val receivedVideo: Flow<ReceivedVideo> get() = emptyFlow()
 
     /**
      * Drops every connection (to build them again after a lost signaling session); the engine

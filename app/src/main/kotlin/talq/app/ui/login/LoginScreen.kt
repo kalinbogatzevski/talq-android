@@ -42,16 +42,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import talq.app.Brand
+import talq.app.appDisplayName
 import talq.app.BuildConfig
-import talq.app.R
 import talq.app.appContainer
 import talq.app.appName
 import talq.app.theme.TalqTheme
@@ -60,14 +58,14 @@ import talq.app.theme.TalqTheme
 fun LoginScreen() {
     val context = LocalContext.current
     val container = context.appContainer
-    val model: LoginViewModel = viewModel { LoginViewModel(container, Brand.appName(context.applicationContext)) }
+    val model: LoginViewModel = viewModel { LoginViewModel(container, appDisplayName(context.applicationContext)) }
     val state by model.state.collectAsStateWithLifecycle()
     // What the sign-out before could not do.
     val note by container.signOutNote.collectAsStateWithLifecycle()
     val appName = appName()
-    // Organisation mode (0.11.0): its logo, name, welcome line and fixed server; never in a branded build.
+    // Organisation mode: its logo, name, welcome line and fixed server.
     val organisation by container.organisation.state.collectAsStateWithLifecycle()
-    val org = organisation.takeIf { !Brand.isBranded }
+    val org = organisation
     val orgLogo = org?.let { rememberOrgLogo(it.logo, it.issued) }
     // A refreshed brand file with other addresses: shown here (signed out) and taken only by a tap.
     val addressChange by container.organisation.addressChange.collectAsStateWithLifecycle()
@@ -78,7 +76,6 @@ fun LoginScreen() {
     LaunchedEffect(pendingCode) {
         val code = pendingCode ?: return@LaunchedEffect
         container.organisation.pendingCode.value = null
-        if (Brand.isBranded) return@LaunchedEffect
         if (container.organisation.state.value != null) {
             Toast.makeText(context, "Use without an organisation first", Toast.LENGTH_SHORT).show()
         } else {
@@ -115,16 +112,7 @@ fun LoginScreen() {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(Modifier.widthIn(max = 420.dp)) {
-                if (Brand.isBranded) {
-                    // The brand's logo, from the private resource overlay of the branded build.
-                    Image(
-                        painter = painterResource(R.drawable.brand_logo),
-                        contentDescription = null,
-                        modifier = Modifier.heightIn(max = 72.dp).widthIn(max = 220.dp),
-                        contentScale = ContentScale.Fit,
-                    )
-                    Spacer(Modifier.height(20.dp))
-                } else if (orgLogo != null) {
+                if (orgLogo != null) {
                     Image(
                         orgLogo,
                         contentDescription = null,
@@ -143,7 +131,7 @@ fun LoginScreen() {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     org?.welcome
-                        ?: if (Brand.isBranded || org != null) "Sign in to open your conversations."
+                        ?: if (org != null) "Sign in to open your conversations."
                         else "Sign in to your Nextcloud server to open your conversations.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -153,8 +141,8 @@ fun LoginScreen() {
                     Text(line, style = MaterialTheme.typography.bodyMedium, color = TalqTheme.colors.danger)
                 }
                 Spacer(Modifier.height(28.dp))
-                // A branded build signs in to its built-in server: no field to edit or select.
-                if (Brand.isBranded || org != null) {
+                // An organisation fixes its server, so there is no field to edit.
+                if (org != null) {
                     // The organisation's server, fixed: shown, not editable.
                     org?.let {
                         Text(
@@ -231,15 +219,13 @@ fun LoginScreen() {
                     }
                 } else {
                     Button(onClick = model::login, modifier = Modifier.fillMaxWidth()) { Text("Log in") }
-                    if (!Brand.isBranded) {
-                        if (org == null) {
-                            TextButton(onClick = { codeModel.open = true }, modifier = Modifier.fillMaxWidth()) {
-                                Text("Use with an organisation")
-                            }
-                        } else {
-                            TextButton(onClick = { container.organisation.leave() }, modifier = Modifier.fillMaxWidth()) {
-                                Text("Use without an organisation", color = TalqTheme.colors.textSecondary)
-                            }
+                    if (org == null) {
+                        TextButton(onClick = { codeModel.open = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Use with an organisation")
+                        }
+                    } else {
+                        TextButton(onClick = { container.organisation.leave() }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Use without an organisation", color = TalqTheme.colors.textSecondary)
                         }
                     }
                     Spacer(Modifier.height(12.dp))

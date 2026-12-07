@@ -7,18 +7,21 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * The last call's steps, each with the milliseconds since the call was asked for (the tap on Call,
+ * The last three calls' steps, each with the milliseconds since the call was asked for (the tap on Call,
  * Join or Answer): how long a call takes to set up, and where. The steps are the call log's lines
- * (no names, no ids, no tickets: people are "them" or "person N"). Diagnostics' report carries the
- * last call's; it is also kept as `files/last-call.txt` in the app's folder on the shared storage
+ * (no names, no ids, no tickets: people are "them" or "person N"). Diagnostics' report carries them;
+ * the newest is also kept as `files/last-call.txt` in the app's folder on the shared storage
  * (`Android/data/<app id>/`), which a computer can read over USB where the phone keeps app logs out
- * of logcat. A new call replaces it; at most [MAX_LINES] steps. Any thread.
+ * of logcat. Older calls are `call-1.txt` and `call-2.txt`; at most [MAX_LINES] steps per call. Any thread.
  */
 class CallTimeline(context: Context, private val scope: CoroutineScope) {
     private val appContext = context.applicationContext
@@ -27,10 +30,16 @@ class CallTimeline(context: Context, private val scope: CoroutineScope) {
     private var token = ""
     private var pending = false
     private var writing = false
+    private var rotating = false
+    private var clearsPending = 0
+    private val rotations = ArrayDeque<String?>()
+    private val disk = Mutex()
+    private var generation = 0L
 
     /** A new call in [token]: [what] was asked for (a tap, or a call push that rings). */
     fun begin(what: String, token: String) {
         synchronized(this) {
+            rotations.addLast(lines.takeIf { it.isNotEmpty() }?.joinToString("\n"))
             lines.clear()
             startedAt = SystemClock.elapsedRealtime()
             this.token = token
@@ -60,22 +69,43 @@ class CallTimeline(context: Context, private val scope: CoroutineScope) {
     /** Sign-out: the steps and their file go (like every other kept file of the account). */
     fun clear() {
         synchronized(this) {
+            generation++
             lines.clear()
+            rotations.clear()
             startedAt = 0L
             token = ""
             pending = false
+            clearsPending++
         }
         scope.launch(Dispatchers.IO) {
             try {
-                appContext.getExternalFilesDir(null)?.let { File(it, "last-call.txt").delete() }
+                disk.withLock {
+                    appContext.getExternalFilesDir(null)?.let { dir ->
+                        listOf("last-call.txt", "last-call.txt.part", "call-1.txt", "call-2.txt")
+                            .forEach { File(dir, it).delete() }
+                    }
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "the call timeline could not be removed (${e::class.simpleName})")
+            } finally {
+                synchronized(this@CallTimeline) { clearsPending-- }
             }
         }
     }
 
-    /** The last call's steps; empty before the first call of this process. */
-    fun text(): String = synchronized(this) { lines.joinToString("\n") }
+    /** Kept calls, newest first, including calls from an earlier process. */
+    suspend fun calls(): List<String> = withContext(Dispatchers.IO) {
+        while (synchronized(this@CallTimeline) { rotations.isNotEmpty() || rotating || clearsPending != 0 }) delay(50)
+        disk.withLock {
+            val current = synchronized(this@CallTimeline) { lines.joinToString("\n") }
+            val dir = appContext.getExternalFilesDir(null)
+            listOf("last-call.txt", "call-1.txt", "call-2.txt").mapIndexedNotNull { index, name ->
+                val value = if (index == 0 && current.isNotBlank()) current
+                    else runCatching { dir?.let { File(it, name).takeIf { file -> file.isFile }?.readText() } }.getOrNull()
+                value?.takeIf { it.isNotBlank() }?.trimEnd()
+            }
+        }
+    }
 
     /** Written a moment after the latest step (one write for a burst of them), off the main thread. */
     private fun save() {
@@ -87,21 +117,34 @@ class CallTimeline(context: Context, private val scope: CoroutineScope) {
         scope.launch(Dispatchers.IO) {
             while (true) {
                 delay(WRITE_DELAY_MS)
-                val text = synchronized(this@CallTimeline) {
+                while (synchronized(this@CallTimeline) { clearsPending != 0 }) delay(50)
+                val (text, queued, version) = synchronized(this@CallTimeline) {
                     if (!pending || startedAt == 0L) {
                         writing = false
                         return@launch
                     }
                     pending = false
-                    lines.joinToString("\n")
+                    rotating = rotations.isNotEmpty()
+                    Triple(lines.joinToString("\n"), rotations.toList().also { rotations.clear() }, generation)
                 }
                 try {
-                    val dir = appContext.getExternalFilesDir(null) ?: continue
-                    val tmp = File(dir, "last-call.txt.part")
-                    tmp.writeText(text + "\n")
-                    tmp.renameTo(File(dir, "last-call.txt"))
+                    disk.withLock {
+                        if (synchronized(this@CallTimeline) { version != generation }) return@withLock
+                        val dir = appContext.getExternalFilesDir(null) ?: return@withLock
+                        for (previous in queued) {
+                            if (previous != null) File(dir, "last-call.txt").writeText(previous + "\n")
+                            File(dir, "call-2.txt").delete()
+                            File(dir, "call-1.txt").renameTo(File(dir, "call-2.txt"))
+                            File(dir, "last-call.txt").renameTo(File(dir, "call-1.txt"))
+                        }
+                        val tmp = File(dir, "last-call.txt.part")
+                        tmp.writeText(text + "\n")
+                        tmp.renameTo(File(dir, "last-call.txt"))
+                    }
                 } catch (e: Exception) {
                     Log.w(TAG, "the call timeline could not be kept (${e::class.simpleName})")
+                } finally {
+                    synchronized(this@CallTimeline) { rotating = false }
                 }
             }
         }

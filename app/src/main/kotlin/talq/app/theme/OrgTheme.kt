@@ -6,7 +6,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import talq.app.AppContainer
-import talq.app.Brand
 import talq.app.data.ThemeChoice
 import talq.core.org.THEME_GROUNDS
 import talq.core.org.accentFor
@@ -47,7 +46,7 @@ private fun Int.color(): Color = Color(0xFF000000.toInt() or (this and 0xFFFFFF)
 fun TalqAppTheme(container: AppContainer, fixed: ThemeChoice? = null, content: @Composable () -> Unit) {
     val picked by container.appearance.picked.collectAsStateWithLifecycle()
     val organisation by container.organisation.state.collectAsStateWithLifecycle()
-    val org = organisation.takeIf { !Brand.isBranded }
+    val org = organisation
     val choice = fixed ?: picked ?: ThemeChoice.fromId(org?.theme)
     TalqTheme(choice, org?.accent, content)
 }

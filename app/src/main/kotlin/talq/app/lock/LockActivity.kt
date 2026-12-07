@@ -15,7 +15,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
-import talq.app.Brand
+import talq.app.appDisplayName
 import talq.app.appContainer
 import talq.app.theme.TalqAppTheme
 import talq.app.theme.TalqTheme
@@ -123,7 +123,7 @@ class LockActivity : ComponentActivity() {
             lock.unlocked()
             return
         }
-        val title = "Unlock ${Brand.appName(this)}"
+        val title = "Unlock ${appDisplayName(this)}"
         promptRound = lock.promptOpened()
         promptedHere = true
         if (useBiometricPrompt()) {

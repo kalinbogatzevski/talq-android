@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import talq.app.Brand
 import talq.app.SessionState
 import talq.app.files.ownPictureJpeg
 import talq.core.TalkError
@@ -51,8 +50,6 @@ data class OwnPictureUi(
  * a web server rule in front of it); then they are hidden for that account until the process ends, after one toast.
  * A probe that changes nothing ([probe]) may hide them earlier, but only until it is asked again: for some accounts
  * this is the only way to set a picture.
- * The branded build never offers them: its organisation's server sets the pictures from elsewhere and refuses the
- * route.
  *
  * After a change or a removal the picture shows anew at once, in this app only: the copies the image loader kept of
  * the own picture are dropped (memory and disk; the loader never asks the server again for a copy it holds), and
@@ -130,7 +127,7 @@ class OwnPictureController(
         session = s
         prefix = s.client.userAvatarPrefix(s.user.userId)
         val refusedHere = refusedFor == prefix
-        _ui.value = OwnPictureUi(available = !Brand.isBranded && !refusedHere, refused = refusedHere)
+        _ui.value = OwnPictureUi(available = !refusedHere, refused = refusedHere)
         probe(s)
         if (watchers > 0) look()
         pending?.let {
@@ -185,7 +182,7 @@ class OwnPictureController(
      * answer changes nothing: the change itself still finds out.
      */
     private fun probe(s: TalkSession) {
-        if (Brand.isBranded || refusedFor == prefix || probeJob?.isActive == true) return
+        if (refusedFor == prefix || probeJob?.isActive == true) return
         probeJob = scope.launch {
             try {
                 val refusedNow = s.client.ownAvatarRefused()

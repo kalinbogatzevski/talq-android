@@ -61,7 +61,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import talq.app.AppContainer
-import talq.app.Brand
 import talq.app.org.LookUp
 import talq.app.org.OrgCard
 import talq.app.org.OrganisationController
@@ -282,7 +281,6 @@ fun OrganisationCodeSheet(model: OrgCodeModel, onDismiss: () -> Unit, onUse: (Or
 /** A `talq://organisation` link while signed in (spec: "Deep link"). Main screen host, one at a time. */
 @Composable
 fun OrgLinkHost(container: AppContainer, session: TalkSession) {
-    if (Brand.isBranded) return
     val context = LocalContext.current
     val code by container.organisation.pendingCode.collectAsStateWithLifecycle()
     val model: OrgCodeModel = viewModel(key = "org-link") { OrgCodeModel(container.organisation) }

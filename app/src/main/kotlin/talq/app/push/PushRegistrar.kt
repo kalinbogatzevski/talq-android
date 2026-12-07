@@ -32,6 +32,9 @@ data class PushRoute(val packageName: String, val label: String, val builtIn: Bo
 /** The routes this phone offers ([all], the built-in one first) and the one in use ([current], null = none). */
 data class PushRoutes(val all: List<PushRoute> = emptyList(), val current: String? = null)
 
+/** An offer to use the built-in Google route instead of the account's push app. */
+data class GooglePushOffer(val distributor: String)
+
 /**
  * Owns the push subscription for the signed-in account. The container calls [onLoggedIn]
  * after a session is open (fresh sign-in and every app start with stored credentials) and
@@ -53,6 +56,14 @@ interface PushRegistrar {
 
     /** The routes and the one in use, for Settings. Kept up to date by the registrar. */
     val routes: StateFlow<PushRoutes> get() = MutableStateFlow(PushRoutes())
+
+    val googleOffer: StateFlow<GooglePushOffer?> get() = MutableStateFlow(null)
+
+    /** The answer to [googleOffer]: Yes switches to Google; Keep is remembered for this account. */
+    fun answerGoogleOffer(useGoogle: Boolean) {}
+
+    /** The question closed without an answer (Back, a tap outside): asked again at the next failure. */
+    fun dismissGoogleOffer() {}
 
     /** Look at the phone again (an app may have been installed or removed). Does not suspend. */
     fun refreshRoutes() {}

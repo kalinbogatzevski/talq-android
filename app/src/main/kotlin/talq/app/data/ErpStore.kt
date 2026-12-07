@@ -33,7 +33,7 @@ class StoredPairing(
 
 /**
  * The ERP link on disk, per signed-in account (`server|user`): the ERP address typed in the
- * generic build, and the pairing. The key is AES-256-GCM encrypted with a key of its own in
+ * app when no organisation supplies it, and the pairing. The key is AES-256-GCM encrypted with a key of its own in
  * the Android Keystore, the same way as the account's app password
  * ([KeystoreCredentialStore]). Nothing of this is ever sent to the Nextcloud server.
  */

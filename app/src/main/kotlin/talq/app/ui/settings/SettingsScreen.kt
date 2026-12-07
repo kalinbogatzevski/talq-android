@@ -67,7 +67,6 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import talq.app.Brand
 import talq.app.BuildConfig
 import talq.app.appContainer
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -75,6 +74,7 @@ import androidx.compose.ui.draw.clip
 import talq.app.data.ChatPattern
 import talq.app.data.ThemeChoice
 import talq.app.ui.chat.ChatBackground
+import talq.app.ui.chat.PREVIEW_TILE
 import talq.app.theme.colorsFor
 import talq.app.appName
 import talq.app.push.AlertState
@@ -375,7 +375,7 @@ fun SettingsScreen(
             }
             // Organisation mode: which organisation this phone is set up for, with its logo.
             val aboutOrg by context.appContainer.organisation.state.collectAsStateWithLifecycle()
-            aboutOrg?.takeIf { !Brand.isBranded }?.let { org ->
+            aboutOrg?.let { org ->
                 val logo = rememberOrgLogo(org.logo, org.issued)
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     logo?.let {
@@ -478,9 +478,9 @@ private fun ShiftSection(shift: ShiftStatusService) {
     val link by shift.link.collectAsStateWithLifecycle()
     val notice by shift.notice.collectAsStateWithLifecycle()
     val address by shift.address.collectAsStateWithLifecycle()
-    // An ERP the app was given (branded build, organisation mode) has no field to type it in.
+    // An ERP the app was given (organisation mode) has no field to type it in.
     val organisation by context.appContainer.organisation.state.collectAsStateWithLifecycle()
-    val erpGiven = Brand.isBranded || organisation?.erp != null
+    val erpGiven = organisation?.erp != null
     fun open(target: ApproveTarget) {
         if (openApprovalPage(context, target.url)) shift.approveOpened()
         else shift.cancelPairing("No browser could be opened for the approval page.")
@@ -564,7 +564,7 @@ private fun AppearanceSection() {
     // What is on screen: the person's pick, else the organisation's default theme, else following the phone.
     val picked by appearance.picked.collectAsStateWithLifecycle()
     val organisation by container.organisation.state.collectAsStateWithLifecycle()
-    val theme = picked ?: ThemeChoice.fromId(organisation?.theme.takeIf { !Brand.isBranded })
+    val theme = picked ?: ThemeChoice.fromId(organisation?.theme)
     var choosing by remember { mutableStateOf(false) }
     SettingRow(title = "Theme", value = theme.label, detail = theme.description)
     Row(Modifier.padding(horizontal = 8.dp)) {
@@ -653,7 +653,7 @@ private fun PatternSwatch(choice: ChatPattern) {
         Modifier.size(width = 56.dp, height = 40.dp).clip(shape).background(TalqTheme.colors.bgPrimary)
             .border(1.dp, TalqTheme.colors.divider, shape),
     ) {
-        ChatBackground(choice, Modifier.matchParentSize(), strength = SWATCH_STRENGTH)
+        ChatBackground(choice, Modifier.matchParentSize(), strength = SWATCH_STRENGTH, tileSize = PREVIEW_TILE)
     }
 }
 

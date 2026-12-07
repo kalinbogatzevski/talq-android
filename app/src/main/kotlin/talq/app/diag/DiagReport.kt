@@ -7,7 +7,7 @@ import android.os.Process
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import talq.app.Brand
+import talq.app.appDisplayName
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -24,6 +24,10 @@ object DiagStore {
 
     fun lastPushAt(context: Context): Long = prefs(context).getLong(KEY_LAST_PUSH, 0L)
 
+    fun clearLastPush(context: Context) {
+        prefs(context).edit().remove(KEY_LAST_PUSH).apply()
+    }
+
     private const val KEY_LAST_PUSH = "last_push_at"
 }
 
@@ -37,7 +41,7 @@ object DiagReport {
     /** The query of any address, whatever its scheme (`talq://organisation?code=…` included). */
     private val QUERY = Regex("""([a-z][a-z0-9+.-]*)://([^\s/?#]*)([^\s?#]*)\?\S*""", RegexOption.IGNORE_CASE)
 
-    fun text(checks: List<Check>, log: String, lastCall: String = ""): String = buildString {
+    fun text(checks: List<Check>, log: String, calls: List<String> = emptyList()): String = buildString {
         append("TalQ diagnostics\n================\n")
         append("Generated: ").append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.ROOT).format(Date())).append('\n')
         var group = ""
@@ -49,7 +53,15 @@ object DiagReport {
             append(mark(c.health)).append(' ').append(c.title).append(": ").append(c.detail).append('\n')
             c.reportNote?.let { append("     ").append(it).append('\n') }
         }
-        if (lastCall.isNotBlank()) append("\n[Last call]\n").append(redact(lastCall)).append('\n')
+        calls.forEachIndexed { index, call ->
+            if (call.isNotBlank()) {
+                val started = call.lineSequence().first().take(23)
+                    .takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}")) }
+                    ?: "unknown"
+                append("\n[Call ").append(index + 1).append(" · started ").append(started).append("]\n")
+                    .append(redact(call)).append('\n')
+            }
+        }
         append("\n[Recent log]\n").append(log.ifBlank { "(empty)" }).append('\n')
     }
 
@@ -62,7 +74,7 @@ object DiagReport {
     }
 
     /** This process's recent log lines, with anything secret-looking hidden. */
-    suspend fun recentLog(lines: Int = 600): String = withContext(Dispatchers.IO) {
+    suspend fun recentLog(lines: Int = 3000): String = withContext(Dispatchers.IO) {
         try {
             val process = ProcessBuilder("logcat", "-d", "-v", "time", "-t", lines.toString(), "--pid", Process.myPid().toString())
                 .redirectErrorStream(true)
@@ -94,7 +106,7 @@ object DiagReport {
         val send = Intent(Intent.ACTION_SEND)
             .setType("text/plain")
             .putExtra(Intent.EXTRA_STREAM, uri)
-            .putExtra(Intent.EXTRA_SUBJECT, "${Brand.appName(context)} diagnostics")
+            .putExtra(Intent.EXTRA_SUBJECT, "${appDisplayName(context)} diagnostics")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         send.clipData = android.content.ClipData.newRawUri(file.name, uri)
         context.startActivity(Intent.createChooser(send, "Send diagnostics").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

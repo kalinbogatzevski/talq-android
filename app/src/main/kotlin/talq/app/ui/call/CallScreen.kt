@@ -455,8 +455,12 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
     }
     // Landscape with a shared screen: the screen fills the window, the rest comes over it on a tap.
     val fullScreenSharer = sharer?.takeIf { staged && compact }
-    // Shown when that starts, so it is clear they are there.
+    // One view for the shared screen, upright and sideways: turning the phone moves it, with its picture.
+    val screenView = rememberScreenView(sharer?.let { videos[SubscriberKey(it.sid, StreamKind.Screen)] }, call.engine.eglBase)
+    // Shown when that starts, so it is clear they are there; only briefly then, so the screen is soon
+    // in full view (a tap or a key since, or a new problem line, gives the usual time).
     var controlsShown by remember(fullScreenSharer != null) { mutableStateOf(true) }
+    var firstShowing by remember(fullScreenSharer != null) { mutableStateOf(true) }
 
     Box(Modifier.fillMaxSize()) {
         if (fullScreenSharer != null) {
@@ -466,9 +470,10 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
             // they stay until hidden the same way.
             var heldOpen by remember { mutableStateOf(false) }
             val readerOn = touchExplorationOn()
+            val shownMs = if (firstShowing) CONTROLS_FIRST_SHOWN_MS else CONTROLS_SHOWN_MS
             val shownFor = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
-                CONTROLS_SHOWN_MS, containsIcons = true, containsText = true, containsControls = true,
-            ) ?: CONTROLS_SHOWN_MS
+                shownMs, containsIcons = true, containsText = true, containsControls = true,
+            ) ?: shownMs
             // They go a while after they were shown or last touched; they stay while the audio outputs are
             // open, and while a screen reader is on or a service showed them: moving through them that way
             // is no touch, and they would go from under its focus. The screen's own action hides them then.
@@ -483,18 +488,23 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
             LaunchedEffect(problems) {
                 if (problems.any { it !in problemsSeen }) {
                     controlsShown = true
+                    firstShowing = false
                     touches++
                 }
                 problemsSeen = problems
             }
             FullScreenShare(
-                call, fullScreenSharer, participants, videos, onPick = { pickedScreen = it },
+                call, fullScreenSharer, participants, videos, screenView, onPick = { pickedScreen = it },
                 controlsShown = controlsShown,
                 onTap = { assisted ->
                     controlsShown = !controlsShown
                     heldOpen = assisted && controlsShown
+                    firstShowing = false
                 },
-                onTouch = { touches++ },
+                onTouch = {
+                    touches++
+                    firstShowing = false
+                },
                 top = {
                     Text(call.title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(line, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
@@ -555,7 +565,7 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
                     Spacer(Modifier.height(8.dp))
                     val s = sharer
                     if (s != null) {
-                        ScreenStage(call, s, participants, videos, onPick = { pickedScreen = it }, modifier = Modifier.weight(1f).fillMaxWidth())
+                        ScreenStage(call, s, participants, videos, screenView, onPick = { pickedScreen = it }, modifier = Modifier.weight(1f).fillMaxWidth())
                     } else {
                         PeopleGrid(call, participants, videos, Modifier.weight(1f).fillMaxWidth())
                     }
@@ -827,6 +837,9 @@ private const val NOTHING_ARRIVES_MS = 5_000L
 
 /** How long the controls over a full-window share stay up after they were shown or last touched. */
 private const val CONTROLS_SHOWN_MS = 4_000L
+
+/** The first showing of the controls over a full-window share. */
+private const val CONTROLS_FIRST_SHOWN_MS = 1_500L
 
 /** Answered, their media not offered yet: a desktop callee needs 3-4 s to publish (measured 2026-11-28). */
 private const val NOTHING_OFFERED_MS = 12_000L

@@ -15,6 +15,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
 import talq.core.TalqCore
 import talq.core.net.TalkJson
@@ -131,7 +132,7 @@ sealed interface PairPollResult {
 }
 
 /** One colleague in the ERP's answer, already made safe to show. */
-data class ShiftAnswer(val state: ShiftState, val label: String)
+data class ShiftAnswer(val state: ShiftState, val label: String, val breakSinceSec: Long = 0, val breakUntilSec: Long = 0)
 
 sealed interface ShiftStatusResult {
     /** Colleagues the ERP left out are simply not in [statuses]. */
@@ -141,6 +142,14 @@ sealed interface ShiftStatusResult {
     data object Rejected : ShiftStatusResult
 
     data class Failed(val reason: String) : ShiftStatusResult
+}
+
+/** An optional break time of the answer as unix seconds; 0 when missing or not a plain whole number (a string is not one). */
+private fun JsonObject.wireSeconds(key: String): Long {
+    val p = this[key] as? JsonPrimitive ?: return 0
+    if (p.isString) return 0
+    val d = p.doubleOrNull
+    return shiftTimeFromWire(d != null, d ?: 0.0)
 }
 
 /** An HTTP client for the ERP only: nothing of the Nextcloud account is in it, no redirect is followed. */
@@ -252,7 +261,9 @@ class ErpClient(private val http: HttpClient = newErpHttpClient()) {
         for (id in batch) {
             val o = statuses.obj(id) ?: continue
             val state = (o["state"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-            out[id] = ShiftAnswer(ShiftState.fromWire(state), sanitizeShiftLabel(o.str("label")))
+            val parsed = ShiftState.fromWire(state)
+            val (since, until) = shiftBreakTimesFor(parsed, o.wireSeconds("since"), o.wireSeconds("until"))
+            out[id] = ShiftAnswer(parsed, sanitizeShiftLabel(o.str("label")), since, until)
         }
         return ShiftStatusResult.Ok(out)
     }

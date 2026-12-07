@@ -37,7 +37,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
-import talq.app.Brand
+import talq.app.appDisplayName
 import talq.app.MainActivity
 import talq.app.R
 import talq.app.SessionState
@@ -230,7 +230,7 @@ class ChatShortcuts(context: Context) {
 
     /** What is left on the home screen of a conversation that is gone or not this phone's any more: nothing of it. */
     private fun blank(id: String): ShortcutInfoCompat {
-        val name = Brand.appName(appContext)
+        val name = appDisplayName(appContext)
         return ShortcutInfoCompat.Builder(appContext, id)
             .setShortLabel(name)
             .setIcon(IconCompat.createWithResource(appContext, R.mipmap.ic_launcher))

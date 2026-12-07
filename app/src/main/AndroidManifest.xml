@@ -77,6 +77,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Invite link: offers a code for approval on the organisation card. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="talq" android:host="organisation" />
+            </intent-filter>
             <!-- Recent conversations in the share sheet (share/ChatShortcuts.kt): where a tap on one goes. -->
             <meta-data
                 android:name="android.app.shortcuts"

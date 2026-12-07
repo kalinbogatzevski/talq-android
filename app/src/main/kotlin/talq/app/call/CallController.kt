@@ -117,7 +117,7 @@ class CallController(context: Context, private val container: AppContainer) {
     /** The nearest signaling node, when the server lists several (also read by Diagnostics). */
     val nodes = NearestHpb(appContext, scope)
 
-    /** The last call's steps with their times (Diagnostics' report, and a file for USB tests). */
+    /** The last three calls' steps with their times (Diagnostics' report, and files for USB tests). */
     val timeline = CallTimeline(appContext, scope)
     private val ringback = Ringback()
 

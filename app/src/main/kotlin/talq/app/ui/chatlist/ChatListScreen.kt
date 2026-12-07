@@ -7,7 +7,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.platform.LocalFocusManager
 import talq.app.shift.ErpLink
-import talq.app.Brand
 import talq.app.ui.call.CallInProgressBar
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -41,6 +40,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -191,11 +191,11 @@ fun ChatListScreen(
     // service decides by itself when to ask the ERP.
     val shiftService = LocalContext.current.appContainer.shift
     val shifts by shiftService.statuses.collectAsStateWithLifecycle()
-    // The branded build expects the phone to be paired with the ERP: say so while it is not.
+    // Organisation mode expects the phone to be paired with the ERP: say so while it is not.
     val erpLink by shiftService.link.collectAsStateWithLifecycle()
     val erpLinkKnown by shiftService.linkKnown.collectAsStateWithLifecycle()
     val pairReminder = rememberPairReminder()
-    // The branded build's own update offer (nothing in the generic build).
+    // Legacy update offer (disabled for store releases).
     val updates = LocalContext.current.appContainer.updates
     val update by updates.state.collectAsStateWithLifecycle()
     val updateDismissed by updates.dismissed.collectAsStateWithLifecycle()
@@ -334,9 +334,9 @@ fun ChatListScreen(
         }
     }
     val unpaired = erpLink is ErpLink.NotPaired || erpLink is ErpLink.Rejected
-    // The reminder is for an ERP the app was given (branded build, organisation), not one to type.
+    // The reminder is for an ERP the organisation supplied, not one to type.
     val organisation by container.organisation.state.collectAsStateWithLifecycle()
-    val erpGiven = Brand.isBranded || organisation?.erp != null
+    val erpGiven = organisation?.erp != null
     val pairShown = erpGiven && erpLinkKnown && unpaired && pairReminder.due && !searching
     // Under the header, one line at most: the connection (no network, or the server not answering;
     // the list's failed reloads say nothing else then), else "notifications are off". With no list
@@ -350,6 +350,18 @@ fun ChatListScreen(
     val savedLine = if (live) null else savedState(link, (check as? SessionState.Unreachable)?.error ?: load.error)
     val notifyNotices = LocalContext.current.appContainer.notifyNotices
     val noticeAccount = remember(session) { ComposerDrafts.accountOf(session) }
+    val push = container.pushRegistrar
+    val googleOffer by push.googleOffer.collectAsStateWithLifecycle()
+    val distributor = googleOffer?.distributor
+    if (session.checked && live && distributor != null) {
+        AlertDialog(
+            onDismissRequest = { push.dismissGoogleOffer() },
+            title = { Text("Push through Google Play services instead?") },
+            text = { Text("$distributor is not delivering notifications right now. Google Play services can deliver them instead.") },
+            confirmButton = { TextButton(onClick = { push.answerGoogleOffer(true) }) { Text("Yes") } },
+            dismissButton = { TextButton(onClick = { push.answerGoogleOffer(false) }) { Text("Keep $distributor") } },
+        )
+    }
     val notifyProblem = rememberNotifyProblem(LocalContext.current.appContainer.pushRegistrar, notifyNotices, noticeAccount)
     val notifyShown = notifyProblem != null && connection == null && live && !searching
     // Only an error the connection line does not already tell gets the row in the list.
@@ -709,7 +721,7 @@ internal fun sectionKey(section: FolderSection): String = when (section) {
 }
 
 /**
- * The branded build's "this phone is not paired with the ERP" notice: Pair opens Settings
+ * The organisation's "this phone is not paired with the ERP" notice: Pair opens Settings
  * (Shift status), Not now hides it for a week. Without pairing no shift light appears and
  * nothing else says why.
  */

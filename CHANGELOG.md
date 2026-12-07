@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.14.3
+
+- **Opening a chat takes you to its unread topic**: when the only new messages in a conversation are in its topics,
+  tapping it in the list opens the topic with the oldest of them. It stays where it was when General or the tab you
+  last used has something new, when that topic is muted, or when you came from a notification.
+- **Break times and out of office**: where your organisation's staff system provides them, a colleague's break shows
+  when it ends ("On break until 12:30"), and someone out of office shows a light-blue "OOO" with a dimmed picture.
+- **Push stays where you put it**: TalQ no longer moves your notifications to Google Play services by itself. If the
+  push app you chose stops working, it asks once whether to use Google instead.
+- **Calls**: a shared screen stays on screen when you turn the phone, the camera sends a full picture more often so
+  a frozen picture recovers sooner, and answering asks for the caller's sound and picture sooner.
+- **Diagnostics** keeps the last three calls and a longer log, so a problem reported after the next call is still
+  there.
+- **Chat background previews** in Settings show several drawings instead of one or two.
+
 ## 0.14.2
 
 - **New chat backgrounds**: Festive, Doodles, Nature and Shapes are new drawings, scattered at different sizes and

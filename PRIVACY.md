@@ -7,7 +7,8 @@ This text is about version 0.13.3.
 
 ## What stays on the phone
 
-What the app keeps is in its own storage, which other apps cannot read. Where it says
+What the app keeps is in its own storage, which other apps cannot read; the one exception is the
+steps of recent calls (see "Calls" below). Where it says
 **encrypted**, the app encrypts it itself, with keys held in the Android Keystore that never
 leave the phone; the rest is kept as it is.
 
@@ -43,7 +44,9 @@ leave the phone; the rest is kept as it is.
   starts two weeks later or more. Pictures and avatars the app has shown are cached too. "Save" puts a
   copy into your Pictures or Downloads folder (on Android 8 and 9, where you choose).
 - **Settings and small lists**: theme, sounds, sorting and the like, the push registration (its keys
-  encrypted by the push library), which conversations are marked sensitive, the notification level of conversations and topics, the tab last open in a conversation, your
+  encrypted by the push library), the push app in use and its name (also under your server's address
+  and login name) and, if you were asked about Google Play services and chose to keep your push app,
+  that answer (under the same), which conversations are marked sensitive, the notification level of conversations and topics, the tab last open in a conversation, your
   folders (their names, their order and, by room code, which conversations are in them), and for each
   one-to-one conversation a number made from the other person's name, by which a notification is told
   apart.
@@ -111,11 +114,16 @@ leave the phone; the rest is kept as it is.
 - **Push notifications**: your server sends them as Web Push, encrypted end to end
   (RFC 8291) with keys created on the phone, to the push service you use:
   - a UnifiedPush distributor app of your choice (for example ntfy) and its server, or
-  - in the standard build, if you keep that route, Google Play services (Firebase Cloud
+  - in the standard build, Google Play services (Firebase Cloud
     Messaging). TalQ registers with it directly: no Firebase library is in the app, and no
-    Google account information is used by TalQ. The standard build starts on this route where
-    Google Play services are there, also when a push app is installed (Settings lets you switch);
-    and if the push app you picked drops the app's subscription, it moves to this route by itself.
+    Google account information is used by TalQ. When an account is set up (at every sign-in, since
+    signing out forgets the route), the standard build uses another distributor if one is
+    installed, and Google Play services if none is. While you are signed in the app never moves
+    you to or from Google Play services by itself: if you receive push through it, you stay on it,
+    also when it stops working; if the push app you use goes missing or drops the subscription,
+    the app asks whether to use Google Play services instead. "Keep" is remembered for the account; closing the question
+    without an answer means it is asked again the next time. The notifications notice shows when
+    push is not working. You can change the route in Settings.
 
   The push service carries the encrypted message. It can see when a push arrives, how large it
   is, which server sent it to which phone, and a notification number and priority the server
@@ -127,13 +135,16 @@ leave the phone; the rest is kept as it is.
   camera are on and, while you talk, that you are speaking (worked out on the phone from your
   microphone's level; no sound is kept). Where a direct path is blocked they go through the TURN relay servers
   your Nextcloud names. To find a path, your phone's local and public internet addresses go to the call
-  backend and to those servers. If your Nextcloud names no STUN server, the app uses Nextcloud's public
-  one, `stun.nextcloud.com`, which then sees your phone's public internet address. Where your Nextcloud lists
+  backend and the STUN and TURN servers used for the call. If your Nextcloud names no STUN server,
+  the app uses Nextcloud's public one, `stun.nextcloud.com:443`, which then sees your phone's public
+  internet address. Where your Nextcloud lists
   more than one signaling server, the phone opens a few empty connections to each of them (once per network
   and half hour, sending nothing) to use the nearest; what it measured is kept in memory only. The
-  steps of the last call and their times (no names, no ids, no addresses but the signaling server's)
-  are kept in the app's own folder until the next call, for "Share report" and for a computer
-  connected by USB. The app keeps no recording and no call history of its own; where your server
+  steps of the last three calls and their times (no names, no ids, no addresses but the signaling server's)
+  are kept as text files until later calls replace them or you sign out, for "Share report" and for a computer
+  connected by USB. They are in the app's folder on the phone's shared storage (`Android/data/<app id>/files`):
+  a computer connected by USB can read them, and so can other apps allowed to read storage on Android 8
+  and 9 (on Android 10, those that still use its older storage access). The app keeps no recording or list of who called; where your server
   records calls only with consent, the app asks you before it joins one.
 - **Microphone and camera**: the microphone is used during a call you placed or answered, while the
   call's notification is showing, and while you record a voice message: from your touch on the
@@ -144,12 +155,16 @@ leave the phone; the rest is kept as it is.
   what a push announces and, on Honor and Huawei home screens, reloads the conversation list about
   twice an hour for the number on its icon. All of that is between the phone and your server.
 - **Diagnostics** (in Settings): only while that screen is open, the app tests your server, its
-  signaling servers and the STUN and TURN servers your Nextcloud names. "Share report" hands a text
-  file to the app you choose: the results; your server, its versions, and its signaling, STUN and TURN
-  hosts; your account name; the phone's maker, model and Android version, and the Google Play services
-  version; the network type, VPN, proxy and private DNS; battery and notification settings; when the
-  last push came; the name the ERP gave a paired phone; whether an organisation is set (with its random
-  id, never its code); and the app's recent log. Passwords, call credentials, the queries of addresses
+  signaling servers and the STUN and TURN servers your Nextcloud names (or, if it names no STUN
+  server, Nextcloud's public `stun.nextcloud.com:443`). "Share report" hands a text
+  file to the app you choose: the results; the app's version and build (standard or F-Droid); your
+  server, its versions, and its signaling, STUN and TURN hosts; your account name; the phone's maker,
+  model and Android version, the Google Play services version and whether Google signed it, and the
+  package name of an app TalQ runs inside, if any; the network type, VPN, metered or not, IPv6, the proxy's
+  address and private DNS; battery and notification settings; whether push works and the name of the
+  push app it goes through; when the last push came; the name the ERP gave a paired phone; whether an organisation is set (with its random
+  id, never its code); the last three call timelines; and up to 3,000 lines of this process's recent log.
+  Passwords, call credentials, the queries of addresses
   and anything shaped like an invite code are taken out of the log as well as a filter can; read the
   report before you share it.
 - **Shift status (optional)**: only if an ERP address is set. Pairing sends the ERP the phone's
@@ -170,12 +185,11 @@ leave the phone; the rest is kept as it is.
   under Security, Devices & sessions in your Nextcloud.
 - It deletes from the phone: the account, the saved conversation list and messages, messages and files
   not sent yet, drafts, downloaded files, cached pictures, the app's notifications, the push
-  registration with its keys, notification levels, remembered tabs, any ERP pairing, and the
+  registration with its keys, the push app in use and your answer about Google Play services (of
+  every account signed in before too), the time of the last push, the steps of recent calls, notification levels, remembered tabs, any ERP pairing, and the
   conversations in the share sheet and under the app's icon.
-- It stays on the phone: your organisation, if you set one up (see above); the push library's note of
-  your server's push key and the time of the last push; the last server address, and an ERP address you typed (with the server and
-  user name it was typed for), to fill them in again; settings that belong to the phone (theme, sounds, sorting, "Original" and the like, the way
-  push arrives); and your folders with their sync setting, which come back when you sign in to the same
+- It stays on the phone: your organisation, if you set one up (see above); the last server address, and an ERP address you typed (with the server and
+  user name it was typed for), to fill them in again; settings that belong to the phone (theme, sounds, sorting, "Original" and the like); and your folders with their sync setting, which come back when you sign in to the same
   account. The encryption keys stay in the Android Keystore, with nothing left for them to open.
 - It cannot take back: files you saved, or opened or shared with another app; a conversation you put
   on your home screen yourself (it loses its name and picture and is switched off); and what is on

@@ -218,7 +218,7 @@ class ReceivedFiles(
      * An app (APK). Android's installer silently refuses an install started by an app that does not
      * hold REQUEST_INSTALL_PACKAGES, and Google Play allows that permission only to app stores and
      * the like, so opening it from here showed nothing. Instead it goes into Downloads and the
-     * Downloads list opens: one tap there installs it (as with the branded build's updates). Below
+     * Downloads list opens: one tap there installs it (as with a downloaded APK). Below
      * Android 10 there is no permission-free Downloads, so the user saves it with the picker.
      */
     private suspend fun installFromDownloads(file: RichObject, local: File) {

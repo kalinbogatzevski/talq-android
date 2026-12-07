@@ -1,0 +1,1 @@
+0.14.3: Opening a chat takes you to its unread topic. Break times and out of office for colleagues. Push no longer moves to Google by itself; it asks first. Calls: a shared screen survives turning the phone, a frozen picture recovers sooner, and answering connects sooner.

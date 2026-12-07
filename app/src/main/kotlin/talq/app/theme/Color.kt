@@ -45,6 +45,13 @@ data class TalqColors(
     // Semantic
     val amber: Color,
     val online: Color,
+    /**
+     * Shift status "out of office": a light blue, apart from on shift (green), break (amber) and off shift (muted ink).
+     * Drawn as a mark AND as text (the status line), so it clears 4.5:1 as text on every ground of its theme: the
+     * three dark themes share one value (6.4:1 or better), Paper takes a deeper blue of the same hue (4.7:1 on its
+     * worst ground; no light blue reaches 4.5:1 on cream). Desktop's `PainterTheme::outOfOffice`, same values.
+     */
+    val outOfOffice: Color,
     val danger: Color,
     /**
      * The grey fill of a muted count (a muted chat, a topic on "never"), with [inkOn] on it (4.7:1 or
@@ -131,6 +138,7 @@ val VividColors = TalqColors(
     accentSoftInk = Color(0xFF21E3C8),
     amber = Color(0xFFFFB84A),
     online = Color(0xFF66DD76),
+    outOfOffice = Color(0xFF7CC8F2),
     danger = Color(0xFFFF9163),
     mutedFill = Color(0xFF746C60),
     mention = Color(0xFF14B8A6),
@@ -162,6 +170,7 @@ val EmberColors = TalqColors(
     accentSoftInk = Color(0xFF1AC2AF),
     amber = Color(0xFFF3A948),
     online = Color(0xFF5FCE72),
+    outOfOffice = Color(0xFF7CC8F2),
     danger = Color(0xFFEC8A64),
     mutedFill = Color(0xFF6E675E),
     mention = Color(0xFF14B8A6),
@@ -193,6 +202,7 @@ val WarmColors = TalqColors(
     accentSoftInk = Color(0xFF1ECDB6),
     amber = Color(0xFFF6AD3E),
     online = Color(0xFF61D36F),
+    outOfOffice = Color(0xFF7CC8F2),
     danger = Color(0xFFF08A62),
     mutedFill = Color(0xFF70695D),
     mention = Color(0xFF14B8A6),
@@ -224,6 +234,7 @@ val PaperColors = TalqColors(
     accentSoftInk = Color(0xFF0A574E),
     amber = Color(0xFF855615),
     online = Color(0xFF296D33),
+    outOfOffice = Color(0xFF17669A),
     danger = Color(0xFF9E462D),
     mutedFill = Color(0xFF9F988C),
     mention = Color(0xFF0C6A5F),

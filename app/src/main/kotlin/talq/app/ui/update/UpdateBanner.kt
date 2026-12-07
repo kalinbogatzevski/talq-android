@@ -29,7 +29,7 @@ fun showsUpdateBanner(state: UpdateState, dismissed: String?): Boolean =
 @Composable
 fun updateHowTo(): String = "Tap Update, then tap the finished download to install."
 
-/** The branded build's update offer at the top of the conversation list. */
+/** Legacy update offer at the top of the conversation list. */
 @Composable
 fun UpdateBanner(state: UpdateState, updates: AppUpdates) {
     if (state !is UpdateState.Available) return
