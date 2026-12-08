@@ -129,3 +129,18 @@ fun sanitizeShiftLabel(label: String?): String {
     }
     return out.toString()
 }
+
+private val SHIFT_PUNCH = Regex("""^(.*\S)\s+-\s+(in|out)\s+(\d{1,2}:\d{2})$""", RegexOption.IGNORE_CASE)
+
+/**
+ * The label kept from the ERP's answer: [sanitizeShiftLabel], except that a clock-in or clock-out the ERP adds as
+ * "- in 07:02" / "- out 16:05" (the fingerprint punch) becomes a part of its own, "On break · clocked in 07:02"
+ * (desktop's `ShiftStatusService::applyReply`). Matched on the label as sent: the cap applies to the words before it,
+ * never to the time.
+ */
+fun shiftLabelFromWire(raw: String?): String {
+    val m = raw?.let { SHIFT_PUNCH.matchEntire(it) } ?: return sanitizeShiftLabel(raw)
+    val (words, dir, time) = m.destructured
+    val what = if (dir.equals("in", ignoreCase = true)) "clocked in" else "clocked out"
+    return "${sanitizeShiftLabel(words)} \u00B7 $what $time"
+}

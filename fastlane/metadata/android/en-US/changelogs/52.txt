@@ -1,0 +1,1 @@
+0.15.2: A colleague's shift status reads plainly, such as "On break until 14:08 · clocked in 07:02".

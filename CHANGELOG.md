@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.2
+
+- **A colleague's shift status reads plainly**: "On break until 14:08 · clocked in 07:02". Before, it read
+  "On break - in 07:02 until 14:08".
+
 ## 0.15.1
 
 - **Reactions say so**: a notification that someone reacted to your message now reads "Reacted 👍 to: <your message>".

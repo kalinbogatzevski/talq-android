@@ -263,7 +263,7 @@ class ErpClient(private val http: HttpClient = newErpHttpClient()) {
             val state = (o["state"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             val parsed = ShiftState.fromWire(state)
             val (since, until) = shiftBreakTimesFor(parsed, o.wireSeconds("since"), o.wireSeconds("until"))
-            out[id] = ShiftAnswer(parsed, sanitizeShiftLabel(o.str("label")), since, until)
+            out[id] = ShiftAnswer(parsed, shiftLabelFromWire(o.str("label")), since, until)
         }
         return ShiftStatusResult.Ok(out)
     }

@@ -86,7 +86,9 @@ fun shiftColor(state: ShiftState, colors: TalqColors): Color? = when (state) {
  *
  * With [clockFor] a break whose end the ERP gave, and that is still ahead of [nowSec], reads
  * "On break until 12:30" ([clockFor] turns UTC seconds into the clock text); otherwise the words
- * alone, which is all an answer without a time ever gets.
+ * alone, which is all an answer without a time ever gets. The end time goes after the label's first
+ * part, details after a separator follow as their own part: "On break until 14:08 · clocked in 07:02"
+ * (desktop's `ShiftStatusService::withBreakEnd`).
  */
 fun shiftLabel(
     entry: ShiftEntry?,
@@ -102,8 +104,16 @@ fun shiftLabel(
     }
     if (entry == null || clockFor == null || words.isEmpty()) return words
     val until = entry.breakUntilToShow(nowSec)
-    return if (until > 0) "$words until ${clockFor(until)}" else words
+    if (until <= 0) return words
+    val withEnd = { head: String -> "$head until ${clockFor(until)}" }
+    val cut = SHIFT_DETAIL_SEPARATORS.mapNotNull { s -> words.indexOf(s).takeIf { it > 0 }?.let { it to s.length } }
+        .minByOrNull { it.first } ?: return withEnd(words)
+    val details = words.substring(cut.first + cut.second).trim()
+    val head = withEnd(words.substring(0, cut.first).trim())
+    return if (details.isEmpty()) head else "$head \u00B7 $details"
 }
+
+private val SHIFT_DETAIL_SEPARATORS = listOf(" - ", " \u00B7 ", " \u2013 ", " \u2014 ")
 
 /** A time in UTC seconds as the phone's clock shows it: local zone, its 12/24-hour setting (`clockPattern`). */
 private fun clockText(context: Context, seconds: Long): String =
