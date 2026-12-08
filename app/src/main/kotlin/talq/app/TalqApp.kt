@@ -49,6 +49,7 @@ import talq.app.data.NotifyNoticeStore
 import talq.app.data.RoomTabStore
 import talq.app.data.SavedListStore
 import talq.app.data.UnsentStore
+import talq.app.diag.DebugLogSender
 import talq.app.files.FileNotice
 import talq.app.files.ReceivedFiles
 import talq.app.files.RecordingState
@@ -164,6 +165,9 @@ class AppContainer(context: Context) {
 
     /** Organisation mode (0.11.0): an invite code's server, ERP address and look. Signing out keeps it. */
     val organisation = OrganisationController(appContext, scope)
+
+    /** "Send debug log" to the organisation's log receivers, and the hiding of the user's own log room (see [DebugLogSender]). */
+    val debugLog = DebugLogSender(appContext, organisation.state) { calls.timeline.calls() }
 
     /** What the conversation list is sorted by on this phone (see [ListSortStore]); not tied to an account. */
     val listSort = ListSortStore(appContext, scope)
@@ -405,6 +409,7 @@ class AppContainer(context: Context) {
         settingsSync.forgetSidecars()
         notifyLevels.clear()
         notifyNotices.clear()
+        debugLog.signedOut()
         roomTabs.clearAll()
         // Unsent text is the account's: never shown to whoever signs in next (as on desktop).
         drafts.clear()
@@ -773,6 +778,8 @@ class AppContainer(context: Context) {
         notifyLevels.account = account
         session.topicLevelListener = { token, levels -> notifyLevels.putTopics(account, token, levels) }
         uploads.opened(session)
+        // Before the first list: the user's own debug-log room is never shown.
+        debugLog.opened(session)
         // Before any screen has the session: what an earlier run left unsent is in its conversations.
         // The server has answered by now (an open session means that).
         val (keeper, kept) = unsent.open(ComposerDrafts.accountOf(session))

@@ -38,12 +38,20 @@ class BrandPayload(
      * never replace [server] as the account's identity. Empty when the file has none or its list broke a rule.
      */
     val entries: List<String> = emptyList(),
+    /**
+     * Who receives the users' debug logs (key `"logTo"`, see [orgLogTo]): Nextcloud user ids, in the file's order.
+     * Empty when the file has none or its list broke a rule: then no "Send debug log" anywhere.
+     */
+    val logTo: List<String> = emptyList(),
+    /** What the debug-log rooms' names start with (key `"logRoom"`, see [orgLogRoom]); null = [DEBUG_ROOM_DEFAULT]. */
+    val logRoom: String? = null,
 ) {
     fun copy(
         id: String = this.id, issued: Long = this.issued, name: String = this.name, welcome: String? = this.welcome,
         server: String = this.server, erp: String? = this.erp, accent: Int = this.accent, theme: String? = this.theme,
         logoPng: ByteArray = this.logoPng, entries: List<String> = this.entries,
-    ) = BrandPayload(id, issued, name, welcome, server, erp, accent, theme, logoPng, entries)
+        logTo: List<String> = this.logTo, logRoom: String? = this.logRoom,
+    ) = BrandPayload(id, issued, name, welcome, server, erp, accent, theme, logoPng, entries, logTo, logRoom)
 
     override fun toString(): String = "BrandPayload(id=$id, issued=$issued)"
 
@@ -62,9 +70,9 @@ private val ID = Regex("[a-z0-9]{8,32}")
 private val ACCENT = Regex("#[0-9A-Fa-f]{6}")
 
 /**
- * The keys v1 understands; a `crit` entry outside them refuses the file. "entries" is left out on purpose,
- * as TalQ for desktop leaves out its own optional keys: it must never be named in `crit`, or every older
- * app (which does not know it) would refuse the whole file.
+ * The keys v1 understands; a `crit` entry outside them refuses the file. "entries", "logTo" and "logRoom" are left out
+ * on purpose, as TalQ for desktop leaves out its own optional keys: none of them may ever be named in `crit`, or every
+ * older app (which does not know them) would refuse the whole file.
  */
 private val KNOWN_KEYS = setOf("v", "id", "issued", "name", "welcome", "server", "erp", "accent", "theme", "logo")
 
@@ -109,6 +117,9 @@ fun parseBrandPayload(bytes: ByteArray): BrandPayload? {
     // Optional and shared with TalQ for desktop: a list that breaks a rule is dropped whole and the rest of
     // the file still applies (the app then has no other way in, exactly as before the key existed).
     val entries = entriesOf(o["entries"], server)
+    // The same for the debug-log keys: a broken "logTo" is no receiver at all, a broken "logRoom" the default name.
+    val logTo = logToOf(o["logTo"])
+    val logRoom = (o["logRoom"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { orgLogRoom(it) }
     val accent = o.text("accent")?.takeIf { ACCENT.matches(it) }?.substring(1)?.toInt(16) ?: return null
     val theme = when (val t = o["theme"]) {
         null -> null
@@ -123,7 +134,16 @@ fun parseBrandPayload(bytes: ByteArray): BrandPayload? {
     } ?: return null
     val (w, h) = pngSize(logo) ?: return null
     if (w > LOGO_MAX_SIDE || h > LOGO_MAX_SIDE) return null
-    return BrandPayload(id, issued, name, welcome, server, erp, accent, theme, logo, entries)
+    return BrandPayload(id, issued, name, welcome, server, erp, accent, theme, logo, entries, logTo, logRoom)
+}
+
+/** The "logTo" value [e] as [orgLogTo] takes it, or an empty list when it is absent or breaks a rule. */
+private fun logToOf(e: JsonElement?): List<String> {
+    val list = e as? JsonArray ?: return emptyList()
+    if (list.isEmpty() || list.size > ORG_LOG_TO_MAX) return emptyList()
+    val texts = ArrayList<String>(list.size)
+    for (item in list) texts += (item as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return emptyList()
+    return orgLogTo(texts) ?: emptyList()
 }
 
 /** The "entries" value [e] as [orgEntries] takes it, or an empty list when it is absent or breaks a rule. */

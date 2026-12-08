@@ -465,9 +465,13 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         container.restoreIfUnreachable()
         when (payload) {
             is PushPayload.Activation -> container.scope.launch { activate(payload.token) }
+            // The user's own debug-log room is shown nowhere: nothing about it rings or shows (its level is "never" and its
+            // calls are off on the server already; a level changed elsewhere would still come).
             // A call rings like a phone call (CallRinger), in a group conversation too; a call
             // push the ringer cannot place stays an ordinary notification.
-            is PushPayload.Notify -> if (payload.isTalk && payload.objectType == "call") {
+            is PushPayload.Notify -> if (payload.isTalk && aboutHiddenRoom(payload)) {
+                Unit
+            } else if (payload.isTalk && payload.objectType == "call") {
                 if (loggingOut) return
                 container.scope.launch {
                     if (!container.ringer.ring(payload.nid, payload.objectId.substringBefore('/'), payload.subject)) {
@@ -492,6 +496,15 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
                 recountAfterRead()
             }
         }
+    }
+
+    /**
+     * [payload] is about the user's own debug-log room (its object id is the token, or `token/message`): the stored one,
+     * or one the open session's list hides (by name, owner and archive).
+     */
+    private fun aboutHiddenRoom(payload: PushPayload.Notify): Boolean {
+        val token = payload.objectId.substringBefore('/')
+        return container.debugLog.hidesToken(container.gate.account(), token) || container.session?.rooms?.hides(token) == true
     }
 
     private fun recountAfterRead() {

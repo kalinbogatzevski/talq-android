@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.4
+
+- **Send debug log**: when your organisation names someone to receive logs, Settings > Diagnostics has a "Send debug
+  log" button. The log goes into your own private conversation with them; TalQ does not show you that conversation.
+
 ## 0.15.3
 
 - **Your picture takes less room**: in Settings and in the status sheet, tap your picture to change or remove it. The

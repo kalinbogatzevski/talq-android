@@ -30,6 +30,7 @@ import talq.core.model.TalkCapabilities
 import talq.core.model.UserInfo
 import talq.core.net.EntryRoute
 import talq.core.net.newTalkHttpClient
+import talq.core.org.DebugRoomRule
 import kotlin.concurrent.Volatile
 import kotlin.time.TimeSource
 
@@ -519,7 +520,12 @@ class TalkSession private constructor(
 
 /** The conversation list. */
 class RoomsRepository internal constructor(private val session: TalkSession) {
+    /** Every conversation the server lists, as changed here: what [rooms] shows is this less what [hidden] hides. */
+    private val _all = MutableStateFlow<List<Room>>(emptyList())
     private val _rooms = MutableStateFlow<List<Room>>(emptyList())
+    /** The user's own debug-log room (see [DebugRoomRule]); null hides nothing. */
+    private val hidden = MutableStateFlow<DebugRoomRule?>(null)
+    private val _namedHidden = MutableStateFlow<String?>(null)
     private val _state = MutableStateFlow(LoadState())
     private var autoJob: Job? = null
     private var askedFollowedTopics = false
@@ -543,11 +549,56 @@ class RoomsRepository internal constructor(private val session: TalkSession) {
     /** What the user changed of a conversation here, not yet known to be in a reload's answer, oldest first. */
     private val changes = MutableStateFlow<List<OwnChange>>(emptyList())
 
-    /** All conversations, most recent activity first. */
+    /**
+     * All conversations, most recent activity first, but the user's own debug-log room ([hide]): THE source of every
+     * list, count, picker, badge and shortcut of the app, so that room is shown nowhere.
+     */
     val rooms: StateFlow<List<Room>> = _rooms.asStateFlow()
     val state: StateFlow<LoadState> = _state.asStateFlow()
 
+    /**
+     * Every conversation, the hidden one included, as the server listed it: only for finding the debug-log room
+     * (DebugLogRoom.kt). Nothing that shows or counts rooms may read this.
+     */
+    internal val all: StateFlow<List<Room>> = _all.asStateFlow()
+
+    /** A conversation as [rooms] has it: a hidden one is not found (so nothing, [RoomActions.wroteIn] included, acts on it). */
     fun room(token: String): Room? = _rooms.value.firstOrNull { it.token == token }
+
+    /** [token] is in the full list and [hide]'s rule hides it (a push about it shows nothing). */
+    fun hides(token: String): Boolean {
+        val rule = hidden.value ?: return false
+        return _all.value.any { it.token == token && rule.hides(it) }
+    }
+
+    /**
+     * The token of the room [hide]'s rule hides by name, owner and archive ([DebugRoomRule.namedHiddenRoom]), else
+     * null: for the app to keep when it has none stored, so a process a push started, with no list yet, drops it too.
+     */
+    val namedHidden: StateFlow<String?> = _namedHidden.asStateFlow()
+
+    /**
+     * What [rooms] leaves out from now on: the user's own debug-log room as [rule] tells it (null: nothing). The one
+     * place where it is hidden; set by the app before the session's first list and again whenever the rule changes.
+     */
+    fun hide(rule: DebugRoomRule?) {
+        hidden.value = rule
+        show()
+    }
+
+    /**
+     * [rooms] = [all] less what [hidden] hides. Written again until it matches what both hold after the write: two
+     * threads changing the list at once never leave an older list (or an older rule) shown.
+     */
+    private fun show() {
+        while (true) {
+            val all = _all.value
+            val rule = hidden.value
+            _rooms.value = if (rule == null || !rule.hidesOwnRoom) all else all.filterNot { rule.hides(it) }
+            _namedHidden.value = rule?.takeIf { it.hidesOwnRoom }?.namedHiddenRoom(all)?.token
+            if (_all.value === all && hidden.value === rule) return
+        }
+    }
 
     /** Reload from the server. Returns false (and sets [state].error) on failure. */
     suspend fun refresh(): Boolean {
@@ -569,7 +620,7 @@ class RoomsRepository internal constructor(private val session: TalkSession) {
                 // Echoes from before this reload was sent are in its answer; later ones are not.
                 echoes.update { all -> all.filterValues { it.at > sentAt } }
                 changes.update { all -> all.filter { it.at > sentAt } }
-                _rooms.update {
+                _all.update {
                     val newer = echoes.value
                     val own = changes.value
                     list.mapNotNull { room ->
@@ -577,6 +628,7 @@ class RoomsRepository internal constructor(private val session: TalkSession) {
                         own.fold<OwnChange, Room?>(read) { r, c -> if (r != null && r.token == c.token) c.change(r) else r }
                     }
                 }
+                show()
                 // An error from a reload sent after this one is newer than this success: kept.
                 _state.update { if (sentAt > errorFrom) LoadState(loaded = true) else it.copy(loaded = true, loading = false) }
                 true
@@ -656,7 +708,8 @@ class RoomsRepository internal constructor(private val session: TalkSession) {
             }
             all + (token to echo)
         }
-        _rooms.update { list -> list.map { if (it.token == token) it.withRead(lastReadMessage, left) else it } }
+        _all.update { list -> list.map { if (it.token == token) it.withRead(lastReadMessage, left) else it } }
+        show()
     }
 
     /**
@@ -667,7 +720,8 @@ class RoomsRepository internal constructor(private val session: TalkSession) {
     internal fun applyMarker(token: String, marker: Long, left: ReadLeft, exactUpTo: Long) {
         val echo = ReadEcho(marker, clock.updateAndGet { it + 1 }, left, exactUpTo)
         echoes.update { it + (token to echo) }
-        _rooms.update { list -> list.map { if (it.token == token) it.withEcho(echo) else it } }
+        _all.update { list -> list.map { if (it.token == token) it.withEcho(echo) else it } }
+        show()
     }
 
     /**
@@ -677,7 +731,8 @@ class RoomsRepository internal constructor(private val session: TalkSession) {
     internal fun applyOwn(token: String, change: (Room) -> Room?) {
         val own = OwnChange(token, clock.updateAndGet { it + 1 }, change)
         changes.update { it + own }
-        _rooms.update { list -> list.mapNotNull { if (it.token == token) change(it) else it } }
+        _all.update { list -> list.mapNotNull { if (it.token == token) change(it) else it } }
+        show()
     }
 
     private fun Room.withEcho(echo: ReadEcho): Room = when {

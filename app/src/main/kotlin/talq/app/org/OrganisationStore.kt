@@ -5,10 +5,13 @@ import android.util.Base64
 import talq.app.data.KeystoreSeal
 import talq.core.org.AddressChange
 import talq.core.org.BrandPayload
+import talq.core.org.DEBUG_ROOM_DEFAULT
 import talq.core.org.Derived
 import talq.core.org.acceptedEntries
 import talq.core.org.entriesAwaitingTap
 import talq.core.org.orgEntries
+import talq.core.org.orgLogRoom
+import talq.core.org.orgLogTo
 import java.io.File
 
 /** An organisation the phone is set up for: what the screens and the shift service read. */
@@ -33,6 +36,10 @@ data class Organisation(
      * never used before that tap (rule 2).
      */
     val entriesToAccept: List<String> = emptyList(),
+    /** Who receives the users' debug logs (key "logTo"); empty: no "Send debug log". */
+    val logTo: List<String> = emptyList(),
+    /** What the debug-log rooms' names start with (key "logRoom", else the default). */
+    val logRoom: String = DEBUG_ROOM_DEFAULT,
 )
 
 /**
@@ -47,6 +54,8 @@ data class Organisation(
  * - The ways in (brand key "entries"): the applied file's list, and the record of the ones the person took
  *   with a tap that showed them (rule 1). A door is used only while both name it. No record (a brand stored
  *   by a build that did not know the key): none is used until a tap.
+ * - The debug-log receivers and room-name start (brand keys "logTo", "logRoom"), as the applied file has them. Not
+ *   there (a brand stored by a build that did not know the keys): read from the stored file at start.
  * Signing out keeps all of it; "Use without an organisation" removes all of it.
  */
 internal class OrganisationStore(context: Context) {
@@ -74,7 +83,22 @@ internal class OrganisationStore(context: Context) {
             issued = prefs.getLong(K_ISSUED, 0),
             entries = acceptedEntries(fileEntries(), record()),
             entriesToAccept = entriesAwaitingTap(fileEntries(), record()),
+            logTo = logTo(),
+            logRoom = prefs.getString(K_LOG_ROOM, null)?.let { orgLogRoom(it) } ?: DEBUG_ROOM_DEFAULT,
         )
+    }
+
+    /** The stored receivers, checked again by the brand file's rule: all of them, or none. */
+    private fun logTo(): List<String> =
+        prefs.getString(K_LOG_TO, null)?.takeIf { it.isNotEmpty() }?.let { orgLogTo(it.split('\n')) }.orEmpty()
+
+    /** False for a brand stored by a build that did not keep the file's debug-log keys. */
+    fun knowsLog(): Boolean = prefs.contains(K_LOG_TO)
+
+    /** The applied file's debug-log keys, read from the stored file by a newer build (see [knowsLog]). */
+    fun setLog(logTo: List<String>, logRoom: String?) {
+        // Written even when empty: "" is no receiver, a missing key a file not read yet.
+        prefs.edit().putString(K_LOG_TO, logTo.joinToString("\n")).putString(K_LOG_ROOM, logRoom).commit()
     }
 
     /** The record: the ways in the person took (rule 1). Never the file's own list. */
@@ -138,6 +162,8 @@ internal class OrganisationStore(context: Context) {
             // One string each, in the file's order (the order is the preference among them).
             .putString(K_FILE_ENTRIES, payload.entries.joinToString("\n"))
             .putString(K_ENTRIES, acceptedEntries(payload.entries, record).joinToString("\n").ifEmpty { null })
+            .putString(K_LOG_TO, payload.logTo.joinToString("\n"))
+            .putString(K_LOG_ROOM, payload.logRoom)
             .putInt(K_ACCENT, payload.accent)
             .putString(K_THEME, payload.theme)
             .putLong(K_ISSUED, payload.issued)
@@ -210,5 +236,8 @@ internal class OrganisationStore(context: Context) {
         /** The record (rule 1). */
         const val K_ENTRIES = "entries"
         const val K_FILE_ENTRIES = "fileEntries"
+        /** The debug-log receivers, one per line ("" = none); [K_LOG_ROOM] absent = the default name. */
+        const val K_LOG_TO = "logTo"
+        const val K_LOG_ROOM = "logRoom"
     }
 }

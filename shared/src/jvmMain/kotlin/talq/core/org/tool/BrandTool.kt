@@ -14,7 +14,10 @@ import talq.core.org.BrandPayload
 import talq.core.org.CodeInput
 import talq.core.org.DESKTOP_HPB_MAX
 import talq.core.org.DesktopKeys
+import talq.core.org.LOG_ROOM_MAX
+import talq.core.org.LOG_USER_ID_MAX
 import talq.core.org.ORG_ENTRIES_MAX
+import talq.core.org.ORG_LOG_TO_MAX
 import talq.core.org.Opened
 import talq.core.org.THEME_GROUNDS
 import talq.core.org.TRUSTED_BRAND_KEYS
@@ -31,6 +34,8 @@ import talq.core.org.newInviteSymbols
 import talq.core.org.openBrandFile
 import talq.core.org.orgEntries
 import talq.core.org.orgErp
+import talq.core.org.orgLogRoom
+import talq.core.org.orgLogTo
 import talq.core.org.parseBrandPayload
 import talq.core.org.parseInviteCode
 import talq.core.org.strongRandom
@@ -61,9 +66,12 @@ import kotlin.system.exitProcess
  *   shared\build\brandtool\brandtool.cmd publish-dir <talq-brands checkout>
  *   (any command: --home <folder> instead of %USERPROFILE%\.talq-android)
  *
- * brand.json: {"name", "welcome"?, "server", "erp"?, "entries"?, "accent": "#RRGGBB", "theme"?, "cti"?, "hpb"?, "updates"?}.
+ * brand.json: {"name", "welcome"?, "server", "erp"?, "entries"?, "logTo"?, "logRoom"?, "accent": "#RRGGBB", "theme"?, "cti"?,
+ * "hpb"?, "updates"?}.
  * "entries" is read by both apps: other ways in to the same server (at most 8 https addresses, see
- * [orgEntries]); a phone takes an added one only after a tap. The last three are read by TalQ for desktop
+ * [orgEntries]); a phone takes an added one only after a tap. "logTo" and "logRoom" are read by both apps too: who
+ * receives the users' debug logs (1 to 4 Nextcloud user ids, see [orgLogTo]; none = no "Send debug log") and what
+ * their rooms' names start with (like "name", see [orgLogRoom]; none = "TalQ Debug"). The last three are read by TalQ for desktop
  * only (the app ignores them): "cti" and "updates" one https address each, "hpb" a list of at most 16.
  * The tool gives a brand a random id at its first issue (written beside it as brand.id).
  */
@@ -282,6 +290,8 @@ internal object BrandOps {
             erp = text("erp"), accent = accent, theme = text("theme"),
             logoPng = prepareLogo(dir.resolve("logo.png")),
             entries = brandEntries(o, server),
+            logTo = brandLogTo(o),
+            logRoom = brandLogRoom(o),
         )
         // The app's own rules decide: a brand the phone would refuse is never written.
         val parsed = checkNotNull(parseBrandPayload(encodePayload(payload, desktop))) {
@@ -290,6 +300,9 @@ internal object BrandOps {
         }
         // The app drops a broken "entries" list without a word, so the tool must never write one.
         check(parsed.entries == payload.entries) { "brand.json \"entries\" is not kept by the app's rules ($ENTRIES_RULES)" }
+        // The same for the debug-log keys: a list or a name the app would drop must never be written.
+        check(parsed.logTo == payload.logTo) { "brand.json \"logTo\" is not kept by the app's rules ($LOG_TO_RULES)" }
+        check(parsed.logRoom == payload.logRoom) { "brand.json \"logRoom\" is not kept by the app's rules ($LOG_ROOM_RULES)" }
         check(singleScript(payload.name)) { "the name mixes writing systems (for example Latin and Cyrillic letters)" }
         refuseLookAlikes(home, payload)
         return BrandContent(payload, desktop)
@@ -343,6 +356,35 @@ internal object BrandOps {
 
     private val ENTRIES_RULES = "at most $ORG_ENTRIES_MAX addresses by the server rules, each with the server's own " +
         "path, each host and port different from the server's and from each other's"
+
+    /**
+     * brand.json's "logTo", checked by the app's own rule ([orgLogTo]): the app drops a list that breaks it, so one let
+     * through here would leave the organisation without a log receiver unnoticed. A key that is there must be right (a
+     * wrong type is refused, not skipped); an empty list is the same as none. Messages name the key, never the value.
+     */
+    private fun brandLogTo(o: JsonObject): List<String> {
+        val e = o["logTo"] ?: return emptyList()
+        val list = e as? JsonArray ?: error("brand.json \"logTo\" must be a list of Nextcloud user ids")
+        if (list.isEmpty()) return emptyList()
+        check(list.size <= ORG_LOG_TO_MAX) { "brand.json \"logTo\" has ${list.size} user ids; at most $ORG_LOG_TO_MAX" }
+        val ids = list.mapIndexed { i, item ->
+            (item as? JsonPrimitive)?.takeIf { it.isString }?.content
+                ?: error("brand.json \"logTo\" entry ${i + 1} must be a text value (a Nextcloud user id)")
+        }
+        return orgLogTo(ids) ?: error("brand.json \"logTo\" breaks a rule ($LOG_TO_RULES)")
+    }
+
+    /** brand.json's "logRoom", checked by the app's own rule ([orgLogRoom]); absent = the default name. */
+    private fun brandLogRoom(o: JsonObject): String? {
+        val e = o["logRoom"] ?: return null
+        val text = (e as? JsonPrimitive)?.takeIf { it.isString }?.content ?: error("brand.json \"logRoom\" must be a text value")
+        return orgLogRoom(text) ?: error("brand.json \"logRoom\" breaks a rule ($LOG_ROOM_RULES)")
+    }
+
+    private val LOG_TO_RULES = "1 to $ORG_LOG_TO_MAX user ids, each 1 to $LOG_USER_ID_MAX characters of ASCII letters, digits, " +
+        "space, _ . @ ' -, no space at either end, no two the same"
+
+    private val LOG_ROOM_RULES = "plain single-line text, at most $LOG_ROOM_MAX characters, not blank"
 
     private const val ADDRESS_RULES = "https, a lowercase ASCII host with a dot, not an IP, xn--, localhost or .local, " +
         "an optional port, printable ASCII, no user part or trailing slash"

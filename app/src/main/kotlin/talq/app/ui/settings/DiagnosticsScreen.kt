@@ -31,6 +31,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -49,11 +50,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Job
@@ -66,6 +70,7 @@ import talq.app.diag.DiagReport
 import talq.app.diag.Diagnostics
 import talq.app.diag.Health
 import talq.app.net.EntryOverrideStore
+import talq.app.push.NotificationGate
 import talq.app.theme.TalqTheme
 import talq.core.net.EntryOverrideInput
 import talq.core.net.readEntryOverride
@@ -112,6 +117,12 @@ fun DiagnosticsScreen(
     val scope = rememberCoroutineScope()
     var sharing by remember { mutableStateOf(false) }
     LaunchedEffect(vm) { if (vm.checks.isEmpty()) vm.run(session) }
+    // "Send debug log": only for an account of an organisation that names a log receiver; nothing otherwise.
+    val debugLog = context.appContainer.debugLog
+    val organisation by context.appContainer.organisation.state.collectAsStateWithLifecycle()
+    val logLine by debugLog.line.collectAsStateWithLifecycle()
+    val logSession = session?.takeIf { debugLog.offered(it, organisation) }
+    val ownLine = logSession?.let { s -> logLine?.takeIf { it.account == NotificationGate.accountKey(s) } }
 
     Scaffold(
         topBar = {
@@ -167,6 +178,21 @@ fun DiagnosticsScreen(
                             }
                         },
                     ) { Text("Share report") }
+                    if (logSession != null) {
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            enabled = ownLine?.sending != true,
+                            onClick = { debugLog.send(logSession, vm.checks) },
+                        ) { Text("Send debug log") }
+                        // Always there, so TalkBack reads each new outcome; empty until there is one.
+                        Text(
+                            ownLine?.text.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (ownLine?.failed == true) colors.danger else colors.textSecondary,
+                            maxLines = 2,
+                            modifier = Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
                 }
             }
             // Debug builds only (spec 5.14): never in what a release build shows.

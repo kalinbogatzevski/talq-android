@@ -1,0 +1,1 @@
+0.15.4: "Send debug log" in Settings > Diagnostics, when your organisation names someone to receive logs.

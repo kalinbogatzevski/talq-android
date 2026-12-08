@@ -91,8 +91,13 @@ class OrganisationController(context: Context, private val scope: CoroutineScope
                 val keys = store.keys() ?: return@withContext Verdict.Drop
                 val envelope = store.envelope() ?: return@withContext Verdict.Drop
                 val opened = verifyEnvelope(envelope, keys.fileId) as? Opened.Ok ?: return@withContext Verdict.Drop
+                if (generation != started) return@withContext Verdict.Keep
+                // Stored by a build that did not keep the file's debug-log keys (an upgrade): read them from the stored
+                // file now. A refresh would not bring them: the same file again changes nothing.
+                val log = !store.knowsLog()
+                if (log) store.setLog(opened.payload.logTo, opened.payload.logRoom)
                 // A file without ways in (every organisation before "entries") has nothing to read: nothing is written.
-                if (generation != started || store.knowsFileEntries() || opened.payload.entries.isEmpty()) return@withContext Verdict.Keep
+                if (store.knowsFileEntries() || opened.payload.entries.isEmpty()) return@withContext if (log) Verdict.Read else Verdict.Keep
                 // Stored by a build that did not keep the file's list of ways in (an upgrade): read it from the stored
                 // file now, so its doors are offered (rule 2). Such a build left no record, so none is used before a tap
                 // (rule 1); a held newer file's removals apply here too (rule 3).
