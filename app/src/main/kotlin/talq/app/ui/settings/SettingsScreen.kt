@@ -195,7 +195,7 @@ fun SettingsScreen(
             // The account's address stays the one shown. Only while its requests go through another way in (an
             // organisation's door, spec 5.12), a second muted line names it; nothing on home, nothing without doors.
             val entry = session.client.route?.state?.collectAsStateWithLifecycle()?.value
-            val through = entry?.let { s -> s.active.takeIf { it > 0 }?.let { "Connected through " + s.points.logHost(it) } }
+            val through = entry?.let { s -> s.active.takeIf { it > 0 }?.let { "via " + s.points.logHost(it) } }
             SettingRow("Server", session.client.serverUrl.removePrefix("https://"), detail = through)
             // Ways in the organisation's file lists that this account does not use yet (spec 5.15, rule 2): one quiet
             // line each, with Use; nothing anywhere else. Only on the organisation's own server, where a door is used.
@@ -830,7 +830,7 @@ private fun EntryOfferRow(door: String, onUse: () -> Unit) {
     ) {
         Text(
             buildAnnotatedString {
-                append("Your organisation added another way in: ")
+                append("Another way in: ")
                 append(hostLine(door))
             },
             style = MaterialTheme.typography.bodySmall,

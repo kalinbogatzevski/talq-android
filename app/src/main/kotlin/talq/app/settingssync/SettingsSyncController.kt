@@ -805,15 +805,7 @@ const val SIGN_IN_REFUSED_TEXT = "Not turned on: Nextcloud no longer accepts the
 
 /** The text beside "Keep my settings in sync" (the phone has no "Count muted chats" setting, so it is not named). */
 const val SETTINGS_SYNC_DESCRIPTION =
-    "Use the same theme, chat background, list order and filter, the sound for direct messages and mentions, and the " +
-        "ringtone on every device where " +
-        "you turn this on, for this account. They are saved in one small hidden file, .talq-settings.json, in your own " +
-        "Nextcloud Files, and nothing else. While this is off, none of them leave this device. Turning it on takes the " +
-        "settings already in that file, if there is one; if not, the file starts with this device's. A setting this " +
-        "device cannot use, such as a computer's TalQ ringtone, stays in the file and is not changed here. A sound " +
-        "picked from this phone's own sounds is not copied to your other devices; a sound chosen on another device " +
-        "replaces it here. The sound for group and other messages and a chat's own settings stay on this device. " +
-        "Turning it off stops syncing and leaves the file in place."
+    "Theme, chat background, list order and filter, message sound and ringtone, on all your devices."
 
 /** The line under the switch while it is on. Off is empty. */
 fun settingsSyncStatusLine(s: SettingsSyncStatus, appName: String, nowMs: Long): String = when (s.state) {

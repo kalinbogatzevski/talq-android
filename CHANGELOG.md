@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.1
+
+- **Reactions say so**: a notification that someone reacted to your message now reads "Reacted 👍 to: <your message>".
+  Before, it showed your own message under their name, as if they had written it.
+- **The Unread button lights up** while any conversation has unread messages.
+- **Shorter texts in Settings**: Sync, Sounds and Server say less. The server line shows "via <host>" while TalQ goes
+  through another entry point.
+
 ## 0.15.0
 
 - **Several ways in**: when your organisation's own server cannot be reached from the network you are on, TalQ goes on

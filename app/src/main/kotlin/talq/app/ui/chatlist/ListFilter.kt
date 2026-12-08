@@ -93,7 +93,7 @@ internal fun listShows(session: TalkSession, filter: RoomFilter, token: String):
  * and picking another view in the menu turns it off. No number: the rows show theirs.
  */
 @Composable
-internal fun UnreadButton(on: Boolean, onClick: () -> Unit) {
+internal fun UnreadButton(on: Boolean, lit: Boolean, onClick: () -> Unit) {
     val colors = TalqTheme.colors
     // The colour is not the only sign: the icon is filled while on, and a screen reader hears on or off.
     IconButton(
@@ -105,7 +105,8 @@ internal fun UnreadButton(on: Boolean, onClick: () -> Unit) {
             // One fixed name with the state beside it ("Unread only, On"), as desktop's accessible name: an
             // action name read with "On" sounded like "Show all" was the thing switched on.
             contentDescription = "Unread only",
-            tint = if (on) colors.accentText else colors.textSecondary,
+            // Lit: something is unread anywhere.
+            tint = if (on || lit) colors.accentText else colors.textSecondary,
         )
     }
 }

@@ -195,14 +195,6 @@ private fun EntryOverrideEditor(accountServer: String?) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("TEST OVERRIDE (DEBUG BUILD)", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
         Text(
-            "Other ways in to this account's server, used in place of the organisation's, and optionally one to pin " +
-                "(the app then never switches by itself). Each: https://, a host name or address (a port if needed) and " +
-                "the server's own path, at most 8; none typed with a pin set means the server alone. Used from the next " +
-                "start of the app; the log says what was used.",
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.textSecondary,
-        )
-        Text(
             "In use now: " + (inUse?.let { o ->
                 (o.entries.ifEmpty { listOf("the server alone") }).joinToString(", ") +
                     (o.pin?.let { ", pinned to $it" } ?: "")
@@ -244,10 +236,10 @@ private fun EntryOverrideEditor(accountServer: String?) {
                                 val override = input.override
                                 EntryOverrideStore.save(context, override)
                                 note = when {
-                                    override == null -> "Cleared. Takes effect at the next start."
+                                    override == null -> "Cleared. Next start."
                                     // Whether the list holds the pin is known only at start (the organisation's ways in count too).
-                                    override?.pin != null -> "Saved. Takes effect at the next start; a pin the list does not hold is left out (see the log)."
-                                    else -> "Saved. Takes effect at the next start."
+                                    override?.pin != null -> "Saved. Next start."
+                                    else -> "Saved. Next start."
                                 }
                             }
                         }
@@ -259,12 +251,12 @@ private fun EntryOverrideEditor(accountServer: String?) {
                     EntryOverrideStore.save(context, null)
                     entries = ""
                     pin = ""
-                    note = "Cleared. Takes effect at the next start."
+                    note = "Cleared. Next start."
                 },
             ) { Text("Clear") }
         }
         if (accountServer == null) {
-            Text("Sign in first: the override is kept for one server.", style = MaterialTheme.typography.bodySmall, color = colors.amber)
+            Text("Sign in first.", style = MaterialTheme.typography.bodySmall, color = colors.amber)
         }
         note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.amber) }
     }

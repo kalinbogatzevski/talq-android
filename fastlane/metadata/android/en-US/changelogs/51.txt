@@ -1,0 +1,1 @@
+0.15.1: A notification about a reaction to your message now says it is a reaction, instead of showing your message under the other person's name. The Unread button lights up while any conversation has unread messages. Shorter texts in Settings.

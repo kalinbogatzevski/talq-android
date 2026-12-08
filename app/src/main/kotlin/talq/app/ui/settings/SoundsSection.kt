@@ -33,7 +33,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import talq.app.appContainer
-import talq.app.push.TalqNotifications
 import talq.app.sound.Sound
 import talq.app.sound.SoundPreview
 import talq.app.sound.SoundStore
@@ -66,15 +65,6 @@ fun SoundsSection() {
     SoundRow(SoundFor.Direct.title, store.labelOf(message, ring = false)) { picking = SoundFor.Direct }
     SoundRow(SoundFor.Group.title, group?.let { store.labelOf(it, ring = false) } ?: SAME_AS_DIRECT) { picking = SoundFor.Group }
     SoundRow(SoundFor.Ring.title, store.labelOf(ring, ring = true)) { picking = SoundFor.Ring }
-    // Android 11 and later keep settings per conversation (the conversation menu's "Chat sound").
-    if (TalqNotifications.chatSoundAvailable) {
-        Text(
-            "A chat can have a sound of its own: touch and hold it in the list, then Chat sound.",
-            style = MaterialTheme.typography.bodySmall,
-            color = TalqTheme.colors.textMuted,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-    }
     picking?.let { target ->
         // Read once when the picker opens: whether chats lose settings of their own is a look at Android's channels.
         val chatsLose = remember(target) {
@@ -108,13 +98,9 @@ fun SoundsSection() {
  * Group sound follows already, changes nothing, and the line must not say a chat loses anything then.
  */
 private fun pickNote(target: SoundFor, store: SoundStore, chatsLose: Boolean): String {
-    if (target == SoundFor.Ring) return "A new sound resets this notification's Android settings."
-    val resets = when {
-        target == SoundFor.Group -> "A new sound resets the Android settings of Group and other messages."
-        store.groupFollows -> "A new sound resets both message alerts' Android settings."
-        else -> "A new sound resets the Android settings of Direct messages and mentions."
-    }
-    return if (chatsLose) "$resets Chats you gave their own settings lose them." else resets
+    val resets = if (target == SoundFor.Direct && store.groupFollows) "Resets both message alerts' Android settings."
+    else "Resets this alert's Android settings."
+    return if (chatsLose) "$resets Chats lose their own settings." else resets
 }
 
 @Composable

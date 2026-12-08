@@ -242,6 +242,10 @@ fun ChatListScreen(
     val sorted = remember(listing, live) { if (live) listing.main else listing.main.map { it.withoutUnread() } }
     val archived = remember(listing, live) { if (live) listing.archived else listing.archived.map { it.withoutUnread() } }
     val mutedShown = if (live) mutedOf else emptyMap()
+    // The Unread button is lit while any chat (not archived) has a coloured number or an "@".
+    val anyUnread = live && counted.any {
+        !it.isArchived && (it.unreadMention || roomFolderMember(it, countMuted = false, mutedPart = mutedOf[it.token] ?: 0).unread > 0)
+    }
     var showArchived by rememberSaveable { mutableStateOf(false) }
     // What is shown anew starts at its top, like a search.
     val show: (RoomFilter) -> Unit = {
@@ -481,6 +485,7 @@ fun ChatListScreen(
                     ChatSearchField(query = query, onQueryChange = { query = it }, modifier = Modifier.weight(1f))
                     UnreadButton(
                         on = filter == RoomFilter.Unread,
+                        lit = anyUnread,
                         onClick = {
                             listSort.toggleUnread()
                             listState.requestScrollToItem(0)

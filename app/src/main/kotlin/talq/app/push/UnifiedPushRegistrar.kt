@@ -826,8 +826,15 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         // bubble would, unstyled, from the version with placeholders, so a name with "_" or "*"
         // in it (a file, a person) is not read as markdown. Other notifications are plain already.
         val rich = detail?.messageRich.orEmpty()
-        val body = if (aboutChat && rich.isNotEmpty()) plainPreview(rich, detail?.messageRichParameters.orEmpty(), oneLine = false)
+        val quoted = if (aboutChat && rich.isNotEmpty()) plainPreview(rich, detail?.messageRichParameters.orEmpty(), oneLine = false)
         else detail?.message.orEmpty()
+        // A reaction's message is the user's OWN message: under the reactor's name it read as if they had written it.
+        val reaction = subjectObjects["reaction"]?.name.orEmpty()
+        val body = when {
+            "reaction" !in subjectObjects -> quoted
+            reaction.isNotEmpty() && quoted.isNotEmpty() -> "Reacted $reaction to: $quoted"
+            else -> "" // the server's line says it whole
+        }
         val topicTitle =
             if (threadId > 0 && token.isNotEmpty() && !sensitive) session?.topics(token)?.topic(threadId)?.thread?.title.orEmpty() else ""
 
