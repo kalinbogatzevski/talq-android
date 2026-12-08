@@ -145,8 +145,8 @@ fun OwnStatusReadout(ui: OwnStatusUi, modifier: Modifier = Modifier) {
  * with "Clear after", "Clear message" and Save. Patterned on TalQ for desktop's StatusPopover, but
  * nothing is sent until Save (or "Clear message", which saves with the message emptied); only
  * what changed is sent. The sheet closes once the server has taken it; a refusal is shown under
- * the field and the sheet stays. Above the status: the own picture with "Change picture" and
- * "Remove picture" ([OwnPictureActions]), which act at once and leave the sheet open.
+ * the field and the sheet stays. Above the status: the own picture, a tap on it offers "Change picture"
+ * and "Remove picture" ([OwnPictureAvatar] with editable), which act at once and leave the sheet open.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -198,7 +198,7 @@ fun OwnStatusSheet(controller: OwnStatusController, session: TalkSession, onDism
                 Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                OwnPictureAvatar(session, ownPicture, 56.dp)
+                OwnPictureAvatar(session, ownPicture, 56.dp, editable = true)
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -209,7 +209,7 @@ fun OwnStatusSheet(controller: OwnStatusController, session: TalkSession, onDism
                         // In line with the buttons' words under it.
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
-                    OwnPictureActions(ownPicture)
+                    OwnPictureOutcome(ownPicture, Modifier.padding(horizontal = 12.dp))
                 }
             }
             HorizontalDivider(Modifier.padding(vertical = 6.dp), color = colors.divider)

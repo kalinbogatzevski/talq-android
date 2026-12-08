@@ -5,16 +5,21 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -71,81 +78,79 @@ fun rememberOwnPicturePicker(container: AppContainer): OwnPicturePicker {
     }
 }
 
-/** The own picture at [size]; while a change or removal runs, a ring turns over it. */
+/**
+ * The own picture at [size]; while a change or removal runs, a ring turns over it.
+ *
+ * With [editable], where the server allows it, the picture itself is the control (a small pencil says so): a tap opens
+ * "Change picture" (the system photo picker) and "Remove picture" (after a short question; offered unless the picture
+ * is known to be the server's own). Both act at once; [OwnPictureOutcome] says how it went. Two buttons of their own
+ * took a whole row under the name.
+ */
 @Composable
-fun OwnPictureAvatar(session: TalkSession, controller: OwnPictureController, size: Dp, modifier: Modifier = Modifier) {
+fun OwnPictureAvatar(
+    session: TalkSession,
+    controller: OwnPictureController,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    editable: Boolean = false,
+) {
     val ui by controller.ui.collectAsStateWithLifecycle()
-    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+    val picker = LocalOwnPicturePicker.current
+    var menu by remember { mutableStateOf(false) }
+    var confirmRemove by rememberSaveable { mutableStateOf(false) }
+    if (editable) {
+        DisposableEffect(controller) {
+            controller.watching(true)
+            onDispose { controller.watching(false) }
+        }
+    }
+    val canEdit = editable && ui.available
+    val idle = ui.work == null
+    Box(
+        modifier
+            .size(size)
+            .clip(CircleShape)
+            .then(
+                if (canEdit) {
+                    Modifier
+                        .clickable(enabled = idle, onClickLabel = "Change or remove picture", role = Role.Button) { menu = true }
+                        .semantics { contentDescription = "Your picture" }
+                } else {
+                    Modifier
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
         Avatar(
             url = session.client.userAvatarUrl(session.user.userId, 128, !TalqTheme.colors.isLight),
             authorization = session.client.authorizationHeader,
             name = session.user.displayName.ifEmpty { session.user.userId },
             size = size,
         )
-        if (ui.work != null) {
+        if (!idle) {
             Box(Modifier.fillMaxSize().clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)))
             CircularProgressIndicator(Modifier.size(size * 0.5f), color = Color.White, strokeWidth = 2.dp)
-        }
-    }
-}
-
-/**
- * "Change picture" (the system photo picker) and "Remove picture" (after a short question; offered unless the
- * picture is known to be the server's own), the step that runs, and one line with the outcome: that it worked, or why
- * not (a server that does not allow it, no connection, a picture that could not be read). TalkBack reads that line
- * when it appears, as the work ends while the focus may still be on the photo picker. Both are off while one runs.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun OwnPictureActions(controller: OwnPictureController, modifier: Modifier = Modifier) {
-    val colors = TalqTheme.colors
-    val ui by controller.ui.collectAsStateWithLifecycle()
-    val picker = LocalOwnPicturePicker.current
-    var confirmRemove by rememberSaveable { mutableStateOf(false) }
-    DisposableEffect(controller) {
-        controller.watching(true)
-        onDispose { controller.watching(false) }
-    }
-    if (!ui.available) {
-        if (ui.refused) {
-            Text(
-                "This server doesn't allow changing your picture.",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary,
-                maxLines = 2,
-                modifier = modifier.padding(horizontal = 12.dp, vertical = 2.dp),
-            )
-        }
-        return
-    }
-    val idle = ui.work == null
-    Column(modifier) {
-        // The second button goes under the first where both do not fit (a large font size).
-        FlowRow {
-            TextButton(onClick = { picker.pick(controller::say) }, enabled = idle) {
-                Text(if (ui.work == PictureWork.Changing) "Changing…" else "Change picture")
-            }
-            if (ui.custom != false || ui.work == PictureWork.Removing) {
-                TextButton(onClick = { confirmRemove = true }, enabled = idle) {
-                    Text(if (ui.work == PictureWork.Removing) "Removing…" else "Remove picture")
-                }
+        } else if (canEdit) {
+            // The pencil: a strip along the bottom of the circle, so it never covers the face.
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(size * 0.3f)
+                    .background(Color.Black.copy(alpha = 0.45f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.Edit, contentDescription = null, tint = Color.White, modifier = Modifier.size(size * 0.2f))
             }
         }
-        val outcome = ui.error ?: when (ui.done) {
-            PictureWork.Changing -> "Picture changed."
-            PictureWork.Removing -> "Picture removed."
-            null -> null
-        }
-        outcome?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (ui.error != null) colors.danger else colors.textSecondary,
-                maxLines = 2,
-                modifier = Modifier
-                    .padding(horizontal = 12.dp, vertical = 2.dp)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-            )
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text("Change picture") }, onClick = {
+                menu = false
+                picker.pick(controller::say)
+            })
+            if (ui.custom != false) {
+                DropdownMenuItem(text = { Text("Remove picture") }, onClick = {
+                    menu = false
+                    confirmRemove = true
+                })
+            }
         }
     }
     if (confirmRemove) {
@@ -162,4 +167,31 @@ fun OwnPictureActions(controller: OwnPictureController, modifier: Modifier = Mod
             dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancel") } },
         )
     }
+}
+
+/**
+ * One line, only when there is something to say: that a change or removal worked, or why not (a server that does not
+ * allow it, no connection, a picture that could not be read); and on a server that refuses own pictures, that it does.
+ * TalkBack reads it when it appears, as the work ends while the focus may still be on the photo picker.
+ */
+@Composable
+fun OwnPictureOutcome(controller: OwnPictureController, modifier: Modifier = Modifier) {
+    val colors = TalqTheme.colors
+    val ui by controller.ui.collectAsStateWithLifecycle()
+    val line = when {
+        !ui.available -> if (ui.refused) "This server doesn't allow changing your picture." else null
+        ui.error != null -> ui.error
+        ui.work == PictureWork.Changing -> "Changing…"
+        ui.work == PictureWork.Removing -> "Removing…"
+        ui.done == PictureWork.Changing -> "Picture changed."
+        ui.done == PictureWork.Removing -> "Picture removed."
+        else -> null
+    } ?: return
+    Text(
+        line,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (ui.available && ui.error != null) colors.danger else colors.textSecondary,
+        maxLines = 2,
+        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
 }

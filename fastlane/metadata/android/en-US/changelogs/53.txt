@@ -1,0 +1,1 @@
+0.15.3: Tap your picture to change or remove it; the two buttons under your name are gone.

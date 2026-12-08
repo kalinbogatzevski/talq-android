@@ -89,7 +89,7 @@ import talq.app.push.PushStatus
 import talq.app.shift.ErpLink
 import talq.app.shift.ShiftStatusService
 import talq.app.theme.TalqTheme
-import talq.app.ui.status.OwnPictureActions
+import talq.app.ui.status.OwnPictureOutcome
 import talq.app.ui.status.OwnPictureAvatar
 import talq.app.ui.common.StatusDisc
 import talq.app.ui.common.WAITING_FOR_SERVER
@@ -177,7 +177,7 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                OwnPictureAvatar(session, ownPicture, 52.dp)
+                OwnPictureAvatar(session, ownPicture, 52.dp, editable = session.checked)
                 Spacer(Modifier.width(12.dp))
                 Column {
                     Text(
@@ -187,10 +187,10 @@ fun SettingsScreen(
                     Text(session.user.userId, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
                 }
             }
-            // Nothing is sent for an account the server has not answered for yet.
+            // Nothing is sent for an account the server has not answered for yet (the picture is no control then).
             if (session.checked) {
-                // The buttons' words in line with the name above.
-                OwnPictureActions(ownPicture, Modifier.padding(start = 68.dp, bottom = 4.dp))
+                // In line with the name above; only while there is something to say.
+                OwnPictureOutcome(ownPicture, Modifier.padding(start = 80.dp, end = 16.dp, bottom = 6.dp))
             }
             // The account's address stays the one shown. Only while its requests go through another way in (an
             // organisation's door, spec 5.12), a second muted line names it; nothing on home, nothing without doors.

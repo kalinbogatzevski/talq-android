@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.3
+
+- **Your picture takes less room**: in Settings and in the status sheet, tap your picture to change or remove it. The
+  two buttons under your name are gone.
+
 ## 0.15.2
 
 - **A colleague's shift status reads plainly**: "On break until 14:08 · clocked in 07:02". Before, it read
