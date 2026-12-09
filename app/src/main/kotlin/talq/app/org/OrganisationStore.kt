@@ -196,6 +196,11 @@ internal class OrganisationStore(context: Context) {
         get() = prefs.getLong(K_NEXT, 0)
         set(value) = prefs.edit().putLong(K_NEXT, value).apply()
 
+    /** The app version whose start already fetched the brand file: another one fetches at once (refreshIfDue). */
+    var refreshedFor: String?
+        get() = prefs.getString(K_REFRESHED_FOR, null)
+        set(value) = prefs.edit().putString(K_REFRESHED_FOR, value).apply()
+
     fun clear() {
         prefs.edit().clear().commit()
         dir.listFiles()?.forEach { it.delete() }
@@ -231,6 +236,7 @@ internal class OrganisationStore(context: Context) {
         const val K_SEALED = "sealed"
         const val K_ETAG = "etag"
         const val K_NEXT = "nextRefreshAt"
+        const val K_REFRESHED_FOR = "refreshedFor"
         const val K_P_SERVER = "pendingServer"
         const val K_P_ERP = "pendingErp"
         /** The record (rule 1). */

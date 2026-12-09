@@ -1,0 +1,1 @@
+0.15.5: The first start after an update fetches your organisation's settings at once.

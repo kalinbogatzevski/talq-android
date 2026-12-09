@@ -2,6 +2,7 @@ package talq.app.org
 
 import android.content.Context
 import android.util.Log
+import talq.app.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -156,6 +157,7 @@ class OrganisationController(context: Context, private val scope: CoroutineScope
                 try {
                     store.save(card.payload, card.envelope, card.keys, record = card.payload.entries)
                     store.nextRefreshAt = nextRefresh()
+                    store.refreshedFor = BuildConfig.VERSION_NAME
                     true
                 } catch (e: CancellationException) {
                     throw e
@@ -196,7 +198,9 @@ class OrganisationController(context: Context, private val scope: CoroutineScope
         if (!online || refreshBlocked || _state.value == null) return
         // Not due yet, unless the date is further away than any refresh is set (a clock that was ahead).
         val next = store.nextRefreshAt
-        if (nowMillis < next && next - nowMillis <= DAY_MS * 5) return
+        // The first start of another app version fetches at once: it may read keys the last one ignored.
+        val newVersion = store.refreshedFor != BuildConfig.VERSION_NAME
+        if (!newVersion && nowMillis < next && next - nowMillis <= DAY_MS * 5) return
         val started = generation
         val outcome = storeLock.withLock {
             if (generation != started) return@withLock null
@@ -209,6 +213,7 @@ class OrganisationController(context: Context, private val scope: CoroutineScope
                 when (val fetched = fetch.get(keys.fileIdHex, store.etag)) {
                     is BrandFetch.Fetched.Body -> {
                         store.nextRefreshAt = nextRefresh(nowMillis)
+                        store.refreshedFor = BuildConfig.VERSION_NAME
                         val fresh = openBrandFile(fetched.bytes, keys) as? Opened.Ok ?: return@withContext null
                         val result = refreshOutcome(stored.payload, stored.payloadBytes, fresh, heldIssued = held)
                         when (result) {
@@ -230,6 +235,7 @@ class OrganisationController(context: Context, private val scope: CoroutineScope
                     BrandFetch.Fetched.NotModified, BrandFetch.Fetched.NotFound -> {
                         // A deleted file only stops new phones: this one keeps its brand.
                         store.nextRefreshAt = nextRefresh(nowMillis)
+                        store.refreshedFor = BuildConfig.VERSION_NAME
                         null
                     }
                     else -> null // no connection: try again at the next start in front

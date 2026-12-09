@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.5
+
+- **Your organisation's settings arrive sooner**: the first start after an update fetches them at once, so a new
+  setting (such as "Send debug log") shows up without entering the organisation code again.
+
 ## 0.15.4
 
 - **Send debug log**: when your organisation names someone to receive logs, Settings > Diagnostics has a "Send debug
