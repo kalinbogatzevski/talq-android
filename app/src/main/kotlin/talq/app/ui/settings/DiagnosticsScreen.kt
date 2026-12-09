@@ -11,6 +11,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,12 +28,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -49,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -103,7 +109,7 @@ class DiagnosticsViewModel(private val diagnostics: Diagnostics) : ViewModel() {
  * whoever supports the app. The checks run when the screen opens and on Run again, never in the
  * background.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DiagnosticsScreen(
     session: TalkSession?,
@@ -164,33 +170,40 @@ fun DiagnosticsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary,
                     )
-                    Spacer(Modifier.height(10.dp))
-                    Button(
-                        enabled = !sharing,
-                        onClick = {
-                            sharing = true
-                            scope.launch {
-                                try {
-                                    DiagReport.share(context, DiagReport.text(vm.checks, DiagReport.recentLog(), context.appContainer.calls.timeline.calls()))
-                                } finally {
-                                    sharing = false
+                    Spacer(Modifier.height(12.dp))
+                    // The report and the debug log side by side, each with its glyph; they wrap on a narrow screen.
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            enabled = !sharing,
+                            onClick = {
+                                sharing = true
+                                scope.launch {
+                                    try {
+                                        DiagReport.share(context, DiagReport.text(vm.checks, DiagReport.recentLog(), context.appContainer.calls.timeline.calls()))
+                                    } finally {
+                                        sharing = false
+                                    }
                                 }
-                            }
-                        },
-                    ) { Text("Share report") }
+                            },
+                        ) { GlyphLabel(Icons.Outlined.Share, "Share report") }
+                        if (logSession != null) {
+                            FilledTonalButton(
+                                enabled = ownLine?.sending != true,
+                                onClick = { debugLog.send(logSession, vm.checks) },
+                            ) { GlyphLabel(Icons.AutoMirrored.Filled.Send, "Send debug log") }
+                        }
+                    }
                     if (logSession != null) {
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedButton(
-                            enabled = ownLine?.sending != true,
-                            onClick = { debugLog.send(logSession, vm.checks) },
-                        ) { Text("Send debug log") }
                         // Always there, so TalkBack reads each new outcome; empty until there is one.
                         Text(
                             ownLine?.text.orEmpty(),
                             style = MaterialTheme.typography.bodySmall,
                             color = if (ownLine?.failed == true) colors.danger else colors.textSecondary,
                             maxLines = 2,
-                            modifier = Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                            modifier = Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
                 }
@@ -199,6 +212,14 @@ fun DiagnosticsScreen(
             if (BuildConfig.DEBUG) item(key = "entry-override") { EntryOverrideEditor(accountServer) }
         }
     }
+}
+
+/** A button's content: Material's glyph size and gap before the label. */
+@Composable
+private fun GlyphLabel(icon: ImageVector, label: String) {
+    Icon(icon, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+    Text(label)
 }
 
 /**

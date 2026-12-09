@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.7
+
+- **Send debug log is easier to spot**: in Settings > Diagnostics it now sits beside "Share report", the same size,
+  each with its icon.
+
 ## 0.15.6
 
 - **Private chats stay private in Android's settings**: a chat's own notification settings ("Chat sound") are listed

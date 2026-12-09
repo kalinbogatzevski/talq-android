@@ -1,0 +1,1 @@
+0.15.7: In Diagnostics, "Send debug log" now sits beside "Share report", the same size, each with its icon.
