@@ -258,7 +258,7 @@ class AppContainer(context: Context) {
     val notifyNotices = NotifyNoticeStore(appContext)
 
     /** The most recent conversations in the share sheet of other apps (see [ChatShortcuts]). */
-    val shortcuts = ChatShortcuts(appContext)
+    val shortcuts = ChatShortcuts(appContext, sounds)
 
     private val _sessionState = MutableStateFlow<SessionState>(SessionState.Loading)
     val sessionState: StateFlow<SessionState> = _sessionState.asStateFlow()

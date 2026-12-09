@@ -109,7 +109,8 @@ class SoundStore(context: Context) {
      * sweep runs in the background, so it may come after a tap on "Chat sound" in the same resume: [chatOpenedThisResume]
      * is the shortcut id of the chat whose page was asked for since the newest resume began ([resumed] empties it), and
      * that resume's sweep leaves its channel alone. Android's page for it may be opening, and without the chat's channel
-     * that page shows, and changes, the whole alert. The next resume's sweep judges it.
+     * that page shows, and changes, the whole alert. The next resume's sweep judges it. The naming pass
+     * ([nameChatChannels]) and every deletion of a chat channel take it too, so none is made again after it went.
      */
     private val chatChannels = Any()
     @Volatile private var chatOpenedThisResume: String? = null
@@ -411,7 +412,48 @@ class SoundStore(context: Context) {
 
     /** Deletes the chat channel [id] that [makeChatChannel] made a moment ago, when Android's page could not be opened. */
     fun dropChatChannel(id: String) {
-        NotificationManagerCompat.from(app).deleteNotificationChannel(id)
+        // Under the lock: the naming pass ([nameChatChannels]) must not make it again after it went.
+        synchronized(chatChannels) { NotificationManagerCompat.from(app).deleteNotificationChannel(id) }
+    }
+
+    /**
+     * Gives the chats' own channels this app made ([makeChatChannel]) the name they should show in Android's settings:
+     * the chat's name as it is now from [names] (by shortcut id: every conversation of the list that is not marked
+     * sensitive), so a renamed chat is followed, and [PRIVATE_NAME] for any other: a chat marked sensitive, whose name
+     * must not stay in Android's settings, and one no longer in the list (left, gone, another account's), as ChatShortcuts
+     * blanks such a shortcut on the home screen. A copy nobody changed goes at the next resume anyway
+     * ([dropUnchangedChatChannels]); a changed one is never swept, so without this it kept the room's name for good. It
+     * keeps its settings under the neutral name, and has the chat's name again once the chat is listed unmarked. A chat
+     * listed with a blank name keeps what its channel has. Only the name changes: Android keeps every other setting of a
+     * channel made again under its id, and the importance passed is the channel's own, so it is not lowered. Channels
+     * Android made itself are left alone. Off the main thread.
+     */
+    fun nameChatChannels(names: Map<String, String>) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) nameChatChannelsNow(names)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun nameChatChannelsNow(names: Map<String, String>) {
+        val manager = app.getSystemService(NotificationManager::class.java) ?: return
+        // Under the chat channels' lock: a channel read here and deleted before the call below would come back.
+        synchronized(chatChannels) {
+            try {
+                for (chat in manager.notificationChannels) {
+                    if (CHAT_MARK !in chat.id) continue
+                    val conversation = chat.conversationId ?: continue
+                    val wanted = when (val name = names[conversation]) {
+                        null -> PRIVATE_NAME
+                        else -> name.takeIf { it.isNotBlank() } ?: continue
+                    }
+                    if (chat.name?.toString() == wanted) continue
+                    manager.createNotificationChannel(
+                        NotificationChannel(chat.id, wanted, chat.importance).apply { description = chat.description },
+                    )
+                }
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "the chats' own channels could not be named (${e::class.simpleName})")
+            }
+        }
     }
 
     /**
@@ -536,21 +578,24 @@ class SoundStore(context: Context) {
         val manager = NotificationManagerCompat.from(app)
         // The chats' channels this app made under them go too: nothing reaches them under a gone alert, and left there
         // a later "Chat sound" would list the chat twice. Android's own children are left to Android. Missed ones
-        // (the list could not be read) go at the next resume ([dropUnchangedChatChannels]).
-        val copies = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                manager.notificationChannelsCompat.filter { channel ->
-                    val parent = channel.parentChannelId
-                    CHAT_MARK in channel.id && parent != null && parent in ids
-                }.map { it.id }
-            } catch (_: RuntimeException) {
+        // (the list could not be read) go at the next resume ([dropUnchangedChatChannels]). Under the chat channels'
+        // lock: the naming pass ([nameChatChannels]) must not make one of them again after it went.
+        synchronized(chatChannels) {
+            val copies = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    manager.notificationChannelsCompat.filter { channel ->
+                        val parent = channel.parentChannelId
+                        CHAT_MARK in channel.id && parent != null && parent in ids
+                    }.map { it.id }
+                } catch (_: RuntimeException) {
+                    emptyList()
+                }
+            } else {
                 emptyList()
             }
-        } else {
-            emptyList()
+            copies.forEach { manager.deleteNotificationChannel(it) }
+            ids.forEach { manager.deleteNotificationChannel(it) }
         }
-        copies.forEach { manager.deleteNotificationChannel(it) }
-        ids.forEach { manager.deleteNotificationChannel(it) }
     }
 
     private fun read(key: String): Sound {
@@ -621,6 +666,9 @@ class SoundStore(context: Context) {
 
         /** In the id of a chat's channel this app made ([makeChatChannel]); never in Android's own (`parent : id`). */
         const val CHAT_MARK = ":chat:"
+
+        /** The name of a chat's own channel while the chat is marked sensitive or not in the list ([nameChatChannels]). */
+        const val PRIVATE_NAME = "Private conversation"
     }
 }
 

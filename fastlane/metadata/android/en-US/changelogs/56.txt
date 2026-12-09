@@ -1,0 +1,1 @@
+0.15.6: A chat's own notification settings ("Chat sound") show "Private conversation" while the chat is marked sensitive, after you leave it, and while you are signed out.

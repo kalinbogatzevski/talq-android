@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.6
+
+- **Private chats stay private in Android's settings**: a chat's own notification settings ("Chat sound") are listed
+  under the chat's name, and as "Private conversation" while the chat is marked sensitive, after you leave it, and
+  while you are signed out. Before, they kept the name for good once you had changed them.
+
 ## 0.15.5
 
 - **Your organisation's settings arrive sooner**: the first start after an update fetches them at once, so a new

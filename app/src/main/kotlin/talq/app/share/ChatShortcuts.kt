@@ -43,6 +43,7 @@ import talq.app.R
 import talq.app.SessionState
 import talq.app.nav.DeepLink
 import talq.app.push.NotificationGate
+import talq.app.sound.SoundStore
 import talq.app.ui.common.authorizedImage
 import talq.app.ui.common.avatarFill
 import talq.app.ui.common.avatarInitial
@@ -71,10 +72,12 @@ import javax.crypto.spec.SecretKeySpec
  * - Pictures come from the app's picture cache alone: nothing is ever asked of the server from here. One
  *   the app has not shown yet is the initial (as in the list) until it is there.
  * - A message notification names the shortcut of its conversation where there is one ([heldId]).
+ * - A chat's own notification channel ("Chat sound") follows the chat's name, and has a neutral one while the chat is
+ *   marked sensitive or not in the list, and for every chat while signed out (SoundStore.nameChatChannels).
  *
  * Everything that talks to Android or decodes a picture is off the main thread.
  */
-class ChatShortcuts(context: Context) {
+class ChatShortcuts(context: Context, private val sounds: SoundStore) {
     private val appContext = context.applicationContext
 
     private data class Chat(val token: String, val name: String, val avatarVersion: String, val oneToOne: Boolean) {
@@ -102,7 +105,13 @@ class ChatShortcuts(context: Context) {
             when (state) {
                 is SessionState.SignedIn -> follow(state.session)
                 // What was being written has ended by now: nothing of it comes after this.
-                SessionState.SignedOut -> looks.collect { withContext(Dispatchers.IO) { removeAll() } }
+                SessionState.SignedOut -> looks.collect {
+                    withContext(Dispatchers.IO) {
+                        removeAll()
+                        // No chat's own notification channel ("Chat sound") keeps a room's name in Android's settings.
+                        sounds.nameChatChannels(emptyMap())
+                    }
+                }
                 // Not known yet, or not reached: the account's shortcuts stay.
                 SessionState.Loading, is SessionState.Unreachable -> Unit
             }
@@ -147,6 +156,9 @@ class ChatShortcuts(context: Context) {
             val listed = ids.values.toSet()
             val open = picked.open.mapNotNull { ids[it] }.toSet()
             val hidden = picked.sensitive.mapTo(HashSet()) { idFor(appContext, account, it) }
+            // A chat's own notification channel ("Chat sound") shows its name in Android's settings too: only a listed
+            // chat that is not marked sensitive keeps it.
+            sounds.nameChatChannels(ids.entries.associate { (token, id) -> id to picked.listed.getValue(token).name })
             // One below Android's limit: at the limit, before Android 11, an update of one drops another.
             val limit = ShortcutManagerCompat.getMaxShortcutCountPerActivity(appContext) - 1
             val recent = picked.recent.take(limit.coerceAtLeast(0))
