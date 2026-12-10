@@ -63,11 +63,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -355,6 +358,7 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
     val cameraFailed by call.engine.cameraFailed.collectAsStateWithLifecycle()
     val phoneNetwork by container.network.transport.collectAsStateWithLifecycle()
     val mediaNetwork by call.engine.mediaNetwork.collectAsStateWithLifecycle()
+    val sendFps by call.engine.sendFps.collectAsStateWithLifecycle()
     val sending by call.engine.publisher.collectAsStateWithLifecycle()
     val signals by call.engine.signalQuality.collectAsStateWithLifecycle()
     // What the call's media goes over while it is connected (a broken path keeps naming the old
@@ -579,13 +583,30 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
         }
         // Over a full-window share only together with the controls: it would cover the screen.
         if (previewShown && (fullScreenSharer == null || controlsShown)) {
-            VideoView(
-                call.engine.localVideo, egl = call.engine, mirror = front, fill = true, overlay = true,
-                modifier = Modifier.align(Alignment.TopEnd)
+            Box(
+                Modifier.align(Alignment.TopEnd)
                     .then(if (fullScreenSharer != null) Modifier.safeDrawingPadding() else Modifier.statusBarsPadding())
                     .padding(16.dp).width(96.dp).height(128.dp)
                     .clip(RoundedCornerShape(12.dp)),
-            )
+            ) {
+                VideoTexture(
+                    call.engine.localVideo, call.engine.eglBase, fill = true,
+                    modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = if (front) -1f else 1f),
+                )
+                sendFps?.takeIf { it > 0 }?.let { fps ->
+                    Text(
+                        "$fps fps",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp)
+                            .clip(RoundedCornerShape(6.dp)).background(colors.bgPrimary.copy(alpha = 0.72f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .semantics { contentDescription = "Sending $fps frames per second" },
+                    )
+                }
+            }
         }
     }
     if (choosingOutput) {

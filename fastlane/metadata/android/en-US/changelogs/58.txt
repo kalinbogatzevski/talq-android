@@ -1,0 +1,1 @@
+0.15.8: During a video call your own camera preview shows how many frames per second you are sending, as TalQ for desktop does.

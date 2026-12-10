@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.8
+
+- **See the frame rate you send**: during a video call, your own camera preview shows how many frames per second
+  are going out (for example "20 fps"), as TalQ for desktop does. A low number with a good connection usually means
+  the camera itself is slowing down, most often in dim light.
+
 ## 0.15.7
 
 - **Send debug log is easier to spot**: in Settings > Diagnostics it now sits beside "Share report", the same size,

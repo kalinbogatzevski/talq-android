@@ -67,7 +67,10 @@ import kotlin.system.exitProcess
  *   (any command: --home <folder> instead of %USERPROFILE%\.talq-android)
  *
  * brand.json: {"name", "welcome"?, "server", "erp"?, "entries"?, "logTo"?, "logRoom"?, "accent": "#RRGGBB", "theme"?, "cti"?,
- * "hpb"?, "updates"?}.
+ * "hpb"?, "updates"?, "sharesServerWith"?}.
+ * "sharesServerWith" is the tool's own and never goes into the brand file: the id of ONE other brand whose hosts this
+ * brand may use too (see [refuseLookAlikes]), for an organisation that signs in on that brand's server until it has
+ * one of its own.
  * "entries" is read by both apps: other ways in to the same server (at most 8 https addresses, see
  * [orgEntries]); a phone takes an added one only after a tap. "logTo" and "logRoom" are read by both apps too: who
  * receives the users' debug logs (1 to 4 Nextcloud user ids, see [orgLogTo]; none = no "Send debug log") and what
@@ -304,7 +307,7 @@ internal object BrandOps {
         check(parsed.logTo == payload.logTo) { "brand.json \"logTo\" is not kept by the app's rules ($LOG_TO_RULES)" }
         check(parsed.logRoom == payload.logRoom) { "brand.json \"logRoom\" is not kept by the app's rules ($LOG_ROOM_RULES)" }
         check(singleScript(payload.name)) { "the name mixes writing systems (for example Latin and Cyrillic letters)" }
-        refuseLookAlikes(home, payload)
+        refuseLookAlikes(home, payload, text("sharesServerWith"))
         return BrandContent(payload, desktop)
     }
 
@@ -418,10 +421,20 @@ internal object BrandOps {
     /**
      * No brand may look like another (a name with the same skeleton) or use another's hosts: its server and
      * its entries, on either side, since every one of them receives that brand's app passwords.
+     * One exception, the owner's on purpose: when either of two brands names the other in "sharesServerWith",
+     * the host checks between those two are skipped (both ways, so the other brand can still be updated);
+     * their names are still compared, and every other brand is checked as before.
      */
-    private fun refuseLookAlikes(home: BrandHome, p: BrandPayload) {
+    private fun refuseLookAlikes(home: BrandHome, p: BrandPayload, sharesServerWith: String?) {
         val ownHosts = (listOf(p.server) + p.entries).map { hostOf(it) }
-        for ((id, dir) in home.sourceMap()) {
+        val sources = home.sourceMap()
+        if (sharesServerWith != null) {
+            check(sharesServerWith != p.id) { "\"sharesServerWith\" names this brand itself" }
+            check(sources[sharesServerWith]?.let { Files.exists(it.resolve("brand.json")) } == true) {
+                "\"sharesServerWith\": no brand $sharesServerWith here"
+            }
+        }
+        for ((id, dir) in sources) {
             if (id == p.id || !Files.exists(dir.resolve("brand.json"))) continue
             val other = Json.parseToJsonElement(Files.readString(dir.resolve("brand.json"))) as? JsonObject ?: continue
             val name = (other["name"] as? JsonPrimitive)?.content.orEmpty()
@@ -429,6 +442,8 @@ internal object BrandOps {
             val otherEntries = (other["entries"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { e -> e.isString }?.content }.orEmpty()
             val theirHosts = (listOf(server) + otherEntries).map { hostOf(it) }.filter { it.isNotEmpty() }
             check(skeleton(name) != skeleton(p.name)) { "the name looks like brand $id's" }
+            val theyShareWith = (other["sharesServerWith"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            if (id == sharesServerWith || theyShareWith == p.id) continue
             for (host in ownHosts) {
                 check(host !in theirHosts) { "brand $id already uses that host (its server or one of its entries)" }
                 check(theirHosts.none { skeleton(it) == skeleton(host) }) { "a host here looks like one of brand $id's" }

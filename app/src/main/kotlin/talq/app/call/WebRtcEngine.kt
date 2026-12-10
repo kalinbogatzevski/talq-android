@@ -70,6 +70,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.roundToInt
 
 /**
  * [MediaEngine] on libwebrtc: the media of one call. Everything goes through the call backend's
@@ -141,6 +142,11 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
      * Wi-Fi comes back. Null while unknown (no pair yet, a VPN, a kind libwebrtc does not name).
      */
     val mediaNetwork: StateFlow<NetTransport?> = _mediaNetwork.asStateFlow()
+
+    private val _sendFps = MutableStateFlow<Int?>(null)
+
+    /** Encoded frames per second from the publisher's busiest outbound video layer. */
+    val sendFps: StateFlow<Int?> = _sendFps.asStateFlow()
 
     override val receivedSound: Flow<ReceivedSound> = _receivedSound.asSharedFlow()
 
@@ -253,6 +259,8 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
     private var stats: ScheduledFuture<*>? = null
     private var localSpeaking = false
     private var sentVideo: VideoOut? = null
+    private var sendFpsAt = 0L
+    private var sendFpsEncoded: Long? = null
     private var reportedEncoded: Long? = -1L
 
     init {
@@ -388,6 +396,8 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
         onWorker {
             stopBlack()
             localSpeaking = false
+            sentVideo = null
+            resetSendFps()
         }
         retire(old, oldChannel, delayMs = 0)
     }
@@ -710,14 +720,19 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
                     val local = (pairId?.let { report.statsMap[it] }?.members?.get("localCandidateId") as? String)?.let { report.statsMap[it] }
                     val net = transportOfCandidate(local?.members?.get("networkAdapterType") as? String, local?.members?.get("networkType") as? String)
                     onWorker {
+                        if (pub !== p) return@onWorker
                         ownStats(level)
                         sentVideo = video
+                        updateSendFps(video)
                         if (net != _mediaNetwork.value) {
                             Log.i(TAG, "media network: ${net ?: "unknown"}")
                             _mediaNetwork.value = net
                         }
                     }
                 }
+            } else {
+                sentVideo = null
+                resetSendFps()
             }
             refreshAudioArrives()
             if (++statsRounds % 4 == 0) refreshSignalQuality()
@@ -837,8 +852,39 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
         stats = null
         _audioArrives.value = true
         _mediaNetwork.value = null
+        resetSendFps()
         _signalQuality.value = emptyMap()
         sentVideo = null
+    }
+
+    /** Worker thread. Publish at most every two seconds, using encoded-frame growth if the stats have no rate. */
+    private fun updateSendFps(video: VideoOut?) {
+        if (video == null) {
+            resetSendFps()
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (sendFpsAt == 0L) {
+            sendFpsAt = now
+            sendFpsEncoded = video.encoded
+            return
+        }
+        val elapsed = now - sendFpsAt
+        if (elapsed < 2_000L) return
+        val encoded = video.encoded
+        val previous = sendFpsEncoded
+        val rate = video.fps ?: if (encoded != null && previous != null && encoded >= previous && elapsed > 0) {
+            (encoded - previous) * 1_000.0 / elapsed
+        } else null
+        _sendFps.value = rate?.takeIf { it.isFinite() && it > 0.0 }?.roundToInt()?.takeIf { it > 0 }
+        sendFpsAt = now
+        sendFpsEncoded = encoded
+    }
+
+    private fun resetSendFps() {
+        _sendFps.value = null
+        sendFpsAt = 0L
+        sendFpsEncoded = null
     }
 
     /** Worker thread, every 2 s: each camera subscriber's window, read one round late (as desktop). */
@@ -1334,6 +1380,7 @@ private class VideoIn(m: Map<String, Any?>) {
 /** Our camera's encoded video, from the publisher's "outbound-rtp" statistics. */
 private class VideoOut(m: Map<String, Any?>) {
     val encoded = m.counter("framesEncoded")
+    val fps = (m["framesPerSecond"] as? Number)?.toDouble()
     private val keyFrames = m.counter("keyFramesEncoded")
     private val plis = m.counter("pliCount")
     private val size = frameSize(m.counter("frameWidth"), m.counter("frameHeight"))
