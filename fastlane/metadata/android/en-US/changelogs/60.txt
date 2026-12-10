@@ -1,0 +1,1 @@
+0.16.1: Forward always delivers files, also ones others sent you (as your own copy, with its caption). Each voice message is transcribed in its own language; a language picked under Transcribe again applies to that message only.

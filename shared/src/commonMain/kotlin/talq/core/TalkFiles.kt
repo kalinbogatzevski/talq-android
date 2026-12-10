@@ -483,6 +483,35 @@ class TalkFiles(
         return file.name
     }
 
+    /**
+     * The user's own copy of a file they can read but not share on (someone else's attachment reaches its recipients
+     * read-only), to be shared into a conversation like any file of theirs ([share] with `draft = false`). ONE copy per
+     * file: it is kept at `<attachments folder>/Forwarded/<fileId>/<name>`, made on the server with a WebDAV COPY the
+     * first time (nothing passes through the device), and every later forward of the same file shares that copy again.
+     */
+    suspend fun ownCopyOf(fileId: Long, path: String, fileName: String): UploadedFile {
+        if (!attachments.allowed) throw TalkError.Forbidden("uploads are not allowed for this account")
+        val name = FileNames.sanitize(fileName)
+        val folder = "${attachments.folder.trim('/')}/Forwarded/$fileId"
+        val target = "$folder/$name"
+        if (exists(target)) return UploadedFile(target, name, draft = false)
+        var made = ""
+        for (part in folder.split('/')) {
+            made = if (made.isEmpty()) part else "$made/$part"
+            // 201 created, 405 already there.
+            val status = dav(HttpMethod("MKCOL"), davUrl(made))
+            if (status != 201 && status != 405) throw davError("forward folder", status)
+        }
+        val status = dav(
+            HttpMethod("COPY"), davUrl(path),
+            headers = mapOf("Destination" to davUrl(target), "Overwrite" to "F"),
+            timeoutMillis = ASSEMBLE_TIMEOUT_MILLIS,
+        )
+        // 412: made meanwhile by another forward of the same file (Overwrite F).
+        if (status != 201 && status != 204 && status != 412) throw davError("copying the file", status)
+        return UploadedFile(target, name, draft = false)
+    }
+
     /** Remove an uploaded file that will not be posted after all. Best effort, never throws. */
     suspend fun discardUpload(file: UploadedFile) {
         try { dav(HttpMethod.Delete, davUrl(file.path)) } catch (_: TalkError) {}

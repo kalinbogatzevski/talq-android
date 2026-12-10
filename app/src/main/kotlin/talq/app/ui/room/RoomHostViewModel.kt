@@ -35,6 +35,7 @@ import talq.app.ui.chat.sayAnywhere
 import talq.app.ui.common.userMessage
 import talq.app.ui.topics.topicUnread
 import talq.core.TalkError
+import talq.core.FileShareOptions
 import talq.core.UploadedFile
 import talq.core.model.ChatMessage
 import talq.core.model.ForwardPlan
@@ -578,7 +579,8 @@ class RoomHostViewModel(
 
     /**
      * Forward what is picked into the conversation [target], one message after another in chat
-     * order, as TalQ for desktop does (`MainWindow::forwardOneMessage`): a file is shared again,
+     * order, as TalQ for desktop does (`MainWindow::forwardOneMessage`): a file is shared again (or, when the
+     * user may not share it on, their one own copy of it, made on the server the first time, with its caption),
      * a text is posted again with its "Forwarded from" line (`talq.core.model.forwardPlan`).
      * Stops at the first refusal so nothing arrives out of order; says in one line how it went
      * and ends the selection. Each post moves the user's read marker in [target]; it goes back
@@ -605,6 +607,10 @@ class RoomHostViewModel(
                     try {
                         when (val plan = forwardPlan(m)) {
                             is ForwardPlan.File -> session.files.share(target, UploadedFile(plan.path, plan.name, draft = false))
+                            is ForwardPlan.Copy -> session.files.share(
+                                target, session.files.ownCopyOf(plan.fileId, plan.path, plan.name),
+                                options = FileShareOptions(caption = plan.caption),
+                            )
                             is ForwardPlan.Text -> session.client.sendMessage(target, plan.body)
                             ForwardPlan.Empty -> continue
                         }

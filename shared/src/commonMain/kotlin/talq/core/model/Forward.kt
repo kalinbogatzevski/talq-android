@@ -72,6 +72,12 @@ sealed interface ForwardPlan {
     /** Share this file (a path in the user's own files) into the target. */
     data class File(val path: String, val name: String) : ForwardPlan
 
+    /**
+     * A file the user may read but not share on: their own copy of it (one per file, made the first time) is shared
+     * into the target, with the message's [caption] (empty = none).
+     */
+    data class Copy(val fileId: Long, val path: String, val name: String, val caption: String) : ForwardPlan
+
     /** Nothing that could be sent. */
     data object Empty : ForwardPlan
 }
@@ -81,8 +87,8 @@ sealed interface ForwardPlan {
  * - a shared file (only the server-built `file` parameter, never a posted rich object that claims
  *   to be one) with a known path is shared again; its caption does not go with it. Only when the
  *   reader may share it (the share bit, 16, of the reader's own `permissions` on it; a file
- *   somebody else sent usually lacks it, and the server may refuse): otherwise a text says a
- *   file was there, `[File: name]`, with its caption below when it has one;
+ *   somebody else sent usually lacks it, and the server refuses): otherwise the user's own copy
+ *   goes, with the caption (the file reached them, so they may pass it on);
  * - otherwise the raw text with the attribution line;
  * - a text that holds a rich object (a poll, a card, a location) cannot go as markup: its plain
  *   text goes instead, without attribution (desktop's fallback), or nothing when that is empty.
@@ -92,10 +98,9 @@ fun forwardPlan(m: ChatMessage): ForwardPlan {
     if (file != null && file.path.isNotEmpty()) {
         val permissions = file.value("permissions").toIntOrNull()
         if (permissions == null || permissions and SHARE_PERMISSION != 0) return ForwardPlan.File(file.path, file.name)
-        // The caption alone would hide that there was a file. Without one this is the label itself.
-        val label = "[File: ${file.name}]"
-        val caption = plainMessageText(m)
-        return ForwardPlan.Text(if (caption.isEmpty() || caption == label) label else "$label\n$caption")
+        // plainMessageText of a bare file message is its "[File: name]" label: no caption then.
+        val caption = plainMessageText(m).takeIf { it != "[File: ${file.name}]" }.orEmpty()
+        return ForwardPlan.Copy(file.fileId, file.path, file.name, caption)
     }
     val raw = m.message
     if (raw.isNotEmpty()) {

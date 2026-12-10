@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.16.1
+
+- **Forward always delivers files**: forwarding a file someone else sent you used to send only a line such as
+  "[File: video.mp4]", because the server does not let you share other people's files on. Now TalQ keeps one copy
+  of it in your own files (Talk/Forwarded) and shares that copy, with its caption. Forwarding the same file again
+  shares the same copy: it is stored once, however often you forward it. Nothing is downloaded to the phone.
+- **Each voice message is transcribed in its own language**: Transcribe always lets the server detect the language,
+  and a language you pick under **Transcribe again** applies to that one message only. A conversation can be in
+  several languages, so nothing is kept per conversation any more. The languages you picked last stay at the top
+  of the menu.
+
 ## 0.16.0
 
 - **Transcribe voice messages**: where your Nextcloud server offers speech-to-text (in its AI settings), a

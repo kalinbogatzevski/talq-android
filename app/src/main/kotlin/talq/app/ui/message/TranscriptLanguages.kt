@@ -13,10 +13,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -47,8 +46,8 @@ import talq.core.repo.TalkSession
 
 /**
  * "Transcribe again"'s choice of language: Automatic, up to two languages picked before (most recent first), then
- * "Other languages…" (the server's whole list, searchable). The conversation's current choice has the check. A pick
- * is remembered for the conversation and transcribes again in that language at once. [languages]: the server's
+ * "Other languages…" (the server's whole list, searchable). A pick transcribes this one message again in that language
+ * at once and goes first among the recent ones; nothing is kept per conversation. [languages]: the server's
  * (never empty here; with none the button transcribes again directly).
  */
 @Composable
@@ -64,16 +63,14 @@ internal fun TranscriptLanguageMenu(
     val store = LocalContext.current.appContainer.transcriptLanguages
     DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
         val names = languages.associate { it.value to it.name }
-        // A choice the server no longer lists is sent as Automatic, so it shows as that.
-        val current = store.chosen(account, key.token)?.takeIf { it in names }
         val pick = { language: String? ->
             onDismiss()
-            store.choose(account, key.token, language)
+            store.remember(account, language)
             session.transcripts.transcribeAgain(key, fileId, language)
         }
-        LanguageMenuChoice("Automatic", picked = current == null) { pick(null) }
-        for (value in (listOfNotNull(current) + store.recent(account)).distinct().filter { it in names }.take(2)) {
-            LanguageMenuChoice(names.getValue(value), picked = value == current) { pick(value) }
+        LanguageMenuChoice("Automatic") { pick(null) }
+        for (value in store.recent(account).filter { it in names }) {
+            LanguageMenuChoice(names.getValue(value)) { pick(value) }
         }
         DropdownMenuItem(
             text = { Text("Other languages…") },
@@ -86,24 +83,16 @@ internal fun TranscriptLanguageMenu(
     }
 }
 
-/** One of several, a check on the one [picked]. */
+/** One language to transcribe again in. */
 @Composable
-private fun LanguageMenuChoice(label: String, picked: Boolean, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(label) },
-        leadingIcon = {
-            Box(Modifier.size(24.dp)) {
-                if (picked) Icon(Icons.Filled.Check, contentDescription = "Selected", tint = TalqTheme.colors.accentText)
-            }
-        },
-        onClick = onClick,
-    )
+private fun LanguageMenuChoice(label: String, onClick: () -> Unit) {
+    DropdownMenuItem(text = { Text(label) }, leadingIcon = { Box(Modifier.size(24.dp)) }, onClick = onClick)
 }
 
 /**
  * The searchable list of every language the server offers for a transcription, opened by "Other languages…". Put
  * once over the app's screens (not inside a chat row, which the keyboard of its search field could push off the
- * screen and so close it). A pick is remembered for the conversation and transcribes that message again.
+ * screen and so close it). A pick transcribes that one message again in that language.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -115,7 +104,6 @@ fun TranscriptLanguageSheetHost() {
     val languages by pick.session.transcripts.languages.collectAsStateWithLifecycle()
     var query by remember(pick) { mutableStateOf("") }
     val needle = query.trim()
-    val current = store.chosen(pick.account, pick.key.token)
     val shown = languages.filter { needle.isEmpty() || it.name.contains(needle, ignoreCase = true) || it.value.equals(needle, ignoreCase = true) }
     val close = { store.picking.value = null }
     ModalBottomSheet(onDismissRequest = close) {
@@ -135,9 +123,9 @@ fun TranscriptLanguageSheetHost() {
             )
             LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
                 items(shown, key = { it.value }) { language ->
-                    LanguageRow(language.name, picked = language.value == current) {
+                    LanguageRow(language.name) {
                         close()
-                        store.choose(pick.account, pick.key.token, language.value)
+                        store.remember(pick.account, language.value)
                         pick.session.transcripts.transcribeAgain(pick.key, pick.fileId, language.value)
                     }
                 }
@@ -157,18 +145,14 @@ fun TranscriptLanguageSheetHost() {
 }
 
 @Composable
-private fun LanguageRow(name: String, picked: Boolean, onClick: () -> Unit) {
+private fun LanguageRow(name: String, onClick: () -> Unit) {
     val colors = TalqTheme.colors
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .selectable(selected = picked, role = Role.RadioButton, onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(24.dp)) {
-            if (picked) Icon(Icons.Filled.Check, contentDescription = null, tint = colors.accentText)
-        }
-        Spacer(Modifier.width(12.dp))
         Text(name, style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary)
     }
 }

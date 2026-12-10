@@ -318,7 +318,6 @@ private fun VoiceAction(
 private fun RichVoiceTranscript(session: TalkSession, account: String, key: TranscriptKey, fileId: Long, onLongPress: () -> Unit) {
     val colors = TalqTheme.colors
     val context = LocalContext.current
-    val languageStore = context.appContainer.transcriptLanguages
     val offered by session.transcripts.offered.collectAsStateWithLifecycle()
     val all by session.transcripts.states.collectAsStateWithLifecycle()
     val languages by session.transcripts.languages.collectAsStateWithLifecycle()
@@ -326,8 +325,8 @@ private fun RichVoiceTranscript(session: TalkSession, account: String, key: Tran
     val state = all[key.customId]
     var copied by remember(key.customId) { mutableStateOf(false) }
     LaunchedEffect(copied) { if (copied) { delay(1500); copied = false } }
-    // The conversation's language, read at the tap: a choice made on another message of it counts at once.
-    val transcribe = { session.transcripts.transcribe(key, fileId, languageStore.chosen(account, key.token)) }
+    // Always Automatic: a conversation can be in several languages. "Transcribe again" picks one for this message.
+    val transcribe = { session.transcripts.transcribe(key, fileId, null) }
     val well = RoundedCornerShape(8.dp)
     Column(
         Modifier.fillMaxWidth().clip(well)

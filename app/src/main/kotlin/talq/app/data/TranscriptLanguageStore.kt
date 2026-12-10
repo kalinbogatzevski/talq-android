@@ -11,13 +11,20 @@ import talq.core.repo.TalkSession
 data class TranscriptLanguagePick(val session: TalkSession, val account: String, val key: TranscriptKey, val fileId: Long)
 
 /**
- * The language voice messages are transcribed in, chosen per conversation on this phone (nothing stored = Automatic,
- * the server's own default), and the two languages picked last in any conversation of the account, which the
- * "Transcribe again" menu offers first. Values are the server's own (`en`, `bg`, ...); one the server no longer lists
- * is sent as Automatic. A small preferences file, keyed `server|user`, cleared at sign-out. Main thread.
+ * The two languages picked last for "Transcribe again" in the account, which its menu offers first. A pick applies to
+ * that one voice message only: a conversation can be in several languages, so nothing is kept per conversation and
+ * every first Transcribe is Automatic (the server's own detection). Values are the server's own (`en`, `bg`, ...); one
+ * the server no longer lists is left out of the menu. A small preferences file, keyed `server|user`, cleared at
+ * sign-out. Main thread.
  */
 class TranscriptLanguageStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("transcript_languages", Context.MODE_PRIVATE)
+
+    init {
+        // 0.16.0 kept a language per conversation ("chosen|..."): no longer read, so not kept either.
+        val old = prefs.all.keys.filter { it.startsWith("chosen|") }
+        if (old.isNotEmpty()) prefs.edit().apply { old.forEach { remove(it) } }.apply()
+    }
     private val _version = MutableStateFlow(0)
 
     /** Goes up with every change. */
@@ -29,24 +36,14 @@ class TranscriptLanguageStore(context: Context) {
      */
     val picking = MutableStateFlow<TranscriptLanguagePick?>(null)
 
-    /** The language chosen for the conversation [token]; null = Automatic. */
-    fun chosen(account: String, token: String): String? = prefs.getString(chosenKey(account, token), null)
-
     /** Up to two languages picked before in this account, the most recent first. */
     fun recent(account: String): List<String> =
         prefs.getString(recentKey(account), null)?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
 
-    /** [language] (null = Automatic) for every later transcription in [token]; a language also goes first in [recent]. */
-    fun choose(account: String, token: String, language: String?) {
-        if (account.isEmpty() || token.isEmpty()) return
-        val edit = prefs.edit()
-        if (language == null) {
-            edit.remove(chosenKey(account, token))
-        } else {
-            edit.putString(chosenKey(account, token), language)
-            edit.putString(recentKey(account), (listOf(language) + recent(account)).distinct().take(RECENT).joinToString("\n"))
-        }
-        edit.apply()
+    /** [language] was just picked for one message: it goes first in [recent]. Automatic (null) is always offered. */
+    fun remember(account: String, language: String?) {
+        if (account.isEmpty() || language == null) return
+        prefs.edit().putString(recentKey(account), (listOf(language) + recent(account)).distinct().take(RECENT).joinToString("\n")).apply()
         _version.value++
     }
 
@@ -56,8 +53,6 @@ class TranscriptLanguageStore(context: Context) {
         prefs.edit().clear().apply()
         _version.value++
     }
-
-    private fun chosenKey(account: String, token: String) = "chosen|$account|$token"
 
     private fun recentKey(account: String) = "recent|$account"
 
