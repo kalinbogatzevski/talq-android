@@ -8,8 +8,8 @@
   server, which passes it to the speech-to-text service your administrator set up, and the transcript is kept
   there for your account. Where the server offers none, nothing changes. (README: "Transcribing voice
   messages" says what a server needs.)
-- **Transcribe again, in the language you choose**: the transcript's menu has **Transcribe again** with a choice
-  of language: Automatic (the server's own detection), the languages you picked last, or any language the server
+- **Transcribe again, in the language you choose**: a finished transcript has a **Transcribe again** button that
+  offers a choice of language: Automatic (the server's own detection), the languages you picked last, or any language the server
   offers (searchable). The choice is kept for that conversation on this phone, which helps with short clips that
   automatic detection can mistake for another language. The transcript can be hidden, shown again and copied.
 - **New voice message card**: the message's own sound shape as a waveform you can tap or drag to move through it,
