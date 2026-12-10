@@ -5,7 +5,7 @@ Android sibling of [TalQ for desktop](https://github.com/kalinbogatzevski/talq-d
 Topics (Talk's threads) are first-class: each topic is a tab inside its conversation, with its
 own place, draft, unread count and notification level.
 
-**Status: 0.15.x, beta.** Chat, topics, folders, files, voice messages, notifications, and one-to-one
+**Status: 0.16.x, beta.** Chat, topics, folders, files, voice messages, notifications, and one-to-one
 and group calls work. See `CHANGELOG.md` for what each version does.
 
 **What you need:** an account on a Nextcloud server with the Talk app (TalQ is tested with Talk 24
