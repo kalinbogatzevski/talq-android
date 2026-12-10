@@ -5,18 +5,28 @@ Android sibling of [TalQ for desktop](https://github.com/kalinbogatzevski/talq-d
 Topics (Talk's threads) are first-class: each topic is a tab inside its conversation, with its
 own place, draft, unread count and notification level.
 
-**Status: 0.14.x.** Chat, topics, folders, files, voice messages, notifications, and one-to-one
+**Status: 0.15.x, beta.** Chat, topics, folders, files, voice messages, notifications, and one-to-one
 and group calls work. See `CHANGELOG.md` for what each version does.
+
+**What you need:** an account on a Nextcloud server with the Talk app (TalQ is tested with Talk 24
+and 25). Calls also need the server's Talk High Performance Backend: without it chat works, but
+calls are not offered. TalQ is an unofficial client, not made by or affiliated with Nextcloud GmbH.
 
 **Download:** the APKs are on the [releases page](https://github.com/kalinbogatzevski/talq-android/releases):
 `TalQ-android-<version>.apk`, or `TalQ-android-<version>-foss.apk` without the Google push
 route. Each has a `.sha256` file next to it.
 
-**Google Play (beta):** TalQ is in a closed test on Google Play. Join the
-[testers group](https://groups.google.com/g/talq-testers), then
-[become a tester](https://play.google.com/apps/testing/io.github.kalinbogatzevski.talq) with the same
-Google account and install TalQ from Play. An install from Play and one from the releases page
-update each other.
+**Google Play (beta), help wanted:** TalQ is in a closed test on Google Play. Google lets an app from
+a new personal developer account go to production only after at least 12 testers have stayed opted in
+to its closed test for 14 days in a row, so every tester helps:
+
+1. Join the [testers group](https://groups.google.com/g/talq-testers).
+2. [Become a tester](https://play.google.com/apps/testing/io.github.kalinbogatzevski.talq) with the
+   same Google account you use on your phone.
+3. Install TalQ from Google Play and keep it installed for at least 14 days.
+
+An install from Play and one from the releases page update each other. Bugs and ideas go to the
+[issues](https://github.com/kalinbogatzevski/talq-android/issues).
 
 ## What it does
 
