@@ -84,12 +84,15 @@ private class EntryInterceptor(
         // Only GET cloud/user with the password proves it works (rule 9): a door that drops the header still gets a 200
         // on a route the server serves without a login.
         val userCheck = authorized && request.method == "GET" && request.url.encodedPath.endsWith(CLOUD_USER_PATH)
-        guard { route.report(plan.index, replyOf(response), authenticatedUser = userCheck) }
+        // A schedule 401 can mean that this user cannot read the input file; it says nothing about the password.
+        val fileAccessRefusal = response.code == 401 && request.method == "POST" &&
+            request.url.encodedPath.endsWith("/ocs/v2.php/taskprocessing/schedule")
+        if (!fileAccessRefusal) guard { route.report(plan.index, replyOf(response), authenticatedUser = userCheck) }
         // A 401 through a door that neither home nor a second entry has confirmed (D10). No owner may read it as
         // "signed out": an outbox would refuse its texts for good, an upload would fail, a feed would stop. To them it
         // is a connection that failed after the request left, and what waits goes again when the 401 clears. The
         // route has recorded it just above, so its probe settles it.
-        if (plan.index > 0 && response.code == 401 && response.networkResponse != null && guard { route.mayActOn401() } == false) {
+        if (!fileAccessRefusal && plan.index > 0 && response.code == 401 && response.networkResponse != null && guard { route.mayActOn401() } == false) {
             response.close()
             throw EntryDoor401Exception()
         }

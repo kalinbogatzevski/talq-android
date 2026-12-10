@@ -33,6 +33,7 @@ import talq.app.nav.TalqRoot
 import talq.app.theme.ThemedSystemBars
 import talq.app.theme.TalqTheme
 import talq.app.theme.TalqAppTheme
+import talq.app.ui.message.TranscriptLanguageSheetHost
 
 class MainActivity : ComponentActivity() {
     /**
@@ -86,6 +87,8 @@ class MainActivity : ComponentActivity() {
                     Box(if (covered) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
                         TalqRoot(appContainer)
                     }
+                    // A voice message's list of transcription languages: here, so a chat row scrolled away keeps it open.
+                    if (!covered) TranscriptLanguageSheetHost()
                     whatsNew?.let { if (!locked) WhatsNewScreen(it, onDone = appContainer.whatsNew::dismiss) }
                     if (locked) {
                         Box(

@@ -66,6 +66,13 @@ class ReceivedFiles(
 
     private val jobs = HashMap<String, Deferred<File>>()
 
+    /**
+     * Ids whose download the user asked for (open, share, save): only those show in [active]. A quiet download
+     * ([obtain], for the length and loudness of voice messages) shows nothing, so no ring flashes on every card;
+     * the user asking for the same file while it runs makes it show from then on.
+     */
+    private val asked = HashSet<String>()
+
     /** API 26-28 have no storage-permission-free Downloads: there the user picks the place. */
     val savesThroughPicker: Boolean get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
 
@@ -112,10 +119,17 @@ class ReceivedFiles(
         jobs[fileId]?.cancel()
     }
 
+    /** The file, downloaded quietly (or joined to its download on its way, or found in the cache). */
+    suspend fun obtain(file: RichObject): File = fetch(file).await()
+
+    /** The file when it is already complete in the cache, else null; for playing it from there. */
+    fun cached(file: RichObject): File? = target(file).takeIf { it.isFile && it.length() > 0 }
+
     /** Signing out: nothing of the account's files stays on the phone. */
     fun clearAll() {
         jobs.values.toList().forEach { it.cancel() }
         jobs.clear()
+        asked.clear()
         _active.value = emptyMap()
         notice.value = null
         scope.launch(Dispatchers.IO) { root().deleteRecursively() }
@@ -124,6 +138,9 @@ class ReceivedFiles(
     private fun act(file: RichObject, then: suspend (File) -> Unit) {
         scope.launch {
             try {
+                asked += file.id
+                // Joining a download that runs quietly: it shows from now on.
+                if (jobs[file.id]?.isActive == true) _active.update { if (file.id in it) it else it + (file.id to -1f) }
                 then(fetch(file).await())
             } catch (e: CancellationException) {
                 throw e
@@ -133,6 +150,8 @@ class ReceivedFiles(
                 // Its text may hold the file's name.
                 Log.w(TAG, "file action failed (${e::class.simpleName})")
                 notice.value = FileNotice("That didn't work for ${label(file)}.")
+            } finally {
+                asked -= file.id
             }
         }
     }
@@ -148,6 +167,7 @@ class ReceivedFiles(
             } finally {
                 jobs.remove(file.id)
                 _active.update { it - file.id }
+                asked -= file.id
             }
         }
         jobs[file.id] = job
@@ -159,7 +179,7 @@ class ReceivedFiles(
         val session = session() ?: throw IllegalStateException("not signed in")
         val out = target(file)
         if (withContext(Dispatchers.IO) { out.isFile && out.length() > 0 }) return out
-        _active.update { it + (file.id to -1f) }
+        if (file.id in asked) _active.update { it + (file.id to -1f) }
         val part = File(out.parentFile, out.name + ".part")
         try {
             val stream = withContext(Dispatchers.IO) {
@@ -174,7 +194,7 @@ class ReceivedFiles(
                     val percent = if (known > 0) (received * 100 / known).toInt().coerceIn(0, 100) else -1
                     if (percent != shown) {
                         shown = percent
-                        _active.update { it + (file.id to if (percent < 0) -1f else percent / 100f) }
+                        if (file.id in asked) _active.update { it + (file.id to if (percent < 0) -1f else percent / 100f) }
                     }
                 }
             } finally {

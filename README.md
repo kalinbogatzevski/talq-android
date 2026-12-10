@@ -60,7 +60,9 @@ Some features show only where your server has them.
 - **Members of a group**: who is in it, with presence and roles; moderators add people, groups and
   teams, remove them, and make or unmake moderators.
 - **Your own status and picture**, shown and set at the top of the list (the picture also in Settings).
-- **Voice messages**: touch and hold the microphone to record, let go to send.
+- **Voice messages**: touch and hold the microphone to record, let go to send. Where your server offers
+  speech-to-text, a **Transcribe** button under each voice message turns it into text you can select and
+  copy (see [Transcribing voice messages](#transcribing-voice-messages)).
 - **Files** you pick, photograph, drop or paste wait above the message box until you send them; other
   apps can share into TalQ. Photos (JPEG, HEIC) and videos (MP4, MOV, 3GP, Matroska, WebM) lose their
   location and are made smaller where that helps, unless you send the original (`PRIVACY.md` says what
@@ -104,6 +106,18 @@ Some features show only where your server has them.
 
 Android 8.0 (API 26) or newer, on ARM phones and tablets.
 
+## Transcribing voice messages
+
+The Transcribe button appears only when your Nextcloud server (30 or later) offers a speech-to-text
+provider, enabled under Administration settings → Artificial intelligence. One way: install the OpenAI
+and LocalAI integration app and add a service that points at any OpenAI-compatible Whisper endpoint, an
+in-house one included. Give the base URL ending in `/v1`; the endpoint must answer
+`POST /audio/transcriptions` with `response_format=verbose_json` as `application/json`. Then add a
+transcription model. Voice messages are MP3 (from TalQ for desktop) or 16 kHz mono WAV (from this app).
+Run `occ taskprocessing:worker` (Nextcloud 32.0.7 and later; `background-job:worker` before that) so a
+transcript starts within seconds instead of at the next cron run. Each person's transcripts are their own:
+TalQ asks the server for the text of a voice message for the account that taps Transcribe.
+
 ## Build
 
 Requires JDK 21 and the Android SDK with compileSdk 37.2.
@@ -139,6 +153,8 @@ approves the organisation before signing in. The launcher name and icon stay Tal
 - `app/` — the Android app: Compose UI, storage, push, notifications, uploads.
 
 ## Privacy
+
+Transcribe sends the voice message to your Nextcloud server, which passes it to the speech-to-text service your administrator set up. The app sends the audio nowhere else. The transcript is stored on your server for your account only.
 
 TalQ collects nothing and runs no server of its own. `PRIVACY.md` says what stays on the phone, what
 goes to your server, and what signing out deletes.

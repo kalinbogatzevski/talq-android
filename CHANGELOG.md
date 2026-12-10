@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.16.0
+
+- **Transcribe voice messages**: where your Nextcloud server offers speech-to-text (in its AI settings), a
+  **Transcribe** button under each voice message turns it into text you can select and copy, for voice
+  messages you sent and ones you received, also under Shared files → Voice. The audio goes only to your own
+  server, which passes it to the speech-to-text service your administrator set up, and the transcript is kept
+  there for your account. Where the server offers none, nothing changes. (README: "Transcribing voice
+  messages" says what a server needs.)
+- **Transcribe again, in the language you choose**: the transcript's menu has **Transcribe again** with a choice
+  of language: Automatic (the server's own detection), the languages you picked last, or any language the server
+  offers (searchable). The choice is kept for that conversation on this phone, which helps with short clips that
+  automatic detection can mistake for another language. The transcript can be hidden, shown again and copied.
+- **New voice message card**: the message's own sound shape as a waveform you can tap or drag to move through it,
+  its length, a playback speed button (1×, 1.5×, 2×, remembered), and a dot on received voice messages you have
+  not played yet. To draw the shape, voice messages and audio files up to 3 MB are downloaded once when they come
+  on screen (larger ones when you play them), and only the shape is kept.
+
 ## 0.15.8
 
 - **See the frame rate you send**: during a video call, your own camera preview shows how many frames per second

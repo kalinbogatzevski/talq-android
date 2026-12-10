@@ -62,6 +62,9 @@ class TalkSession private constructor(
 
     val rooms = RoomsRepository(this)
 
+    /** Voice-message transcripts, kept only while this account is signed in. */
+    val transcripts = VoiceTranscripts(this)
+
     /** What the user does to a conversation from its row in the list. */
     val roomActions = RoomActions(this)
 

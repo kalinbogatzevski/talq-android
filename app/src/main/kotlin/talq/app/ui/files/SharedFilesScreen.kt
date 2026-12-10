@@ -68,7 +68,8 @@ import talq.app.ui.common.userMessage
 import talq.app.ui.message.DownloadRing
 import talq.app.ui.message.FileCard
 import talq.app.ui.message.PlayMark
-import talq.app.ui.message.VoiceCard
+import talq.app.ui.message.RichVoiceCard
+import talq.app.ui.message.voiceTranscriptKey
 import talq.app.ui.message.downloadProgress
 import talq.core.SharedItemType
 import talq.core.TalkError
@@ -214,14 +215,17 @@ fun SharedFilesScreen(
                     detail = "What is shared in this conversation shows up here.",
                 )
                 tab == 0 -> MediaGrid(section, session, fileUi, onMore = { vm.loadMore(section) }, onLongPress = { actionsFor = it })
-                else -> FileList(section, voiceTab = tab == 2, fileUi, onMore = { vm.loadMore(section) }, onLongPress = { actionsFor = it })
+                else -> FileList(section, session, voiceTab = tab == 2, fileUi, onMore = { vm.loadMore(section) }, onLongPress = { actionsFor = it })
             }
         }
     }
 
     actionsFor?.let { m ->
         m.file?.let { file ->
-            FileActionsSheet(file, fileUi, onDismiss = { actionsFor = null }, onShowInChat = { onShowInChat(m) })
+            FileActionsSheet(file, fileUi, onDismiss = { actionsFor = null }, onShowInChat = { onShowInChat(m) },
+                transcript = voiceTranscriptKey(session, m, file)?.let { key ->
+                    (session.transcripts.states.collectAsStateWithLifecycle().value[key.customId] as? talq.core.model.Transcript.Done)?.text?.takeIf { it.isNotEmpty() }
+                })
         }
     }
     FileOverlays(fileUi, session)
@@ -296,6 +300,7 @@ private fun MediaGrid(
 @Composable
 private fun FileList(
     section: SharedSection,
+    session: TalkSession,
     voiceTab: Boolean,
     fileUi: FileUi,
     onMore: () -> Unit,
@@ -307,7 +312,7 @@ private fun FileList(
             val file: RichObject = m.file ?: return@items
             Column(Modifier.fillMaxWidth().onSecondaryClick { onLongPress(m) }.padding(vertical = 3.dp)) {
                 if (voiceTab || file.isAudio) {
-                    VoiceCard(file, voiceMessage = m.isVoiceMessage, onLongPress = { onLongPress(m) })
+                    RichVoiceCard(file, voiceMessage = m.isVoiceMessage, message = m, session = session, onLongPress = { onLongPress(m) }, onBubble = false)
                 } else {
                     FileCard(file, onClick = { fileUi.open(file) }, onLongPress = { onLongPress(m) }, modifier = Modifier.fillMaxWidth())
                 }

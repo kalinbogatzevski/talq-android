@@ -93,6 +93,7 @@ class ChatViewModel(
         if (lastRead == 0L) 0L else maxOf(lastRead, unread.state.value.seenUpTo(bucket ?: -1L))
 
     init {
+        session.transcripts.refreshOffered()
         if (!roomKnown) {
             viewModelScope.launch {
                 val room = session.rooms.rooms.mapNotNull { list -> list.firstOrNull { it.token == token } }.first()

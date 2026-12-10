@@ -1,0 +1,1 @@
+0.16.0: Transcribe voice messages, where your Nextcloud server offers speech-to-text; Transcribe again in a language you choose, kept per conversation. A new voice message card with a waveform you can drag, playback speed and an unplayed mark.

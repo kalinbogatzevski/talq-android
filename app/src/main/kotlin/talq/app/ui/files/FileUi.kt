@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -49,6 +50,8 @@ import talq.app.files.FileNotice
 import talq.app.files.ReceivedFiles
 import talq.app.theme.TalqTheme
 import talq.app.ui.message.ImageViewer
+import talq.app.ui.chat.copyToClipboard
+import talq.app.ui.chat.sayAnywhere
 import talq.core.model.RichObject
 import talq.core.repo.TalkSession
 
@@ -215,7 +218,9 @@ fun FileActionsSheet(
     ui: FileUi,
     onDismiss: () -> Unit,
     onShowInChat: (() -> Unit)? = null,
+    transcript: String? = null,
 ) {
+    val context = LocalContext.current
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
             Text(
@@ -233,6 +238,11 @@ fun FileActionsSheet(
             FileSheetAction("Share", { Icon(Icons.Outlined.Share, contentDescription = null) }) {
                 onDismiss()
                 ui.share(file)
+            }
+            if (transcript != null) FileSheetAction("Copy transcript", { Icon(Icons.Outlined.ContentCopy, contentDescription = null) }) {
+                copyToClipboard(context, transcript, "Transcript")
+                sayAnywhere(context, "Transcript copied")
+                onDismiss()
             }
             if (onShowInChat != null) {
                 FileSheetAction("Show in chat", { Icon(Icons.AutoMirrored.Outlined.Chat, contentDescription = null) }) {

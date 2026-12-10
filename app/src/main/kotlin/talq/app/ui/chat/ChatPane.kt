@@ -6,6 +6,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import kotlinx.coroutines.flow.collectLatest
 import talq.app.ui.message.DayPill
+import talq.app.ui.message.voiceTranscriptKey
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -1192,6 +1193,12 @@ fun ChatPane(
     }
 
     actionsFor?.let { m ->
+        val transcript = m.file?.let { file ->
+            voiceTranscriptKey(session, m, file)?.let { key ->
+                (session.transcripts.states.collectAsStateWithLifecycle().value[key.customId] as? talq.core.model.Transcript.Done)
+                    ?.text?.takeIf { it.isNotEmpty() }
+            }
+        }
         MessageActionsSheet(
             message = m,
             canReply = !readOnly && m.isReplyable && !m.deleted && editing == null,
@@ -1204,6 +1211,12 @@ fun ChatPane(
             },
             onCopy = {
                 copyToClipboard(context, m.plainText)
+                actionsFor = null
+            },
+            transcript = transcript,
+            onCopyTranscript = {
+                copyToClipboard(context, transcript.orEmpty(), "Transcript")
+                sayAnywhere(context, "Transcript copied")
                 actionsFor = null
             },
             onReaction = { emoji ->
@@ -1310,6 +1323,8 @@ internal fun MessageActionsSheet(
     onDismiss: () -> Unit,
     onReply: () -> Unit,
     onCopy: () -> Unit,
+    transcript: String? = null,
+    onCopyTranscript: () -> Unit = {},
     onReaction: (String) -> Unit,
     onOpenTopic: () -> Unit,
     onForward: (() -> Unit)?,
@@ -1363,6 +1378,7 @@ internal fun MessageActionsSheet(
                 SheetAction("Share", { Icon(Icons.Outlined.Share, contentDescription = null) }) { onShare(file) }
             }
             if (copyable(message)) SheetAction("Copy text", { Icon(Icons.Outlined.ContentCopy, contentDescription = null) }, onCopy)
+            if (transcript != null) SheetAction("Copy transcript", { Icon(Icons.Outlined.ContentCopy, contentDescription = null) }, onCopyTranscript)
             // This one message to another conversation (desktop's right-click Forward).
             if (onForward != null) SheetAction("Forward", { Icon(Icons.AutoMirrored.Filled.Forward, contentDescription = null) }, onForward)
             if (showOpenTopic) SheetAction("Open topic", { Icon(Icons.Outlined.Forum, contentDescription = null) }, onOpenTopic)

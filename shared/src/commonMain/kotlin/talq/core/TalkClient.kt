@@ -48,6 +48,11 @@ import talq.core.model.Room
 import talq.core.model.RoomBot
 import talq.core.model.RoomParticipant
 import talq.core.model.ScheduledMessage
+import talq.core.model.ScheduleAnswer
+import talq.core.model.SpeechLanguage
+import talq.core.model.SpeechTask
+import talq.core.model.SPEECH_TO_TEXT_TYPE
+import talq.core.model.TRANSCRIPT_APP_ID
 import talq.core.model.TalkCapabilities
 import talq.core.model.TalkNotification
 import talq.core.model.TalkThreadInfo
@@ -333,6 +338,73 @@ class TalkClient(
 
     suspend fun capabilities(): TalkCapabilities =
         TalkCapabilities.fromOcsData(ocs(HttpMethod.Get, "cloud/capabilities").objectData("capabilities"))
+
+    // ---------------------------------------------------------------- core TaskProcessing
+
+    /**
+     * The languages the server lists for speech to text, or null when it does not offer speech to text at all (a
+     * server with no task types answers `types` as `[]`). The list may be empty: the provider takes no language. Its
+     * default value is left out, because leaving the input out asks for exactly that ("Automatic").
+     */
+    suspend fun speechToTextLanguages(): List<SpeechLanguage>? {
+        val types = ocs(HttpMethod.Get, "taskprocessing/tasktypes").data.asObject()?.obj("types") ?: return null
+        if (!types.containsKey(SPEECH_TO_TEXT_TYPE)) return null
+        val type = types.obj(SPEECH_TO_TEXT_TYPE) ?: return emptyList()
+        // Each is `[]` instead of an object when the provider has none.
+        val default = type.obj("optionalInputShapeDefaults")?.str("language").orEmpty()
+        return type.obj("optionalInputShapeEnumValues")?.arr("language").orEmpty()
+            .mapNotNull { it.asObject() }
+            .mapNotNull { e ->
+                val value = e.str("value")
+                if (value.isBlank() || value == default) null else SpeechLanguage(value, e.str("name").ifBlank { value })
+            }
+            .distinctBy { it.value }
+    }
+
+    suspend fun speechTasksFor(customId: String): List<SpeechTask> =
+        ocs(HttpMethod.Get, "taskprocessing/tasks/app/$TRANSCRIPT_APP_ID", query = mapOf("customId" to customId))
+            .data.asObject()?.arr("tasks")?.mapNotNull { it.asObject()?.speechTask() }.orEmpty()
+
+    /** [language]: one of [speechToTextLanguages]' values (the server refuses any other with a 400); null = Automatic. */
+    suspend fun scheduleSpeechToText(fileId: Long, customId: String, language: String? = null): ScheduleAnswer {
+        val r = ocsRaw(HttpMethod.Post, "taskprocessing/schedule", body = buildJsonObject {
+            put("type", SPEECH_TO_TEXT_TYPE)
+            put("appId", TRANSCRIPT_APP_ID)
+            put("customId", customId)
+            put("input", buildJsonObject {
+                put("input", fileId)
+                if (language != null) put("language", language)
+            })
+        }, once = true)
+        return when (r.status) {
+            200 -> r.data.asObject()?.obj("task")?.speechTask()?.let { ScheduleAnswer.Scheduled(it) }
+                ?: ScheduleAnswer.Failed(200)
+            400 -> ScheduleAnswer.BadInput(r.detail)
+            401 -> ScheduleAnswer.NoFileAccess
+            412 -> ScheduleAnswer.Unavailable
+            429 -> ScheduleAnswer.RateLimited
+            else -> ScheduleAnswer.Failed(r.status)
+        }
+    }
+
+    suspend fun speechTask(id: Long): SpeechTask? {
+        val r = ocsRaw(HttpMethod.Get, "taskprocessing/task/$id")
+        if (r.status == 404) return null
+        if (!r.isSuccess) throw errorFor(r)
+        return r.data.asObject()?.obj("task")?.speechTask()
+            ?: throw TalkError.Protocol("speech task: expected a task")
+    }
+
+    suspend fun cancelSpeechTask(id: Long) {
+        val r = ocsRaw(HttpMethod.Post, "taskprocessing/tasks/$id/cancel")
+        if (r.status != 404 && !r.isSuccess) throw errorFor(r)
+    }
+
+    private fun JsonObject.speechTask(): SpeechTask? {
+        val id = long("id")
+        if (id <= 0L) return null
+        return SpeechTask(id, str("status"), obj("output")?.str("output"), str("userFacingErrorMessage").takeIf { it.isNotBlank() })
+    }
 
     suspend fun currentUser(): UserInfo {
         val o = ocs(HttpMethod.Get, "cloud/user").objectData("user")

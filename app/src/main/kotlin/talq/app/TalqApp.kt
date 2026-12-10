@@ -47,6 +47,7 @@ import talq.app.data.MessageStore
 import talq.app.data.NotifyLevelStore
 import talq.app.data.NotifyNoticeStore
 import talq.app.data.RoomTabStore
+import talq.app.data.TranscriptLanguageStore
 import talq.app.data.SavedListStore
 import talq.app.data.UnsentStore
 import talq.app.diag.DebugLogSender
@@ -57,6 +58,8 @@ import talq.app.files.UploadManager
 import talq.app.files.UploadState
 import talq.app.files.VoiceMessages
 import talq.app.files.VoicePlayer
+import talq.app.files.VoiceWaveform
+import talq.app.files.PlayedVoiceStore
 import talq.app.folders.FolderController
 import talq.app.nav.DeepLink
 import talq.app.net.EntryOverrideStore
@@ -148,14 +151,23 @@ class AppContainer(context: Context) {
     /** Files received in chats: downloaded into the cache, opened, shared, saved (see [ReceivedFiles]). */
     val received = ReceivedFiles(appContext, scope) { session }
 
+    /** Length and loudness of voice messages and audio files, for their cards (see [VoiceWaveform]). */
+    val waveforms = VoiceWaveform(appContext, scope, received)
+
+    /** Which received voice messages were played on this phone; clearing it clears [waveforms] too. */
+    val playedVoice = PlayedVoiceStore(appContext) { waveforms.clear() }
+
+    /** The transcription language chosen per conversation (see [TranscriptLanguageStore]). */
+    val transcriptLanguages = TranscriptLanguageStore(appContext)
+
     /**
      * The one voice message (or audio file) that can be playing; none starts while a voice message
      * is recorded. Failing to stream, it is downloaded and opened.
      */
-    val voice: VoicePlayer = VoicePlayer(appContext, scope, { session }, { voiceMessages.state.value is RecordingState.Recording }) { file ->
+    val voice: VoicePlayer = VoicePlayer(appContext, scope, { session }, { voiceMessages.state.value is RecordingState.Recording }, { file ->
         received.notice.value = FileNotice("Couldn't play ${file.name.ifBlank { "that" }} here. Downloading it to open in another app.")
         received.open(file)
-    }
+    }, { file -> received.cached(file) })
 
     /** Notification levels of conversations and topics, kept for the push handler (see [NotifyLevelStore]). */
     val notifyLevels = NotifyLevelStore(appContext)
@@ -403,6 +415,8 @@ class AppContainer(context: Context) {
         uploads.clearAll()
         voice.stop()
         received.clearAll()
+        playedVoice.clear()
+        transcriptLanguages.clear()
         clearImages()
         shift.signedOut()
         // A way out of an account: the next sign-in, to any account, starts settings sync with a first contact.
@@ -775,6 +789,8 @@ class AppContainer(context: Context) {
     private suspend fun opened(session: TalkSession) {
         // Before anything asks the server for topics: every level it reports is kept.
         val account = NotificationGate.accountKey(session)
+        // Voice messages older than this account's first run with played marks count as played (no dot on each).
+        playedVoice.begin(account)
         notifyLevels.account = account
         session.topicLevelListener = { token, levels -> notifyLevels.putTopics(account, token, levels) }
         uploads.opened(session)

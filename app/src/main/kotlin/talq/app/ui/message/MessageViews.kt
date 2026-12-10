@@ -289,7 +289,9 @@ private fun BubbleBody(
         when {
             file.isImage && file.previewAvailable -> ImageAttachment(file, session, onClick = { onOpenImage(file) }, onLongPress = onLongPress)
             file.isVideo -> VideoAttachment(file, session, onClick = { onOpenFile(file) }, onLongPress = onLongPress)
-            file.isAudio || m.isVoiceMessage -> VoiceCard(file, voiceMessage = m.isVoiceMessage, onLongPress = onLongPress)
+            file.isAudio || m.isVoiceMessage -> Column {
+                RichVoiceCard(file, voiceMessage = m.isVoiceMessage, message = m, session = session, onLongPress = onLongPress)
+            }
             else -> FileCard(file, onClick = { onOpenFile(file) }, onLongPress = onLongPress)
         }
     }

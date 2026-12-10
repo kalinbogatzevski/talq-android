@@ -46,13 +46,17 @@ leave the phone; the rest is kept as it is.
   copy into your Pictures or Downloads folder (on Android 8 and 9, where you choose). Tapping an app (APK)
   sent in a chat puts a copy of it into Downloads the same way, for you to install from there; if an
   identical copy is already there, that one is used.
+- **Voice messages and audio files** of 3 MB or less that appear in a chat or in a conversation's shared files are
+  downloaded into that cache, so the app can show their length and loudness; a larger voice message (up to 30 MB) is
+  downloaded there in full when you first play it or tap its bars. The app keeps a small loudness summary of each in
+  the cache and, for each account, which voice messages were played on this phone. Both are deleted at sign-out.
 - **Settings and small lists**: theme, sounds, sorting and the like, the push registration (its keys
   encrypted by the push library), the push app in use and its name (also under your server's address
   and login name) and, if you were asked about Google Play services and chose to keep your push app,
   that answer (under the same), whether App lock is on and how soon it locks again, which conversations are marked sensitive, the notification level of conversations and topics, the tab last open in a conversation, your
   folders (their names, their order and, by room code, which conversations are in them), and for each
   one-to-one conversation a number made from the other person's name, by which a notification is told
-  apart.
+  apart; and the language you chose for transcribing a conversation's voice messages, with the last two you chose.
 - **What Android shows for the app**: notifications, with the message in them (for a conversation
   marked sensitive neither the message nor any name); a ringing call, with the caller's name, also
   over the lock screen; and the names and pictures of up to five recent conversations, never sensitive
@@ -84,6 +88,10 @@ leave the phone; the rest is kept as it is.
 
 ## Where data goes
 
+- **Voice-message transcription**: when you tap Transcribe, the app asks your Nextcloud server to transcribe that
+  voice message, in the language you chose for the conversation if you chose one. Your server may pass its audio to
+  the speech-to-text service its administrator set up. The transcript is kept on your server for your account; the
+  app holds the copy it shows in memory until you switch accounts or sign out.
 - **Your Nextcloud server**: every request, signed with your app password. The app sends your
   sign-in to no other host than your server and the other ways in to it named below, also when a download
   is redirected elsewhere. What you do in the app goes
@@ -214,7 +222,8 @@ leave the phone; the rest is kept as it is.
   the server cannot be reached at that moment, the sign-in screen says so: remove "TalQ for Android"
   under Security, Devices & sessions in your Nextcloud.
 - It deletes from the phone: the account, the saved conversation list and messages, messages and files
-  not sent yet, drafts, downloaded files, cached pictures, the app's notifications, the push
+  not sent yet, drafts, downloaded files, cached pictures, the loudness summaries of voice messages and audio files,
+  which voice messages were played, the transcription languages chosen, the app's notifications, the push
   registration with its keys, the push app in use and your answer about Google Play services (of
   every account signed in before too), the time of the last push, the steps of recent calls, notification levels, remembered tabs, any ERP pairing, settings
   sync's record of what it last took from the settings file and its random id, and the conversations in the share sheet and under the
@@ -224,8 +233,8 @@ leave the phone; the rest is kept as it is.
   account; and the settings sync switch of each account. The encryption keys stay in the Android Keystore, with nothing left for them to open.
 - It cannot take back: files you saved, or opened or shared with another app; a conversation you put
   on your home screen yourself (it loses its name and picture and is switched off); and what is on
-  your server: messages, files, your status, your picture, the folders file, the settings file, and scheduled messages,
-  which are still sent.
+  your server: messages, files, your status, your picture, transcripts of voice messages, the folders file, the
+  settings file, and scheduled messages, which are still sent.
 - If your server no longer accepts the app password, for example because you removed the phone there,
   the app signs out by itself as soon as it finds out, in use or as it starts, and deletes the same.
   Android's own "Clear storage" for the app removes what the app keeps.
