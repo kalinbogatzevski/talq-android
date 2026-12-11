@@ -1,0 +1,1 @@
+0.17.0: Interface size in Settings > Appearance makes the whole app larger or smaller (80-200 %), as in TalQ for desktop, with Ctrl+= / Ctrl+- / Ctrl+0 on a keyboard. What's new after an update opens with the release's picture.

@@ -22,7 +22,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import talq.app.theme.ZoomedModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -90,7 +90,7 @@ fun TopicsSheet(
     val showGeneral = needle.isEmpty() || "General".contains(needle, ignoreCase = true)
     val now = System.currentTimeMillis()
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ZoomedModalBottomSheet(onDismissRequest = onDismiss) {
         // Full height inside the sheet, so it opens half way and can be pulled up.
         Column(Modifier.fillMaxWidth().fillMaxHeight()) {
             OutlinedTextField(

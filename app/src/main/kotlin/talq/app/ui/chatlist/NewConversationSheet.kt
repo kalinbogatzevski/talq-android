@@ -39,7 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import talq.app.theme.ZoomedModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
@@ -332,7 +332,7 @@ fun NewConversationSheet(session: TalkSession, model: NewConversationModel, onDi
         shownPeople(model.search).let { all -> if (group) all else all.filter { it.isUser } }
     }
 
-    ModalBottomSheet(onDismissRequest = { if (!model.busy) onDismiss() }, sheetState = sheetState) {
+    ZoomedModalBottomSheet(onDismissRequest = { if (!model.busy) onDismiss() }, sheetState = sheetState) {
         // Back leaves "New group" first.
         BackHandler(enabled = group && !busy) { model.switchGroup(false) }
         Column(Modifier.fillMaxWidth().fillMaxHeight().navigationBarsPadding().imePadding()) {

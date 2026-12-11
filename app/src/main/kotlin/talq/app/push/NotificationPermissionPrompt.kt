@@ -6,7 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.AlertDialog
+import talq.app.theme.ZoomedAlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,7 +39,7 @@ fun NotificationPermissionPrompt() {
         show = false
     }
 
-    AlertDialog(
+    ZoomedAlertDialog(
         onDismissRequest = { done() },
         title = { Text("Notifications") },
         text = { Text("${appName()} can tell you about new messages and mentions while it is closed. Android asks for your permission first.") },

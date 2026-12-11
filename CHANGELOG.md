@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.17.0
+
+- **What's new has a picture**: the screen after an update opens with the release's picture, the same one TalQ
+  for desktop shows on its start screen, with the title and version on it.
+- **Interface size**: Settings > Appearance > Interface size makes the whole app larger or smaller, from 80 % to
+  200 % in eight steps, as in TalQ for desktop: text, icons and cards together. It applies at once, with no restart,
+  also to the app's own dialogs, menus and sheets, and stays on this phone (it is not part of "Keep my settings in sync"). With a
+  keyboard attached, Ctrl+= and Ctrl+- change it and Ctrl+0 goes back to 100 %.
+
 ## 0.16.1
 
 - **Forward always delivers files**: forwarding a file someone else sent you used to send only a line such as

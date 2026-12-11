@@ -21,14 +21,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
+import talq.app.theme.ZoomedDropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import talq.app.theme.ZoomedModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -190,7 +190,7 @@ fun OwnStatusSheet(controller: OwnStatusController, session: TalkSession, onDism
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ZoomedModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(bottom = 12.dp),
         ) {
@@ -284,7 +284,7 @@ fun OwnStatusSheet(controller: OwnStatusController, session: TalkSession, onDism
                         Text(clearAfter?.label ?: keptClearLabel(context, ui.status))
                         Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
                     }
-                    DropdownMenu(expanded = clearMenu, onDismissRequest = { clearMenu = false }) {
+                    ZoomedDropdownMenu(expanded = clearMenu, onDismissRequest = { clearMenu = false }) {
                         for (choice in ClearAfter.entries) {
                             DropdownMenuItem(text = { Text(choice.label) }, onClick = {
                                 edit()

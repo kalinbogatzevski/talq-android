@@ -27,7 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
+import talq.app.theme.ZoomedDialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.MediaItem
@@ -56,7 +56,7 @@ fun VideoPlayer(
     onPosition: (Long) -> Unit = {},
     snackbar: SnackbarHostState? = null,
 ) {
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    ZoomedDialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val context = LocalContext.current
         val failed by rememberUpdatedState(onFailed)
         val position by rememberUpdatedState(onPosition)

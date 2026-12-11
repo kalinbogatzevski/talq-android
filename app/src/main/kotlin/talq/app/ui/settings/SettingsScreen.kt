@@ -33,7 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
+import talq.app.theme.ZoomedAlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -74,6 +74,7 @@ import talq.app.appContainer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import talq.app.data.ChatPattern
+import talq.app.data.InterfaceScale
 import talq.app.data.ThemeChoice
 import talq.app.ui.chat.ChatBackground
 import talq.app.ui.chat.PREVIEW_TILE
@@ -284,7 +285,7 @@ fun SettingsScreen(
                 )
             }
             if (choosingRoute) {
-                AlertDialog(
+                ZoomedAlertDialog(
                     onDismissRequest = { choosingRoute = false },
                     title = { Text("Deliver notifications through") },
                     text = {
@@ -469,7 +470,7 @@ fun SettingsScreen(
     }
 
     if (confirmLogout) {
-        AlertDialog(
+        ZoomedAlertDialog(
             onDismissRequest = { confirmLogout = false },
             title = { Text("Log out?") },
             text = { Text("$appName's access to your account is revoked on the server and removed from this phone.") },
@@ -589,11 +590,11 @@ private fun AppearanceSection() {
         TextButton(onClick = { choosing = true }) { Text("Change") }
     }
     if (choosing) {
-        AlertDialog(
+        ZoomedAlertDialog(
             onDismissRequest = { choosing = false },
             title = { Text("Theme") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     ThemeChoice.entries.forEach { choice ->
                         val pick = {
                             choosing = false
@@ -619,6 +620,52 @@ private fun AppearanceSection() {
         )
     }
     ChatPatternSetting()
+    InterfaceSizeSetting()
+}
+
+/**
+ * "Interface size": the whole app larger or smaller in steps, as on TalQ for desktop. It applies as soon as a step is
+ * picked (talq.app.theme.TalqAppTheme) and stays on this phone: settings sync does not carry it.
+ */
+@Composable
+private fun InterfaceSizeSetting() {
+    val appearance = LocalContext.current.appContainer.appearance
+    val scale by appearance.interfaceScale.collectAsStateWithLifecycle()
+    var choosing by remember { mutableStateOf(false) }
+    SettingRow(
+        title = "Interface size",
+        value = InterfaceScale.label(scale),
+        detail = "The whole app: text, icons and cards. With a keyboard: Ctrl+= and Ctrl+-, and Ctrl+0 for 100 %.",
+    )
+    Row(Modifier.padding(horizontal = 8.dp)) {
+        TextButton(onClick = { choosing = true }) { Text("Change") }
+    }
+    if (choosing) {
+        ZoomedAlertDialog(
+            onDismissRequest = { choosing = false },
+            title = { Text("Interface size") },
+            text = {
+                // Scrolls: at the larger sizes the eight steps no longer fit the dialog on a phone.
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    InterfaceScale.steps.forEach { step ->
+                        val pick = {
+                            choosing = false
+                            appearance.setInterfaceScale(step)
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().clickable(onClick = pick).padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = step == scale, onClick = pick)
+                            Spacer(Modifier.width(8.dp))
+                            Text(InterfaceScale.label(step), style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { choosing = false }) { Text("Close") } },
+        )
+    }
 }
 
 /** The pattern behind the messages of a conversation (ui/chat/ChatWallpaper.kt), or none. */
@@ -632,11 +679,11 @@ private fun ChatPatternSetting() {
         TextButton(onClick = { choosing = true }) { Text("Change") }
     }
     if (choosing) {
-        AlertDialog(
+        ZoomedAlertDialog(
             onDismissRequest = { choosing = false },
             title = { Text("Chat background") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     ChatPattern.entries.forEach { choice ->
                         val pick = {
                             choosing = false

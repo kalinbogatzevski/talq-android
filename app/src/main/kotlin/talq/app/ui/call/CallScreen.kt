@@ -43,11 +43,11 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
-import androidx.compose.material3.AlertDialog
+import talq.app.theme.ZoomedAlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import talq.app.theme.ZoomedModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -287,7 +287,7 @@ private fun Starter(request: CallActivity.Request, onRequest: (CallActivity.Requ
                 else -> LaunchedEffect(Unit) { onDone() }
             }
         }
-        StartPhase.Consent -> AlertDialog(
+        StartPhase.Consent -> ZoomedAlertDialog(
             onDismissRequest = { cancel() },
             title = { Text("This call may be recorded") },
             text = { Text("The server asks everyone to agree to a possible recording before joining a call.") },
@@ -610,7 +610,7 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
         }
     }
     if (choosingOutput) {
-        ModalBottomSheet(onDismissRequest = { choosingOutput = false }) {
+        ZoomedModalBottomSheet(onDismissRequest = { choosingOutput = false }) {
             Column(Modifier.padding(bottom = 24.dp)) {
                 for (o in outputs) {
                     Row(

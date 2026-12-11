@@ -33,13 +33,13 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Unarchive
-import androidx.compose.material3.AlertDialog
+import talq.app.theme.ZoomedAlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import talq.app.theme.ZoomedModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -326,7 +326,7 @@ private fun RoomMenuSheet(
         if (!busy && onAction(action)) started = true
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ZoomedModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
             Text(
                 room.displayName,
@@ -504,7 +504,7 @@ private fun CheckRow(label: String, checked: Boolean, role: Role, enabled: Boole
 @Composable
 private fun LeaveDialog(name: String, deletes: Boolean, leaving: Boolean, onLeave: () -> Unit, onDismiss: () -> Unit) {
     val colors = TalqTheme.colors
-    AlertDialog(
+    ZoomedAlertDialog(
         onDismissRequest = { if (!leaving) onDismiss() },
         title = { Text("Leave this conversation?") },
         text = {

@@ -4,6 +4,8 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** The themes, as on desktop TalQ, plus following the phone's own light/dark setting. */
 enum class ThemeChoice(val id: String, val label: String, val description: String) {
@@ -35,10 +37,44 @@ enum class ChatPattern(val id: String, val label: String, val description: Strin
 }
 
 /**
+ * "Interface size": how much larger or smaller the whole app is drawn (text, icons and cards together), as a
+ * factor. The steps, and the way they read ("125 %"), are TalQ for desktop's, so the same figure means the
+ * same on both. Only these exact steps are ever stored or applied.
+ */
+object InterfaceScale {
+    /** The sizes on offer, smallest first. */
+    val steps: List<Float> = listOf(0.8f, 0.9f, 1.0f, 1.1f, 1.25f, 1.5f, 1.75f, 2.0f)
+
+    /** 100 %: what the app is until a size is picked. */
+    const val DEFAULT = 1.0f
+
+    /**
+     * The step closest to [scale]: a stored value that is no step (a damaged file, a later version's) is
+     * pulled onto one. Everything below works from this, so a step is never judged by comparing floats.
+     */
+    fun nearest(scale: Float): Float {
+        if (scale.isNaN()) return DEFAULT
+        return steps.minByOrNull { abs(it - scale) } ?: DEFAULT
+    }
+
+    /** The step after [from], or [from]'s own step at the largest. */
+    fun larger(from: Float): Float = steps[(indexOf(from) + 1).coerceAtMost(steps.lastIndex)]
+
+    /** The step before [from], or [from]'s own step at the smallest. */
+    fun smaller(from: Float): Float = steps[(indexOf(from) - 1).coerceAtLeast(0)]
+
+    /** "125 %": how a step reads in the list and on the settings row. */
+    fun label(scale: Float): String = "${(nearest(scale) * 100).roundToInt()} %"
+
+    private fun indexOf(scale: Float): Int = steps.indexOf(nearest(scale))
+}
+
+/**
  * How the app looks, on this device. Not tied to an account: signing out keeps it. Read
  * synchronously at start (a small preferences file) so the first frame already has the theme
  * (and whether the list shows folders). Still stored here per device, but with "Keep my settings in
  * sync" on, the theme and the chat background follow the account's settings file (talq.app.settingssync).
+ * The interface size is the exception: it follows the phone's screen and stays on this phone.
  */
 class AppearanceStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("appearance", Context.MODE_PRIVATE)
@@ -102,8 +138,35 @@ class AppearanceStore(context: Context) {
         _chatPattern.value = pattern
     }
 
+    private val _interfaceScale = MutableStateFlow(InterfaceScale.nearest(prefs.getFloat(KEY_INTERFACE_SCALE, InterfaceScale.DEFAULT)))
+
+    /**
+     * "Interface size", as one of [InterfaceScale.steps] (TalqAppTheme applies it to every screen as soon
+     * as it changes). On this device only: it suits this phone's screen, so it is never synced (settings
+     * sync does not list it) and signing out keeps it.
+     */
+    val interfaceScale: StateFlow<Float> = _interfaceScale.asStateFlow()
+
+    /** Takes the step closest to [scale]. */
+    fun setInterfaceScale(scale: Float) {
+        val step = InterfaceScale.nearest(scale)
+        if (_interfaceScale.value == step) return
+        prefs.edit().putFloat(KEY_INTERFACE_SCALE, step).apply()
+        _interfaceScale.value = step
+    }
+
+    /** One step larger (Ctrl+= on a keyboard); nothing past the largest. */
+    fun zoomIn() = setInterfaceScale(InterfaceScale.larger(_interfaceScale.value))
+
+    /** One step smaller (Ctrl+-); nothing past the smallest. */
+    fun zoomOut() = setInterfaceScale(InterfaceScale.smaller(_interfaceScale.value))
+
+    /** Back to 100 % (Ctrl+0). */
+    fun zoomReset() = setInterfaceScale(InterfaceScale.DEFAULT)
+
     private companion object {
         const val KEY_THEME = "theme"
+        const val KEY_INTERFACE_SCALE = "interface_scale"
         const val KEY_CHAT_PATTERN = "chat_pattern"
         const val KEY_SHOW_FOLDERS = "show_folders"
         const val KEY_LIST_WIDTH = "list_pane_width_dp"

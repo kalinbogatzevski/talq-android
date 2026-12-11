@@ -20,13 +20,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material3.AlertDialog
+import talq.app.theme.ZoomedAlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import talq.app.theme.ZoomedModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -315,7 +315,7 @@ fun ScheduledMessagesSheet(session: TalkSession, token: String, onDismiss: () ->
     // A message scheduled elsewhere, or before the app was ended, holds ids without a known name.
     LaunchedEffect(vm.items) { vm.items?.let { list -> resolveMentionNames(session, token, drafts, list.map { it.message }) } }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ZoomedModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
             Text(
                 "Scheduled messages",
@@ -430,7 +430,7 @@ private fun EditScheduledDialog(vm: ScheduledMessagesModel, maxLength: Int) {
     val over = messageOver(text.trim(), maxLength)
     var picking by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    ZoomedAlertDialog(
         onDismissRequest = vm::cancelEdit,
         title = { Text("Edit scheduled message") },
         text = {

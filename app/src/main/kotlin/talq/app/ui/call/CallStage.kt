@@ -68,7 +68,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
@@ -145,7 +145,10 @@ fun PeopleGrid(call: CallController.ActiveCall, participants: List<CallParticipa
 @Composable
 fun PersonTile(call: CallController.ActiveCall, p: CallParticipant, videos: Map<SubscriberKey, VideoTrack>, modifier: Modifier) {
     val colors = TalqTheme.colors
-    val density = LocalDensity.current
+    // The tile's size on the screen in the phone's own dp, which is what the layer is chosen for. Not this
+    // composition's density: "Interface size" (TalqAppTheme) rescales that, and a bigger interface would then ask
+    // the sender for a lower-quality picture of the same pixels.
+    val phoneDensity = LocalContext.current.resources.displayMetrics.density
     val track = videos[SubscriberKey(p.sid, StreamKind.Camera)]
     val signal by call.engine.signalQuality.collectAsStateWithLifecycle()
     var layer by remember(p.sid) { mutableIntStateOf(-1) }
@@ -160,7 +163,7 @@ fun PersonTile(call: CallController.ActiveCall, p: CallParticipant, videos: Map<
             .background(colors.bgSecondary)
             .then(if (p.speaking) Modifier.border(3.dp, colors.amber, shape) else Modifier)
             .onSizeChanged { size ->
-                val heightDp = with(density) { size.height.toDp().value }
+                val heightDp = size.height / phoneDensity
                 val next = substreamFor(heightDp, layer)
                 if (next != layer) {
                     layer = next

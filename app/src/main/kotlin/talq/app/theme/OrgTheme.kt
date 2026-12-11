@@ -41,12 +41,20 @@ private fun Int.color(): Color = Color(0xFF000000.toInt() or (this and 0xFFFFFF)
  * The app's theme as the person and their organisation set it: the theme they picked, else the
  * organisation's default, else following the phone; and the organisation's colour. [fixed] forces a
  * theme (the call screen is always Vivid) but keeps the colour.
+ *
+ * It also applies "Interface size" (this phone's own setting, see [InterfaceZoom]) to everything inside, as soon as
+ * it changes. Every activity's content goes through here, so every screen, the lock screen and "What's new"
+ * included. A dialog, sheet or menu opens a window that does not inherit it: those use the Zoomed... versions
+ * in ZoomedWindows.kt.
  */
 @Composable
 fun TalqAppTheme(container: AppContainer, fixed: ThemeChoice? = null, content: @Composable () -> Unit) {
     val picked by container.appearance.picked.collectAsStateWithLifecycle()
     val organisation by container.organisation.state.collectAsStateWithLifecycle()
+    val scale by container.appearance.interfaceScale.collectAsStateWithLifecycle()
     val org = organisation
     val choice = fixed ?: picked ?: ThemeChoice.fromId(org?.theme)
-    TalqTheme(choice, org?.accent, content)
+    InterfaceZoom(scale) {
+        TalqTheme(choice, org?.accent, content)
+    }
 }

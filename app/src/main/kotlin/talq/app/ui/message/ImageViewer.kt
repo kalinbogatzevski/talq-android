@@ -51,7 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
+import talq.app.theme.ZoomedDialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
@@ -88,7 +88,7 @@ fun ImageViewer(
     onPage: (Int) -> Unit = {},
 ) {
     if (images.isEmpty()) return
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    ZoomedDialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val pager = rememberPagerState(initialPage = start.coerceIn(0, images.lastIndex)) { images.size }
         // While the picture in front is zoomed, a sideways drag pans it instead of turning the page.
         var zoomed by remember { mutableStateOf(false) }

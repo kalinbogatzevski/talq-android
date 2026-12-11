@@ -23,7 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material3.DropdownMenu
+import talq.app.theme.ZoomedDropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -394,7 +394,7 @@ private fun TileReactions(
         // one place in an album where the others (and one's own the tile had no room for) can be seen, given or taken
         // back. Anchored to the reactions, not inside the count: a tap here may leave nothing hidden, and the count
         // going must not close it. Stays open after a tap, so the new counts show; a tap outside closes it.
-        DropdownMenu(expanded = listOpen && enabled, onDismissRequest = { listOpen = false }) {
+        ZoomedDropdownMenu(expanded = listOpen && enabled, onDismissRequest = { listOpen = false }) {
             Box(Modifier.widthIn(max = 280.dp).padding(horizontal = 10.dp)) {
                 ReactionChips(m, onReaction = { emoji -> onReaction(m, emoji) }, onLongPress = { listOpen = false; onLongPress(m) })
             }

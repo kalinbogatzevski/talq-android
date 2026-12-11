@@ -17,12 +17,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.DropdownMenu
+import talq.app.theme.ZoomedDropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import talq.app.theme.ZoomedModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,7 +61,7 @@ internal fun TranscriptLanguageMenu(
     onDismiss: () -> Unit,
 ) {
     val store = LocalContext.current.appContainer.transcriptLanguages
-    DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
+    ZoomedDropdownMenu(expanded = open, onDismissRequest = onDismiss) {
         val names = languages.associate { it.value to it.name }
         val pick = { language: String? ->
             onDismiss()
@@ -106,7 +106,7 @@ fun TranscriptLanguageSheetHost() {
     val needle = query.trim()
     val shown = languages.filter { needle.isEmpty() || it.name.contains(needle, ignoreCase = true) || it.value.equals(needle, ignoreCase = true) }
     val close = { store.picking.value = null }
-    ModalBottomSheet(onDismissRequest = close) {
+    ZoomedModalBottomSheet(onDismissRequest = close) {
         Column(Modifier.fillMaxWidth().fillMaxHeight()) {
             Text(
                 "Transcription language", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary,

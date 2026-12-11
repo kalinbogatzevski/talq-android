@@ -38,7 +38,7 @@ import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.PermMedia
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Videocam
-import androidx.compose.material3.DropdownMenu
+import talq.app.theme.ZoomedDropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -614,7 +614,7 @@ fun RoomHostScreen(
                                 }
                             }
                             IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More") }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            ZoomedDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                 if (narrow && canCall) {
                                     DropdownMenuItem(
                                         text = { Text("Video call") },

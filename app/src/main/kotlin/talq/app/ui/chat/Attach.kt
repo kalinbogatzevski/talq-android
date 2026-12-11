@@ -22,7 +22,7 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import talq.app.theme.ZoomedModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -157,7 +157,7 @@ private const val MAX_PHOTOS = 20
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AttachSheet(actions: AttachActions, onPaste: (() -> Unit)?, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ZoomedModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
             AttachRow(Icons.Outlined.PhotoLibrary, "Photos & videos") {
                 onDismiss()

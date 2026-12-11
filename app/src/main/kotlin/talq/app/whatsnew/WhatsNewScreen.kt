@@ -1,9 +1,11 @@
 package talq.app.whatsnew
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -20,7 +23,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -28,12 +37,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import talq.app.BuildConfig
+import talq.app.R
 import talq.app.appName
 import talq.app.theme.TalqTheme
 
 /**
- * The changes of this version, on a screen of their own over the app (under its lock): the
- * version, the list, and "Continue". Back is Continue too.
+ * The changes of this version, on a screen of their own over the app (under its lock): the release's
+ * picture with the title and version on it, the list, and "Continue". Back is Continue too.
+ *
+ * The picture is the one TalQ for desktop shows on its splash screen for the same release line
+ * (res/drawable-nodpi/whats_new_picture.jpg, replaced with each new line), so both apps greet an update
+ * alike. It scrolls away with the list, so a small screen or a large interface size keeps room for the text.
  */
 @Composable
 fun WhatsNewScreen(markdown: String, onDone: () -> Unit) {
@@ -48,14 +62,9 @@ fun WhatsNewScreen(markdown: String, onDone: () -> Unit) {
             .safeDrawingPadding()
             .padding(horizontal = 24.dp, vertical = 16.dp),
     ) {
-        Text("What's new", style = MaterialTheme.typography.headlineSmall, color = colors.textPrimary)
-        Text(
-            "${appName()} ${BuildConfig.VERSION_NAME}",
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.textSecondary,
-        )
-        Spacer(Modifier.height(16.dp))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            ReleasePicture()
+            Spacer(Modifier.height(20.dp))
             for (block in blocks) {
                 if (block.bullet) {
                     Row(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
@@ -75,6 +84,47 @@ fun WhatsNewScreen(markdown: String, onDone: () -> Unit) {
         }
         Spacer(Modifier.height(12.dp))
         Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Continue") }
+    }
+}
+
+/**
+ * The release's picture, 1520 x 1120 like desktop's splash, cut to a band, with "What's new" and the version
+ * on a dark wash at its foot. The wash and the light ink are the splash's (#121210 and #e4e0da; the version a little lighter than the splash's #8a8680, for a busy picture), not the
+ * theme's: the picture is the same dark picture on every theme.
+ */
+@Composable
+private fun ReleasePicture() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(176.dp)
+            .clip(RoundedCornerShape(16.dp)),
+    ) {
+        Image(
+            painter = painterResource(R.drawable.whats_new_picture),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color(0x00121210),
+                        0.45f to Color(0x66121210),
+                        1.0f to Color(0xE6121210),
+                    ),
+                ),
+        )
+        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp, vertical = 16.dp)) {
+            Text("What's new", style = MaterialTheme.typography.headlineSmall, color = Color(0xFFE4E0DA))
+            Text(
+                "${appName()} ${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color(0xFFB4AEA6),
+            )
+        }
     }
 }
 

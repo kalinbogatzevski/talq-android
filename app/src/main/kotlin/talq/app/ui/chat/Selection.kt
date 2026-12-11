@@ -32,7 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import talq.app.theme.ZoomedModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -270,7 +270,7 @@ fun ForwardSheet(session: TalkSession, fromToken: String, count: Int, onPick: (R
         }
             .sortedWith(compareBy<Room> { it.isArchived }.thenByDescending { it.isFavorite }.thenByDescending { it.lastActivity })
     }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ZoomedModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().fillMaxHeight()) {
             Text(
                 if (count == 1) "Forward 1 message to…" else "Forward $count messages to…",

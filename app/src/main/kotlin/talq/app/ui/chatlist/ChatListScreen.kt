@@ -40,7 +40,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.AlertDialog
+import talq.app.theme.ZoomedAlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -358,7 +358,7 @@ fun ChatListScreen(
     val googleOffer by push.googleOffer.collectAsStateWithLifecycle()
     val distributor = googleOffer?.distributor
     if (session.checked && live && distributor != null) {
-        AlertDialog(
+        ZoomedAlertDialog(
             onDismissRequest = { push.dismissGoogleOffer() },
             title = { Text("Push through Google Play services instead?") },
             text = { Text("$distributor is not delivering notifications right now. Google Play services can deliver them instead.") },

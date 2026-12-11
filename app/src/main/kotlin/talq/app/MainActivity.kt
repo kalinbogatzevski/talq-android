@@ -65,6 +65,40 @@ class MainActivity : ComponentActivity() {
         return super.onKeyUp(keyCode, event)
     }
 
+    /** The key of an "Interface size" shortcut taken on its way down, so that its release is taken too; 0 = none. */
+    private var zoomKeyTaken = KeyEvent.KEYCODE_UNKNOWN
+
+    /**
+     * "Interface size" from a keyboard, as on TalQ for desktop: Ctrl+= (also Ctrl+Plus and the keypad's +) one step
+     * larger, Ctrl+- one step smaller, Ctrl+0 back to 100 %. Taken here, ahead of every view, so a text field with the
+     * cursor in it (the message box) never gets to type them; a held key steps once. With a dialog or sheet in front
+     * its window gets the keys, not this one, and nothing happens.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                val zoom = if (appContainer.appLock.locked.value) null else zoomKeyOf(event)
+                if (zoom != null) {
+                    zoomKeyTaken = event.keyCode
+                    if (event.repeatCount == 0) {
+                        val appearance = appContainer.appearance
+                        when (zoom) {
+                            ZoomKey.Larger -> appearance.zoomIn()
+                            ZoomKey.Smaller -> appearance.zoomOut()
+                            ZoomKey.Reset -> appearance.zoomReset()
+                        }
+                    }
+                    return true
+                }
+            }
+            KeyEvent.ACTION_UP -> if (zoomKeyTaken != KeyEvent.KEYCODE_UNKNOWN && zoomKeyTaken == event.keyCode) {
+                zoomKeyTaken = KeyEvent.KEYCODE_UNKNOWN
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -184,5 +218,21 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_ORG_CODE = "talq.organisation.code"
 
         private const val FIRST_FRAME_MILLIS = 300L
+    }
+}
+
+private enum class ZoomKey { Larger, Smaller, Reset }
+
+/**
+ * The "Interface size" shortcut [event] presses, or null. Ctrl is needed; Shift may be there (the plus sign is Shift
+ * and the equals key on many layouts); with Alt or the Meta (Windows) key it is some other shortcut.
+ */
+private fun zoomKeyOf(event: KeyEvent): ZoomKey? {
+    if (!event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return null
+    return when (event.keyCode) {
+        KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_NUMPAD_ADD -> ZoomKey.Larger
+        KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> ZoomKey.Smaller
+        KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0 -> ZoomKey.Reset
+        else -> null
     }
 }

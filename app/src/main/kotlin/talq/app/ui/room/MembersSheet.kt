@@ -23,15 +23,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.GroupAdd
-import androidx.compose.material3.AlertDialog
+import talq.app.theme.ZoomedAlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
+import talq.app.theme.ZoomedDropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import talq.app.theme.ZoomedModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -104,7 +104,7 @@ fun MembersSheet(session: TalkSession, room: Room, onDismiss: () -> Unit) {
     LaunchedEffect(moderator) { if (!moderator) vm.rightLost() }
     val adding = vm.adding && moderator
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ZoomedModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         // Back leaves "Add people" first.
         BackHandler(enabled = adding) { vm.closeAdd() }
         Column(Modifier.fillMaxWidth().fillMaxHeight().navigationBarsPadding().imePadding()) {
@@ -300,7 +300,7 @@ private fun MemberRow(
                 IconButton(onClick = { menu = true }, enabled = enabled) {
                     Icon(Icons.Filled.MoreVert, contentDescription = "Actions for ${person.name}")
                 }
-                DropdownMenu(expanded = menu && offered, onDismissRequest = { menu = false }) {
+                ZoomedDropdownMenu(expanded = menu && offered, onDismissRequest = { menu = false }) {
                     for (action in actions) {
                         DropdownMenuItem(
                             text = { Text(actionLabel(action)) },
@@ -447,7 +447,7 @@ private fun ChangeDialog(change: MemberChange, running: Boolean, onConfirm: () -
     val name = cutName(change.person.name, QUESTION_NAME_CHARS)
     // The server takes the members out with their group: not the moderators, nor who is in another one of it here.
     val more = if (remove && change.person.isCollective) "Its members are removed too, moderators stay." else null
-    AlertDialog(
+    ZoomedAlertDialog(
         onDismissRequest = { if (!running) onDismiss() },
         title = { Text(if (remove) "Remove $name?" else "Make $name a moderator?") },
         text = more?.let { line -> { Text(line) } },

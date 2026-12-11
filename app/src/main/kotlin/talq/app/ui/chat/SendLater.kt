@@ -21,7 +21,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import talq.app.theme.ZoomedModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -110,7 +110,7 @@ fun SendOptionsSheet(
     val colors = TalqTheme.colors
     val context = LocalContext.current
     val choices = remember { laterChoices(ZonedDateTime.now(), DateFormat.is24HourFormat(context)) }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ZoomedModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
             if (silent) {
                 OptionRow(onClick = onSilent) {

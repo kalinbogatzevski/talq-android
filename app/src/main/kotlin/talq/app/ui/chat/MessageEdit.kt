@@ -3,7 +3,7 @@ package talq.app.ui.chat
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.AlertDialog
+import talq.app.theme.ZoomedAlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -79,7 +79,7 @@ fun deleteStoppedText(total: Int, done: Int, error: TalkError): String {
 @Composable
 fun DeleteMessageDialog(deleting: Boolean, onDelete: () -> Unit, onDismiss: () -> Unit, count: Int = 1) {
     val colors = TalqTheme.colors
-    AlertDialog(
+    ZoomedAlertDialog(
         onDismissRequest = { if (!deleting) onDismiss() },
         title = { Text(if (count == 1) "Delete this message?" else "Delete $count messages?") },
         confirmButton = {

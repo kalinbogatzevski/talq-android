@@ -7,7 +7,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.DropdownMenu
+import talq.app.theme.ZoomedDropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -82,7 +82,7 @@ internal fun SortButton(
                 tint = if (sort == RoomSort.Recent && filter == RoomFilter.All) colors.textSecondary else colors.accentText,
             )
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        ZoomedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             MenuHeading("Sort by")
             for (choice in RoomSort.entries) {
                 MenuChoice(sortLabel(choice), picked = choice == sort) {

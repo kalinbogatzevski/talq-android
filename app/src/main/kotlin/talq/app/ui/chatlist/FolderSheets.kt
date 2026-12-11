@@ -23,12 +23,12 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.SortByAlpha
-import androidx.compose.material3.AlertDialog
+import talq.app.theme.ZoomedAlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import talq.app.theme.ZoomedModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -282,7 +282,7 @@ fun MoveToFolderSheet(
     onDismiss: () -> Unit,
 ) {
     val colors = TalqTheme.colors
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ZoomedModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
             Text(
                 title,
@@ -329,7 +329,7 @@ fun FolderMenuSheet(
     onDismiss: () -> Unit,
 ) {
     val colors = TalqTheme.colors
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ZoomedModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
             Text(
                 name,
@@ -369,7 +369,7 @@ fun FolderNameDialog(
     val willShorten = remember(name) { normaliseFolderName(name).shortened }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val confirm = { error = onConfirm(name) }
-    AlertDialog(
+    ZoomedAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(heading) },
         text = {

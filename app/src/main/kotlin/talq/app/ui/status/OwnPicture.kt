@@ -15,9 +15,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.AlertDialog
+import talq.app.theme.ZoomedAlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
+import talq.app.theme.ZoomedDropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -140,7 +140,7 @@ fun OwnPictureAvatar(
                 Icon(Icons.Filled.Edit, contentDescription = null, tint = Color.White, modifier = Modifier.size(size * 0.2f))
             }
         }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        ZoomedDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("Change picture") }, onClick = {
                 menu = false
                 picker.pick(controller::say)
@@ -154,7 +154,7 @@ fun OwnPictureAvatar(
         }
     }
     if (confirmRemove) {
-        AlertDialog(
+        ZoomedAlertDialog(
             onDismissRequest = { confirmRemove = false },
             title = { Text("Remove your picture?") },
             text = { Text("Your account goes back to the server's default picture.") },
