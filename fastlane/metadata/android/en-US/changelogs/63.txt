@@ -1,0 +1,1 @@
+0.17.2: "Next:" no longer flashes for a muted topic, a muted topic's count is grey from the start, and "Next:" also shows while you start a new topic.

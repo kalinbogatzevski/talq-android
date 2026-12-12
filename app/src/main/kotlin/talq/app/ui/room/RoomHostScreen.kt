@@ -86,6 +86,7 @@ import talq.app.call.CallActivity
 import talq.app.files.RecordingState
 import talq.app.nav.RoomRoute
 import talq.app.net.NetLink
+import talq.app.push.NotificationGate
 import talq.app.theme.TalqTheme
 import talq.app.ui.chat.ChatPane
 import talq.app.ui.chat.ChatViewModel
@@ -364,14 +365,22 @@ fun RoomHostScreen(
             ?: keptTopics[id]?.takeIf { it.isNotBlank() }
             ?: "Topic"
 
-    val chips = remember(vm.order, topicList, keptTopics, unread, lastRead, shown, whole.messages.size) {
+    // Topics stored as "never" on this phone (the last list's levels, kept across starts): what a topic not in the
+    // list, or every topic before the list has answered, is shown as. Without it a muted topic's tab drew its count in
+    // colour for a moment on opening, then turned grey when the list came (seen 2026-12-12).
+    val storedSilenced = remember(session, token, topicList) {
+        context.appContainer.notifyLevels.silencedTopics(NotificationGate.accountKey(session), token)
+    }
+    val chips = remember(vm.order, topicList, keptTopics, unread, lastRead, shown, whole.messages.size, storedSilenced) {
         buildList {
             add(StripChip(RoomTab.General, "General", generalUnread(unread)))
             // Topics that are not in the list (the server lists 50): the open one, and those with something
             // unread, so that there is a tab to read it in.
             val unlisted = (listOfNotNull((shown as? RoomTab.Topic)?.id) + unread.byTopic.keys + keptTopics.keys).distinct()
             for (id in unlisted) {
-                if (id != 0L && id !in topicsById) add(StripChip(RoomTab.Topic(id), topicTitle(id), scannedUnread(unread, id)))
+                if (id != 0L && id !in topicsById) {
+                    add(StripChip(RoomTab.Topic(id), topicTitle(id), scannedUnread(unread, id), muted = id in storedSilenced))
+                }
             }
             for (id in vm.order) {
                 val info = topicsById[id] ?: continue
@@ -421,10 +430,15 @@ fun RoomHostScreen(
     // the list uses, #182): read in the order things happened. It replaced "the next one to the right", which
     // depended on where the open tab sat in the strip. Never the open tab, whatever the chips hold; a topic set to
     // Never only when it names the user (its chip's "@" stays red then). A dot (unread beyond the scan) is older
-    // than anything counted; an unknown oldest (0) goes last.
-    val nextUnread = remember(chips, shown) {
-        if (shown == null) null
-        else chips.filter { it.tab != shown && it.unread.any && (!it.muted || it.unread.direct) }
+    // than anything counted; an unknown oldest (0) goes last. Not before the list of topics has answered: until then a
+    // topic's notification level is not known, so a topic set to Never counted as one to lead to, and the pill showed
+    // for a moment on opening a room whose only unread are in a muted topic, then went (seen 2026-12-12).
+    // While a topic is being started its pane is what shows, so every tab is one to lead to, the one under it too.
+    val levelsKnown = topicsLoad.loaded
+    val openTab = if (onDraft) null else shown
+    val nextUnread = remember(chips, openTab, levelsKnown, stripTab) {
+        if (stripTab == null || !levelsKnown) null
+        else chips.filter { it.tab != openTab && it.unread.any && (!it.muted || it.unread.direct) }
             .minByOrNull { if (it.unread.oldest > 0L) it.unread.oldest else Long.MAX_VALUE }
     }
     // The pill stays until it is tapped or closed with its X, wherever the chat is scrolled: it used to
@@ -433,7 +447,7 @@ fun RoomHostScreen(
     // the newest unread id at the close ("tab key:id" pairs, saved). Not a total of the other tabs, as
     // before: switching tabs lowered that total with nothing read, and a read tab plus a new message
     // elsewhere left it level, so a close hid the pill for the rest of the visit. Tapping the pill ends a close.
-    val leadsTo = remember(chips, shown) { chips.filter { it.tab != shown && it.unread.any && (!it.muted || it.unread.direct) } }
+    val leadsTo = remember(chips, openTab) { chips.filter { it.tab != openTab && it.unread.any && (!it.muted || it.unread.direct) } }
     var nextClosed by rememberSaveable(token) { mutableStateOf<String?>(null) }
     val closedAt = remember(nextClosed) {
         nextClosed?.split(',')?.filter { it.isNotEmpty() }?.associate { p ->
@@ -443,6 +457,19 @@ fun RoomHostScreen(
     }
     val nextShown = nextUnread != null &&
         (closedAt == null || leadsTo.any { it.unread.newest > (closedAt[it.tab.key] ?: 0L) })
+    // Above the composer of the open tab, and of a topic being started.
+    val nextPill: @Composable () -> Unit = {
+        if (nextShown && nextUnread != null) {
+            NextUnreadPill(
+                nextUnread,
+                onClick = {
+                    nextClosed = null
+                    vm.select(nextUnread.tab)
+                },
+                onClose = { nextClosed = leadsTo.joinToString(",") { "${it.tab.key}:${it.unread.newest}" } },
+            )
+        }
+    }
 
     val scope = rememberCoroutineScope()
     // "@" suggestions in a draft topic's box (a tab's own box has its view model's).
@@ -761,6 +788,7 @@ fun RoomHostScreen(
                         onEditAgain = vm::editDraftAgain,
                         mentions = draftMentions,
                         over = vm.draftOver,
+                        aboveComposer = { nextPill() },
                     )
                 } else if (shown != null) {
                     // One saveable scope per tab: scroll position, "already positioned" and so
@@ -806,16 +834,7 @@ fun RoomHostScreen(
                             alsoUnsent = if (shown != RoomTab.General) emptyList()
                             else whole.outbox.filter { it.threadId == 0L && it.threadTitle.isNotEmpty() },
                             aboveComposer = { _ ->
-                                if (hasTopics && nextShown && nextUnread != null) {
-                                    NextUnreadPill(
-                                        nextUnread,
-                                        onClick = {
-                                            nextClosed = null
-                                            vm.select(nextUnread.tab)
-                                        },
-                                        onClose = { nextClosed = leadsTo.joinToString(",") { "${it.tab.key}:${it.unread.newest}" } },
-                                    )
-                                }
+                                nextPill()
                                 if (direct == null) TypingLine(typists)
                             },
                         )

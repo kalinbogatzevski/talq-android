@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.2
+
+- **"Next:" no longer flashes for a muted topic**: opening a chat whose only unread messages are in a topic set to
+  "Never" showed the button for a moment, then took it away. It now waits until the chat's topics are known.
+- **A muted topic's count is grey from the start**: its tab showed the count in colour for a moment on opening.
+- **"Next:" while starting a topic**: the button now also shows above the box where you write a new topic's first
+  message, and leads to the topic with the oldest unread message.
+
 ## 0.17.1
 
 - **"Next:" leads to the oldest unread topic**: the button above the message box now opens the topic holding the

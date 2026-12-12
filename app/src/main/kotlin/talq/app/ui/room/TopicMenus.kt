@@ -264,6 +264,8 @@ fun DraftTopicPane(
     busy: Boolean = false,
     mentions: MentionSuggester? = null,
     over: Int = 0,
+    /** Between the pane and the composer, as a tab's own: the "Next:" pill. */
+    aboveComposer: @Composable () -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
@@ -283,6 +285,7 @@ fun DraftTopicPane(
                 )
             }
         }
+        aboveComposer()
         if (!sending) {
             Composer(
                 text = text,
