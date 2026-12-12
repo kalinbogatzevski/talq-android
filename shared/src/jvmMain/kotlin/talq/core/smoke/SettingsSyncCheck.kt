@@ -8,6 +8,7 @@ import talq.core.folders.FolderSyncPause
 import talq.core.folders.SelfInconsistent412Tracker
 import talq.core.settingssync.ANDROID_OWNED_KEYS
 import talq.core.settingssync.SETTINGS_KEYS
+import talq.core.settingssync.SETTING_CALL_BACKGROUND
 import talq.core.settingssync.SETTING_CHAT_BACKGROUND
 import talq.core.settingssync.SETTING_COUNT_MUTED
 import talq.core.settingssync.SETTING_LIST_FILTER
@@ -47,9 +48,10 @@ import kotlin.system.exitProcess
  *   ./gradlew :shared:settingsSyncCheck
  *
  * The cases are the interop contract shared with TalQ for desktop, whose own test holds the same ones:
- * the golden file both ways, the hostile inputs H1-H17 and the merge vectors V1-V14 (V1-V8 and V10-V14
- * run as desktop: all seven keys owned, desktop's canShow; V9 as this app, and V14 once more as this app
- * while a call rings), and a few cycles against an in-memory server. Device ids and times are invented.
+ * the golden file both ways, the hostile inputs H1-H17 and the merge vectors V1-V16 (V1-V8, V10-V15 run
+ * as desktop: every key owned, desktop's canShow; V9 and V16 as this app, and V14 once more as this app
+ * while a call rings), the call background's vocabulary, and a few cycles against an in-memory server.
+ * Device ids and times are invented.
  * Prints one [ok]/[FAIL] line per check and exits non-zero on any failure.
  */
 object SettingsSyncCheck {
@@ -441,6 +443,45 @@ object SettingsSyncCheck {
             val empty = decodeSettingsFile("{\"keys\":{},\"v\":1}".encodeToByteArray())
             val m = mergeAsDesktop(empty.entries, desktopSnap(mapOf(SETTING_THEME to tok("vivid")), null))
             check("V12 a present but empty file takes this app's set values", m.upload && m.output == mapOf(SETTING_THEME to en("vivid", NOW, D)))
+        }
+        // call_background (added 2026-12-12, #225).
+        run {
+            val local = V2_LOCAL + m2.applies + (SETTING_CALL_BACKGROUND to tok("beach"))
+            val m = mergeAsDesktop(GOLDEN_ENTRIES, desktopSnap(local, m2.sidecar, mapOf(SETTING_CALL_BACKGROUND to 1796648405000L)))
+            check(
+                "V15 a call background picked here, missing from the file: PUT with golden plus it, nothing applied",
+                m.upload && m.output == GOLDEN_ENTRIES + (SETTING_CALL_BACKGROUND to en("beach", 1796648405000L, D)) && m.applies.isEmpty(),
+            )
+        }
+        run {
+            val custom = GOLDEN_ENTRIES + (SETTING_CALL_BACKGROUND to en(WIRE_CUSTOM, T1, D))
+            val m = mergeSettings(custom, takeSettingsSnapshot(ANDROID_OWNED_KEYS, emptyMap(), null, emptyMap(), A, NOW), ::androidCanShow)
+            check(
+                "V16 Android, a call background \"custom\" from desktop: not applied, carried, recorded with local null, no PUT",
+                SETTING_CALL_BACKGROUND !in m.applies && m.output[SETTING_CALL_BACKGROUND] == en(WIRE_CUSTOM, T1, D) &&
+                    m.sidecar[SETTING_CALL_BACKGROUND] == SettingsSidecarEntry(en(WIRE_CUSTOM, T1, D), null) && !m.upload,
+            )
+            val library = GOLDEN_ENTRIES + (SETTING_CALL_BACKGROUND to en("library", T1, D))
+            val l = mergeSettings(library, takeSettingsSnapshot(ANDROID_OWNED_KEYS, emptyMap(), null, emptyMap(), A, NOW), ::androidCanShow)
+            check(
+                "V16 the same file with \"library\": applied, no PUT",
+                l.applies[SETTING_CALL_BACKGROUND] == tok("library") && !l.upload &&
+                    l.sidecar[SETTING_CALL_BACKGROUND] == SettingsSidecarEntry(en("library", T1, D), tok("library")),
+            )
+        }
+        run {
+            val pictures = listOf("office", "home", "abstract", "beach", "park", "theater", "library", "space_station")
+            check(
+                "call_background: off, blur and the eight pictures are showable on both apps; custom on neither",
+                (listOf("off", "blur") + pictures).all { androidCanShow(SETTING_CALL_BACKGROUND, tok(it)) && desktopCanShow(SETTING_CALL_BACKGROUND, tok(it)) } &&
+                    !androidCanShow(SETTING_CALL_BACKGROUND, tok(WIRE_CUSTOM)) && !desktopCanShow(SETTING_CALL_BACKGROUND, tok(WIRE_CUSTOM)) &&
+                    !androidCanShow(SETTING_CALL_BACKGROUND, tok("aquarium")),
+            )
+            check(
+                "call_background is a known string key: a boolean there is Unreadable, a future picture is Present",
+                kind(fileOf(ent("call_background", "true"))) == SettingsFileKind.Unreadable &&
+                    kind(fileOf(ent("call_background", "\"aquarium\""))) == SettingsFileKind.Present,
+            )
         }
     }
 

@@ -51,6 +51,13 @@ const val SETTING_RINGTONE = "ringtone"
 const val SETTING_COUNT_MUTED = "count_muted"
 
 /**
+ * The camera background in calls (added 2026-12-12, #225): `off`, `blur`, one of the eight pictures both apps
+ * ship (the file name without its number and extension: `7_library.jpg` = `library`), or `custom`, the user's
+ * own picture, which never leaves the device (so, like a phone's own sound, no app can show it).
+ */
+const val SETTING_CALL_BACKGROUND = "call_background"
+
+/**
  * A sound picked from a phone's own list. Its address and title never leave the phone, so no app can
  * play it from the file: every app "cannot show" it.
  */
@@ -73,7 +80,10 @@ enum class SettingType { Token, Flag }
 /** A key this version knows: its type and every value any app may write for it. */
 class SettingKeyDef(val name: String, val type: SettingType, val vocabulary: Set<String>)
 
-/** The seven keys of version 1, with desktop's stored ids where desktop has the value. */
+/**
+ * The keys of version 1 (seven at first, `call_background` added later without a version bump: an older app
+ * carries it like any unknown key), with desktop's stored ids where desktop has the value.
+ */
 val SETTINGS_KEYS: List<SettingKeyDef> = listOf(
     SettingKeyDef(SETTING_THEME, SettingType.Token, setOf("ember", "warm", "vivid", "paper", "system")),
     SettingKeyDef(SETTING_CHAT_BACKGROUND, SettingType.Token, setOf("festive", "doodles", "nature", "shapes", "plain")),
@@ -90,6 +100,11 @@ val SETTINGS_KEYS: List<SettingKeyDef> = listOf(
         setOf("classic", "bright", "soft", "landline", "uk", "oldphone", "trill", "default", "none", "system", WIRE_CUSTOM),
     ),
     SettingKeyDef(SETTING_COUNT_MUTED, SettingType.Flag, emptySet()),
+    SettingKeyDef(
+        SETTING_CALL_BACKGROUND,
+        SettingType.Token,
+        setOf("off", "blur", "office", "home", "abstract", "beach", "park", "theater", "library", "space_station", WIRE_CUSTOM),
+    ),
 )
 
 fun settingKeyDef(name: String): SettingKeyDef? = SETTINGS_KEYS.firstOrNull { it.name == name }
@@ -105,6 +120,7 @@ val ANDROID_OWNED_KEYS: Set<String> = setOf(
     SETTING_LIST_FILTER,
     SETTING_MESSAGE_SOUND,
     SETTING_RINGTONE,
+    SETTING_CALL_BACKGROUND,
 )
 
 /**

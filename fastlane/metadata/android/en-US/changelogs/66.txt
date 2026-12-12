@@ -1,0 +1,1 @@
+0.18.2: your call background follows you to your other devices when "Keep my settings in sync" is on.

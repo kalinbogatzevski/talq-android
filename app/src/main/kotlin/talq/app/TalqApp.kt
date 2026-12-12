@@ -175,7 +175,7 @@ class AppContainer(context: Context) {
     /** How the app looks on this phone (theme); not tied to an account. */
     val appearance = AppearanceStore(appContext)
 
-    /** The camera background in calls (Off, Blur, Image) on this phone; never synced. */
+    /** The camera background in calls (Off, Blur, Image) on this phone; follows "Keep my settings in sync" when on (not the own picture). */
     val callBackgrounds = talq.app.call.CallBackgroundStore(appContext)
 
     /** Organisation mode (0.11.0): an invite code's server, ERP address and look. Signing out keeps it. */
@@ -233,7 +233,7 @@ class AppContainer(context: Context) {
     val settingsSync = SettingsSyncController(
         appContext,
         scope,
-        SettingsNative(appearance, listSort, sounds) { ringer.ringing.value != null || calls.busy },
+        SettingsNative(appearance, listSort, sounds, callBackgrounds) { ringer.ringing.value != null || calls.busy },
     )
 
     /** "typing…" in the conversation in front (see [TypingPresence]). */

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.18.2
+
+- **Your call background follows you to your other devices**: with "Keep my settings in sync" on, the choice of no
+  background, blur or one of the pictures that come with TalQ is the same on your phone and your computers. A photo of
+  your own stays on the device where you chose it; your other devices keep their own choice then.
+
 ## 0.18.1
 
 - **A steadier, more natural call background**: the edge around you no longer shimmers from moment to moment, it

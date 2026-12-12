@@ -5,6 +5,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import talq.app.call.BackgroundMode
+import talq.app.call.CallBackgroundChoice
+import talq.app.call.CallBackgroundStore
 import talq.app.data.AppearanceStore
 import talq.app.data.ChatPattern
 import talq.app.data.ListSortStore
@@ -15,6 +18,7 @@ import talq.app.sound.SyncedSound
 import talq.core.model.RoomFilter
 import talq.core.model.RoomSort
 import talq.core.settingssync.ANDROID_OWNED_KEYS
+import talq.core.settingssync.SETTING_CALL_BACKGROUND
 import talq.core.settingssync.SETTING_CHAT_BACKGROUND
 import talq.core.settingssync.SETTING_LIST_FILTER
 import talq.core.settingssync.SETTING_LIST_SORT
@@ -32,7 +36,9 @@ import talq.core.settingssync.WIRE_CUSTOM
  * Wire ids are TalQ for desktop's where desktop has the value: the phone's "Bong" is desktop's "Tone"
  * (the same sound), its "Soft bell" and "Double ring" are desktop's "soft" and "uk"; the phone's own
  * sound is "system"; a sound picked from the phone's own list is "custom", and its address and title
- * never leave the phone. A stored id this build does not have reads as what it actually plays.
+ * never leave the phone. The call background's pictures are the eight both apps ship, named by their file name
+ * without its number and extension; the user's own picture is "custom" and never leaves the phone either. A stored
+ * id this build does not have reads as what it actually plays or shows.
  *
  * Main thread only.
  */
@@ -40,6 +46,7 @@ class SettingsNative(
     private val appearance: AppearanceStore,
     private val listSort: ListSortStore,
     private val sounds: SoundStore,
+    private val callBackgrounds: CallBackgroundStore,
     /** A call rings or runs: remaking the ringing channel now would end the ringing notification. */
     private val callActive: () -> Boolean,
 ) {
@@ -56,6 +63,7 @@ class SettingsNative(
         listSort.storedFilter?.let { out[SETTING_LIST_FILTER] = SettingValue.Token(filterWire(it)) }
         if (sounds.messageStored) out[SETTING_MESSAGE_SOUND] = SettingValue.Token(messageWire(sounds.message.value))
         if (sounds.ringStored) out[SETTING_RINGTONE] = SettingValue.Token(ringWire(sounds.ring.value))
+        callBackgrounds.storedChoice?.let { out[SETTING_CALL_BACKGROUND] = SettingValue.Token(backgroundWire(it)) }
         return out
     }
 
@@ -81,6 +89,8 @@ class SettingsNative(
             SETTING_LIST_FILTER -> stored(filterFromWire(id)?.let { listSort.storeFilter(it) } ?: false)
             SETTING_MESSAGE_SOUND -> messageFromWire(id)?.let { soundApplied(sounds.storeMessage(it)) } ?: NativeApply.NotNow
             SETTING_RINGTONE -> ringFromWire(id)?.let { soundApplied(sounds.storeRing(it)) } ?: NativeApply.NotNow
+            // No hold during a call: the call already changes its background live when it is picked.
+            SETTING_CALL_BACKGROUND -> stored(backgroundFromWire(id)?.let { callBackgrounds.storeSynced(it.first, it.second) } ?: false)
             else -> NativeApply.NotNow
         }
     }
@@ -127,6 +137,7 @@ class SettingsNative(
         }
         scope.launch { sounds.message.drop(1).collect { changed(SETTING_MESSAGE_SOUND) } }
         scope.launch { sounds.ring.drop(1).collect { changed(SETTING_RINGTONE) } }
+        scope.launch { callBackgrounds.choice.drop(1).collect { changed(SETTING_CALL_BACKGROUND) } }
     }
 }
 
@@ -211,4 +222,25 @@ internal fun ringFromWire(id: String): Sound? = when (id) {
     "uk" -> Sound.Bundled("double")
     in SAME_RING_TONES -> Sound.Bundled(id)
     else -> null
+}
+
+/** A bundled picture's wire id: its file name without the number and the extension (`8_space_station.jpg` = `space_station`). */
+private fun pictureWire(key: String): String = key.substringAfter('_').removeSuffix(".jpg")
+
+/**
+ * The call background as the file names it. Off keeps a type and picture underneath, but sends only "off". The
+ * store resolves the picture to one that exists (a bundled one, or the user's own), so Image is a bundled id or
+ * "custom" (the user's own picture: the file never leaves the phone).
+ */
+internal fun backgroundWire(c: CallBackgroundChoice): String = when (c.mode) {
+    BackgroundMode.Off -> "off"
+    BackgroundMode.Blur -> "blur"
+    BackgroundMode.Image -> if (CallBackgroundStore.isOwn(c.picture)) WIRE_CUSTOM else pictureWire(c.picture)
+}
+
+/** The mode and, for a picture, its bundled key; null for an id this build cannot show ("custom", a future picture). */
+internal fun backgroundFromWire(id: String): Pair<BackgroundMode, String?>? = when (id) {
+    "off" -> BackgroundMode.Off to null
+    "blur" -> BackgroundMode.Blur to null
+    else -> CallBackgroundStore.bundled.firstOrNull { pictureWire(it.key) == id }?.let { BackgroundMode.Image to it.key }
 }

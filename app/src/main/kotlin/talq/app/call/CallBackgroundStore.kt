@@ -32,8 +32,9 @@ data class CallBackgroundChoice(val mode: BackgroundMode, val picture: String)
 data class BundledBackground(val key: String, val label: String)
 
 /**
- * The call background, on this device (Settings never sync it, signing out keeps it): Off, Blur or Image, and which
- * picture. Off until the user picks something. Stored like TalQ for desktop's `Talk/Backgrounds` group: whether a
+ * The call background, on this device (signing out keeps it; with "Keep my settings in sync" on it follows the
+ * account's settings file as `call_background`, but the user's own picture never leaves the device): Off, Blur or
+ * Image, and which picture. Off until the user picks something. Stored like TalQ for desktop's `Talk/Backgrounds` group: whether a
  * background is on, its type, and the picture, so a later Off keeps the type and picture for the next time.
  *
  * The user's own picture is copied into the app's files (`files/call_background/own-<time>.jpg`, at most 1280 px on
@@ -87,6 +88,31 @@ class CallBackgroundStore(context: Context) {
         } ?: return false
         _own.value = key
         setPicture(key)
+        return true
+    }
+
+    /**
+     * What is STORED, for settings sync: null while nothing was ever picked here (no `enabled` stored), so a
+     * background nobody chose is no claim; otherwise the choice as it shows (a picture that is gone reads as the
+     * one shown in its place, as everywhere else).
+     */
+    val storedChoice: CallBackgroundChoice?
+        get() = if (prefs.contains(KEY_ENABLED)) read() else null
+
+    /**
+     * Settings sync's setter: [mode], and for [BackgroundMode.Image] the bundled picture [picture] (never the user's
+     * own: another device's own picture is not here). It STORES before it changes [choice], because the sync's
+     * nudge collector runs inside this call and reads the stored value at once; and it stores even a value already
+     * in effect, so a synced value is never left unset. Off keeps the stored type and picture, as [setMode] does.
+     * False when there is nothing to store (an Image without a bundled picture).
+     */
+    fun storeSynced(mode: BackgroundMode, picture: String?): Boolean {
+        if (mode == BackgroundMode.Image && bundled.none { it.key == picture }) return false
+        val edit = prefs.edit().putBoolean(KEY_ENABLED, mode != BackgroundMode.Off)
+        if (mode != BackgroundMode.Off) edit.putString(KEY_TYPE, mode.id)
+        if (mode == BackgroundMode.Image) edit.putString(KEY_PICTURE, picture)
+        edit.apply()
+        _choice.value = read()
         return true
     }
 
