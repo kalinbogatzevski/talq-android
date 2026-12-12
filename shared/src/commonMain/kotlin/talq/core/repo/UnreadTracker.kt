@@ -16,7 +16,14 @@ import talq.core.model.mentionsByName
  * Unread messages of one bucket (a topic, or General = 0). [mentioned]: the user or everyone is
  * mentioned in one of them; [direct]: the user by name.
  */
-data class UnreadCount(val count: Int = 0, val mentioned: Boolean = false, val direct: Boolean = false)
+/** [newest] / [oldest]: the ids of the newest and oldest unread messages counted (0 = none). */
+data class UnreadCount(
+    val count: Int = 0,
+    val mentioned: Boolean = false,
+    val direct: Boolean = false,
+    val newest: Long = 0L,
+    val oldest: Long = 0L,
+)
 
 /** [own]: the user's own message. Talk counts it after the read marker like any other; it is never unread here. */
 internal data class UnreadEntry(val id: Long, val topicId: Long, val mention: Boolean, val direct: Boolean, val own: Boolean = false)
@@ -47,7 +54,7 @@ class UnreadState internal constructor(
 
     /** Unread per bucket; buckets with nothing unread are absent. */
     val byTopic: Map<Long, UnreadCount> = entries.filter { isLive(it) }.groupBy { it.topicId }
-        .mapValues { (_, list) -> UnreadCount(list.size, list.any { it.mention }, list.any { it.direct }) }
+        .mapValues { (_, list) -> UnreadCount(list.size, list.any { it.mention }, list.any { it.direct }, list.maxOf { it.id }, list.minOf { it.id }) }
 
     fun of(topicId: Long): UnreadCount = byTopic[topicId] ?: UnreadCount()
 

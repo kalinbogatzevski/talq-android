@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.17.1
+
+- **"Next:" leads to the oldest unread topic**: the button above the message box now opens the topic holding the
+  oldest unread message, so you read in the order things happened, and it never names the topic you are in.
+- **"Next:" comes back after you close it**: closing it with its x used to hide it for the rest of your visit to
+  the chat, as soon as you switched topics. Now it comes back as soon as a new message arrives in another topic,
+  and tapping it clears the close.
+- **Connection diagnostics opens at the top**: the screen used to open scrolled halfway down, so the first checks
+  were out of view.
+
 ## 0.17.0
 
 - **What's new has a picture**: the screen after an update opens with the release's picture, the same one TalQ

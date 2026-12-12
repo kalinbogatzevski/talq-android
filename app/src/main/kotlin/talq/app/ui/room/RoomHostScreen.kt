@@ -417,25 +417,32 @@ fun RoomHostScreen(
     // Not where the server takes no post of the user's (read-only, no chat permission, behind a lobby).
     val canStartTopic = session.supportsTopics && room?.takesPosts(session.capabilities, System.currentTimeMillis() / 1000) != false
 
-    // The next tab with something unread, going right from the open one and round the strip.
-    // Never the open tab; a topic set to Never only when it names the user (its chip's "@" stays red then).
+    // The tab holding the OLDEST unread message (the owner's rule, 2026-12-12; the same order a chat opened from
+    // the list uses, #182): read in the order things happened. It replaced "the next one to the right", which
+    // depended on where the open tab sat in the strip. Never the open tab, whatever the chips hold; a topic set to
+    // Never only when it names the user (its chip's "@" stays red then). A dot (unread beyond the scan) is older
+    // than anything counted; an unknown oldest (0) goes last.
     val nextUnread = remember(chips, shown) {
-        val at = chips.indexOfFirst { it.tab == shown }
-        if (at < 0) null else (chips.drop(at + 1) + chips.take(at)).firstOrNull { it.unread.any && (!it.muted || it.unread.direct) }
+        if (shown == null) null
+        else chips.filter { it.tab != shown && it.unread.any && (!it.muted || it.unread.direct) }
+            .minByOrNull { if (it.unread.oldest > 0L) it.unread.oldest else Long.MAX_VALUE }
     }
     // The pill stays until it is tapped or closed with its X, wherever the chat is scrolled: it used to
-    // show only at the very bottom of the open tab, so it came and went while reading. A close holds
-    // until something new arrives in another tab: the unread total of the other tabs (the ones the pill
-    // can lead to) rises above what it was at the close. Reading elsewhere lowers that mark with it.
-    val otherUnread = remember(chips, shown) {
-        chips.filter { it.tab != shown && it.unread.any && (!it.muted || it.unread.direct) }
-            .sumOf { it.unread.count.coerceAtLeast(1) }
+    // show only at the very bottom of the open tab, so it came and went while reading. A close holds until
+    // a message newer than what was unread at the close arrives in a tab the pill can lead to: per tab,
+    // the newest unread id at the close ("tab key:id" pairs, saved). Not a total of the other tabs, as
+    // before: switching tabs lowered that total with nothing read, and a read tab plus a new message
+    // elsewhere left it level, so a close hid the pill for the rest of the visit. Tapping the pill ends a close.
+    val leadsTo = remember(chips, shown) { chips.filter { it.tab != shown && it.unread.any && (!it.muted || it.unread.direct) } }
+    var nextClosed by rememberSaveable(token) { mutableStateOf<String?>(null) }
+    val closedAt = remember(nextClosed) {
+        nextClosed?.split(',')?.filter { it.isNotEmpty() }?.associate { p ->
+            val (k, v) = p.split(':')
+            k.toLong() to v.toLong()
+        }
     }
-    var nextClosedAt by rememberSaveable(token) { mutableStateOf(-1) }
-    LaunchedEffect(otherUnread) {
-        if (nextClosedAt >= 0 && otherUnread < nextClosedAt) nextClosedAt = otherUnread
-    }
-    val nextShown = nextUnread != null && (nextClosedAt < 0 || otherUnread > nextClosedAt)
+    val nextShown = nextUnread != null &&
+        (closedAt == null || leadsTo.any { it.unread.newest > (closedAt[it.tab.key] ?: 0L) })
 
     val scope = rememberCoroutineScope()
     // "@" suggestions in a draft topic's box (a tab's own box has its view model's).
@@ -802,8 +809,11 @@ fun RoomHostScreen(
                                 if (hasTopics && nextShown && nextUnread != null) {
                                     NextUnreadPill(
                                         nextUnread,
-                                        onClick = { vm.select(nextUnread.tab) },
-                                        onClose = { nextClosedAt = otherUnread },
+                                        onClick = {
+                                            nextClosed = null
+                                            vm.select(nextUnread.tab)
+                                        },
+                                        onClose = { nextClosed = leadsTo.joinToString(",") { "${it.tab.key}:${it.unread.newest}" } },
                                     )
                                 }
                                 if (direct == null) TypingLine(typists)

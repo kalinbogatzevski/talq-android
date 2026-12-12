@@ -1,0 +1,1 @@
+0.17.1: "Next:" above the message box opens the topic with the oldest unread message and comes back after you close it when something new arrives. Connection diagnostics opens at the top.
