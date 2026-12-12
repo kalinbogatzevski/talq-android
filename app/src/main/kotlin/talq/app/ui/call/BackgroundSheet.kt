@@ -65,28 +65,6 @@ import talq.app.theme.ZoomedModalBottomSheet
 import talq.app.ui.common.StatusDisc
 
 /**
- * The call background's button, on the own preview (the call's button row is full on a phone, and the preview is there
- * exactly while the camera is). A painted disc in the accent colour says a background is on.
- */
-@Composable
-fun BackgroundButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val colors = TalqTheme.colors
-    val choice by LocalContext.current.appContainer.callBackgrounds.choice.collectAsStateWithLifecycle()
-    val on = choice.mode != BackgroundMode.Off
-    val word = choice.mode.label
-    Box(
-        modifier.size(40.dp).clickable(onClickLabel = "Choose the background", onClick = onClick)
-            .semantics { contentDescription = "Background: $word" },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(Modifier.size(30.dp).clip(CircleShape).background(colors.bgPrimary.copy(alpha = 0.72f)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.BlurOn, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(18.dp))
-        }
-        if (on) Box(Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp)) { StatusDisc(colors.accent, 9.dp) }
-    }
-}
-
-/**
  * Off, Blur, or an image behind the user, as TalQ for desktop offers them (the in-call menu's Off / Blur / Image, and
  * its picker's pictures and "Choose your own…"). A pick applies at once and is remembered on this phone.
  */

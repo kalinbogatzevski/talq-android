@@ -1,5 +1,11 @@
 package talq.app.ui.call
 
+import talq.app.theme.ZoomedDropdownMenu
+import talq.app.call.BackgroundMode
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.BlurOn
+import androidx.compose.foundation.layout.BoxWithConstraints
 import kotlin.math.pow
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -530,7 +536,7 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
                 },
                 bottom = {
                     Spacer(Modifier.height(12.dp))
-                    CallButtons(call, mic, camera, hasCamera, output, canChooseOutput = outputs.size > 1, onCamera = { toggleCamera() }, onChooseOutput = { choosingOutput = true })
+                    CallButtons(call, mic, camera, hasCamera, output, canChooseOutput = outputs.size > 1, onCamera = { toggleCamera() }, onChooseOutput = { choosingOutput = true }, onBackground = { choosingBackground = true })
                     Spacer(Modifier.height(12.dp))
                 },
             )
@@ -590,7 +596,7 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
                 } else {
                     Spacer(Modifier.weight(1f))
                 }
-                CallButtons(call, mic, camera, hasCamera, output, canChooseOutput = outputs.size > 1, onCamera = { toggleCamera() }, onChooseOutput = { choosingOutput = true })
+                CallButtons(call, mic, camera, hasCamera, output, canChooseOutput = outputs.size > 1, onCamera = { toggleCamera() }, onChooseOutput = { choosingOutput = true }, onBackground = { choosingBackground = true })
                 Spacer(Modifier.height(if (compact) 12.dp else 32.dp))
             }
         }
@@ -606,7 +612,6 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
                     call.engine.localVideo, call.engine.eglBase, fill = true,
                     modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = if (front) -1f else 1f),
                 )
-                if (!ended) BackgroundButton(onClick = { choosingBackground = true }, modifier = Modifier.align(Alignment.BottomStart))
                 sendFps?.takeIf { it > 0 }?.let { fps ->
                     Text(
                         "$fps fps",
@@ -731,9 +736,17 @@ private fun CallButtons(
     canChooseOutput: Boolean,
     onCamera: () -> Unit,
     onChooseOutput: () -> Unit,
+    onBackground: () -> Unit,
 ) {
     val calls = LocalContext.current.appContainer.calls
     val colors = TalqTheme.colors
+    val background by LocalContext.current.appContainer.callBackgrounds.choice.collectAsStateWithLifecycle()
+    // Every control in one row, the background's too (owner, 2026-12-12: "down on the line with the rest of the
+    // controls"). Where more than five would not fit (under 400 dp), Switch camera and Audio output go into a More
+    // menu, as common call apps do; the background stays in the row.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val count = 3 + (if (hasCamera) 1 else 0) + (if (camera) 2 else 0) + (if (canChooseOutput) 1 else 0) - 1
+    val folded = maxWidth < 400.dp && count > 5
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
         // While the microphone is on, a ring round its button shows its level (TalQ for desktop shows it on the
         // own tile's name plate; here there is no own tile while the camera is off).
@@ -754,9 +767,37 @@ private fun CallButtons(
                 onClick = onCamera,
             )
         }
-        if (camera) RoundButton(Icons.Filled.Cameraswitch, "Switch camera", colors.bgSecondary) { call.engine.switchCamera() }
-        if (canChooseOutput) RoundButton(outputIcon(output), "Audio output", colors.bgSecondary, onClick = onChooseOutput)
+        if (camera) {
+            val on = background.mode != BackgroundMode.Off
+            RoundButton(
+                Icons.Filled.BlurOn, "Background: ${background.mode.label}",
+                fill = if (on) colors.textPrimary else colors.bgSecondary, iconTint = if (on) colors.bgPrimary else colors.textPrimary,
+                onClick = onBackground,
+            )
+        }
+        if (folded) {
+            var more by remember { mutableStateOf(false) }
+            Box {
+                RoundButton(Icons.Filled.MoreVert, "More call controls", colors.bgSecondary) { more = true }
+                ZoomedDropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                    if (camera) DropdownMenuItem(
+                        text = { Text("Switch camera") },
+                        leadingIcon = { Icon(Icons.Filled.Cameraswitch, contentDescription = null) },
+                        onClick = { more = false; call.engine.switchCamera() },
+                    )
+                    if (canChooseOutput) DropdownMenuItem(
+                        text = { Text("Audio output") },
+                        leadingIcon = { Icon(outputIcon(output), contentDescription = null) },
+                        onClick = { more = false; onChooseOutput() },
+                    )
+                }
+            }
+        } else {
+            if (camera) RoundButton(Icons.Filled.Cameraswitch, "Switch camera", colors.bgSecondary) { call.engine.switchCamera() }
+            if (canChooseOutput) RoundButton(outputIcon(output), "Audio output", colors.bgSecondary, onClick = onChooseOutput)
+        }
         RoundButton(Icons.Filled.CallEnd, if (call.isGroup) "Leave" else "Hang up", colors.danger, size = 64) { calls.hangUp() }
+    }
     }
 }
 

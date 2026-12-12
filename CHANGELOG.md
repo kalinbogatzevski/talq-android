@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.18.1
+
+- **A steadier, more natural call background**: the edge around you no longer shimmers from moment to moment, it
+  follows your outline more closely, and with a picture behind you a little of its light falls on your edges, so you
+  look part of the picture instead of cut out and pasted on.
+- **The background button is with the other call buttons**: it moved from your own picture to the row at the bottom,
+  next to the camera button. On a narrow phone, "Switch camera" and "Audio output" move into a "More" button there
+  to make room.
+
 ## 0.18.0
 
 - **Background in calls**: with your camera on, the button on your own picture lets you blur what is behind you or
