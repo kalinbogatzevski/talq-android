@@ -30,6 +30,14 @@ The full text is in `LICENSE`.
   **Accompanist**, **Gson** (Google LLC and contributors)
 - **kaml** (Charles Korn), **snakeyaml-engine-kmp** (Piotr Krzemiński and contributors),
   **urlencoder** (Erik C. Thauvin)
+- **LiteRT** (`com.google.ai.edge.litert:litert`, Google LLC; the TensorFlow Lite runtime), used on the CPU for
+  call backgrounds. Its native library also carries XNNPACK (BSD-3-Clause), cpuinfo and pthreadpool
+  (BSD-2-Clause), FP16 and FXdiv (MIT), ruy, gemmlowp, FlatBuffers and Arm KleidiAI (Apache-2.0) and Eigen (MPL-2.0);
+  their full texts are in "Inside the LiteRT library" at the end of this file
+- **MediaPipe Selfie Segmenter model** (Google LLC, MediaPipe contributors), `assets/selfie_segmenter.tflite`: the
+  model TalQ for desktop bundles (from `nextcloud/spreed` v23.0.4), with its one MediaPipe-only operator
+  (`Convolution2DTransposeBias`) rewritten into the equivalent built-in transposed convolution so a stock LiteRT
+  runs it; weights unchanged. <https://github.com/google-ai-edge/mediapipe>
 
 ## BSD 3-Clause License
 
@@ -135,6 +143,15 @@ BoringSSL and fiat-crypto, dav1d, libaom, libsrtp, libvpx, libyuv, Opus, rnnoise
 Ooura FFT, the G.711 and G.722 codecs, spl_sqrt_floor, jni_zero, LLVM's libc++, libc++abi,
 libunwind and compiler-rt, and the Android NDK's start-up objects). All of them, with their
 full license texts, are in "Inside the WebRTC library" at the end of this file.
+
+## GNU Affero General Public License v3.0: call background pictures
+
+- **Background pictures** `assets/backgrounds/1_office.jpg` to `8_space_station.jpg` (eight pictures),
+  © Nextcloud GmbH and the Talk contributors, AGPL-3.0: the pictures TalQ for desktop bundles, from
+  `nextcloud/spreed` v23.0.4 (`img/backgrounds/`), made smaller for the phone (long edge 1280 pixels, JPEG
+  quality 82); otherwise unchanged. They are data files the user can show behind them in a call; they are the
+  only AGPL-3.0 parts of the app. The full license text is at <https://www.gnu.org/licenses/agpl-3.0.html>; the
+  originals are at <https://github.com/nextcloud/spreed/tree/v23.0.4/img/backgrounds>.
 
 ## Public domain (CC0 1.0) sounds
 
@@ -2772,3 +2789,148 @@ infringement, then any patent rights granted to you under this License
 for this implementation of the WebRTC code package shall terminate as
 of the date such litigation is filed.
 ```
+
+## Inside the LiteRT library
+
+LiteRT's native library (`libtensorflowlite_jni.so`, from `com.google.ai.edge.litert:litert`) is Apache-2.0 (Google
+LLC; its own LICENSE also carries the BSD-2-Clause notice of the Berkeley Vision and Learning Center's Caffe, from which
+some of its code derives). It is built together with the following, whose notices are reproduced here.
+
+### XNNPACK (BSD-3-Clause)
+
+```
+BSD License
+
+For XNNPACK software
+
+Copyright (c) Facebook, Inc. and its affiliates. All rights reserved.
+Copyright 2019 Google LLC
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+ * Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+ * Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+ * Neither the name Facebook nor the names of its contributors may be used to
+   endorse or promote products derived from this software without specific
+   prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### cpuinfo (BSD-2-Clause)
+
+```
+Copyright (c) 2019 Google LLC
+Copyright (c) 2017-2018 Facebook Inc.
+Copyright (C) 2012-2017 Georgia Institute of Technology
+Copyright (C) 2010-2012 Marat Dukhan
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### pthreadpool (BSD-2-Clause)
+
+```
+Copyright 2019 Google LLC
+Copyright (c) 2017 Facebook Inc.
+Copyright (c) 2015-2017 Georgia Institute of Technology
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### FP16 (MIT)
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2017 Facebook Inc.
+Copyright (c) 2017 Georgia Institute of Technology
+Copyright 2019 Google LLC
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### FXdiv (MIT)
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2017 Facebook Inc.
+Copyright (c) 2016-2017 Marat Dukhan
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### Eigen (MPL-2.0)
+
+Eigen is licensed under the Mozilla Public License 2.0 (<https://www.mozilla.org/MPL/2.0/>); TalQ uses it unmodified,
+as compiled into LiteRT. Its source is linked from <https://eigen.tuxfamily.org>.
+
+### ruy, gemmlowp, FlatBuffers, Arm KleidiAI (Apache-2.0)
+
+Under the Apache License 2.0, like LiteRT itself (text in `LICENSE`). Copyright Google LLC (ruy, gemmlowp, FlatBuffers)
+and Arm Limited (KleidiAI).

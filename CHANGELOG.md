@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.18.0
+
+- **Background in calls**: with your camera on, the button on your own picture lets you blur what is behind you or
+  put a picture there instead (eight come with the app, or choose your own). Others see it at once, and your phone
+  remembers it for the next call. Off unless you turn it on.
+- **Microphone levels in calls**: a green bar beside each person's name moves with their voice, and a green ring
+  round your mute button with yours, so you can see that sound is getting through, as on TalQ for desktop.
+- **The chat background follows the season until you pick one**: Festive from 1 December to 6 January, Doodles the
+  rest of the year. A background you picked yourself stays.
+- **"What's new" shows its whole picture**: the picture at the top was cut to a dark strip from its middle and looked
+  empty. It is now shown whole, with the title in its centre, as on TalQ for desktop's start screen.
+
 ## 0.17.2
 
 - **"Next:" no longer flashes for a muted topic**: opening a chat whose only unread messages are in a topic set to

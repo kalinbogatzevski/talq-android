@@ -1,5 +1,17 @@
 package talq.app.ui.call
 
+import kotlin.math.pow
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.SideEffect
+import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.LinearEasing
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -382,6 +394,7 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
     val outputs by calls.endpoints.collectAsStateWithLifecycle()
     val output by calls.endpoint.collectAsStateWithLifecycle()
     var choosingOutput by remember { mutableStateOf(false) }
+    var choosingBackground by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf(startNotice) }
     val hasCamera = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -593,6 +606,7 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
                     call.engine.localVideo, call.engine.eglBase, fill = true,
                     modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = if (front) -1f else 1f),
                 )
+                if (!ended) BackgroundButton(onClick = { choosingBackground = true }, modifier = Modifier.align(Alignment.BottomStart))
                 sendFps?.takeIf { it > 0 }?.let { fps ->
                     Text(
                         "$fps fps",
@@ -628,6 +642,11 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
                 }
             }
         }
+    }
+    // Only while the camera is on: the background is drawn on its picture.
+    LaunchedEffect(camera, ended) { if (!camera || ended) choosingBackground = false }
+    if (choosingBackground && camera && !ended) {
+        BackgroundSheet(call, onDismiss = { choosingBackground = false })
     }
 }
 
@@ -716,10 +735,18 @@ private fun CallButtons(
     val calls = LocalContext.current.appContainer.calls
     val colors = TalqTheme.colors
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-        RoundButton(
-            if (mic) Icons.Filled.Mic else Icons.Filled.MicOff, if (mic) "Mute" else "Unmute",
-            fill = if (mic) colors.bgSecondary else colors.textPrimary, iconTint = if (mic) colors.textPrimary else colors.bgPrimary,
-        ) { calls.setMicrophone(!mic) }
+        // While the microphone is on, a ring round its button shows its level (TalQ for desktop shows it on the
+        // own tile's name plate; here there is no own tile while the camera is off).
+        Box(contentAlignment = Alignment.Center) {
+            RoundButton(
+                if (mic) Icons.Filled.Mic else Icons.Filled.MicOff, if (mic) "Mute" else "Unmute",
+                fill = if (mic) colors.bgSecondary else colors.textPrimary, iconTint = if (mic) colors.textPrimary else colors.bgPrimary,
+            ) { calls.setMicrophone(!mic) }
+            if (mic) {
+                val own by call.engine.ownLevel.collectAsStateWithLifecycle()
+                MicRing(own, Modifier.size(64.dp))
+            }
+        }
         if (hasCamera) {
             RoundButton(
                 if (camera) Icons.Filled.Videocam else Icons.Filled.VideocamOff, if (camera) "Camera off" else "Camera on",
@@ -730,6 +757,28 @@ private fun CallButtons(
         if (camera) RoundButton(Icons.Filled.Cameraswitch, "Switch camera", colors.bgSecondary) { call.engine.switchCamera() }
         if (canChooseOutput) RoundButton(outputIcon(output), "Audio output", colors.bgSecondary, onClick = onChooseOutput)
         RoundButton(Icons.Filled.CallEnd, if (call.isGroup) "Leave" else "Hang up", colors.danger, size = 64) { calls.hangUp() }
+    }
+}
+
+/**
+ * The own microphone's level as a green arc round the mute button, clockwise from the top, as long as the level
+ * on desktop's meter curve (level^0.6), on a faint full ring. Rises quickly, falls slowly (MicMeter's smoothing).
+ */
+@Composable
+private fun MicRing(level: Float, modifier: Modifier) {
+    val colors = TalqTheme.colors
+    val target = level.coerceIn(0f, 1f).toDouble().pow(0.6).toFloat()
+    var last by remember { mutableFloatStateOf(0f) }
+    val shown by animateFloatAsState(target, tween(if (target >= last) 120 else 600, easing = LinearEasing), label = "own mic level")
+    SideEffect { last = target }
+    Canvas(modifier.clearAndSetSemantics { }) {
+        val w = 3.dp.toPx()
+        val inset = w / 2
+        val arcSize = Size(size.width - w, size.height - w)
+        drawArc(colors.textPrimary.copy(alpha = 0.18f), 0f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(w))
+        if (shown > 0.02f) {
+            drawArc(colors.online, -90f, 360f * shown, false, Offset(inset, inset), arcSize, style = Stroke(w, cap = StrokeCap.Round))
+        }
     }
 }
 

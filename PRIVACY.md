@@ -63,6 +63,10 @@ leave the phone; the rest is kept as it is.
   ones, in the share sheet of other apps (Android 10 and later) and under touch and hold on the app's
   icon. They are handed to Android on the phone, and your home screen app can see them. While App
   lock is on, Android 13 and later show no picture of the app among the recent apps.
+- **Call backgrounds**: the background you chose for your camera (off, blur or a picture), and, if you chose one of
+  your own photos for it, a copy of that photo, kept only on the phone until you choose another. Finding you in the
+  camera picture to blur or replace what is behind you is done on the phone; the camera picture is not sent anywhere
+  for it. Others in the call see the picture with the background already changed.
 - Nothing the app keeps for itself goes to cloud backup or device-to-device transfer (files you
   save to Pictures or Downloads are ordinary files there, like any other).
 - The clipboard is read only when you paste. To offer "Paste", the app only asks Android what kind

@@ -22,3 +22,8 @@
 # Generated per app by Chromium's JNI tool; not in the AAR. Only JniZero.setJniClassLoader
 # names it, which WebRTC never calls (a debug build, unshrunk, resolves it just as lazily).
 -dontwarn org.jni_zero.JniZeroJni
+
+# LiteRT (call backgrounds): its native interpreter calls back into Java by name. Its AAR may already carry
+# these rules; kept here too so a release build cannot lose them.
+-keep class org.tensorflow.lite.** { *; }
+-dontwarn org.tensorflow.lite.**

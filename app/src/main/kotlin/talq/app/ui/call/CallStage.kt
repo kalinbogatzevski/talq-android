@@ -1,5 +1,12 @@
 package talq.app.ui.call
 
+import kotlin.math.pow
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.runtime.SideEffect
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.AnimationSpec
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.SurfaceTexture
@@ -151,6 +158,7 @@ fun PersonTile(call: CallController.ActiveCall, p: CallParticipant, videos: Map<
     val phoneDensity = LocalContext.current.resources.displayMetrics.density
     val track = videos[SubscriberKey(p.sid, StreamKind.Camera)]
     val signal by call.engine.signalQuality.collectAsStateWithLifecycle()
+    val levels by call.engine.audioLevels.collectAsStateWithLifecycle()
     var layer by remember(p.sid) { mutableIntStateOf(-1) }
     // Off the screen (scrolled away, or the grid gave way to a screen share): the lowest layer.
     DisposableEffect(p.sid) {
@@ -186,7 +194,7 @@ fun PersonTile(call: CallController.ActiveCall, p: CallParticipant, videos: Map<
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
             )
         }
-        NameLabel(p, signal[p.sid], Modifier.align(Alignment.BottomStart).padding(8.dp))
+        NameLabel(p, signal[p.sid], levels[p.sid], Modifier.align(Alignment.BottomStart).padding(8.dp))
     }
 }
 
@@ -199,7 +207,7 @@ fun PersonPicture(call: CallController.ActiveCall, p: CallParticipant, size: Int
 }
 
 @Composable
-private fun NameLabel(p: CallParticipant, signal: Int?, modifier: Modifier) {
+private fun NameLabel(p: CallParticipant, signal: Int?, level: Float?, modifier: Modifier) {
     val colors = TalqTheme.colors
     Row(
         modifier
@@ -216,8 +224,42 @@ private fun NameLabel(p: CallParticipant, signal: Int?, modifier: Modifier) {
             Icon(Icons.Filled.MicOff, contentDescription = "Microphone off", tint = colors.danger, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(4.dp))
         }
-        Text(p.displayName, style = MaterialTheme.typography.labelMedium, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            p.displayName, style = MaterialTheme.typography.labelMedium, color = colors.textPrimary, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+        )
+        // Hidden while muted: the crossed microphone already says there is no sound.
+        if (p.audio && level != null) {
+            Spacer(Modifier.width(6.dp))
+            MicMeter(level)
+        }
     }
+}
+
+/**
+ * TalQ for desktop's mic meter (CallStage's name plate): a short track with a green fill as long as the sound's
+ * level, on a perceptual curve (level^0.6) so quiet speech still shows. It rises quickly and falls slowly, like a
+ * VU meter. Green whoever speaks: who is speaking is the tile's frame, the meter is only the level.
+ */
+@Composable
+internal fun MicMeter(level: Float, modifier: Modifier = Modifier) {
+    val colors = TalqTheme.colors
+    val target = level.coerceIn(0f, 1f).toDouble().pow(0.6).toFloat()
+    val shown by animateFloatAsState(target, smoothedLevel(target), label = "mic level")
+    Canvas(modifier.size(36.dp, 5.dp).clearAndSetSemantics { }) {
+        val r = CornerRadius(size.height / 2)
+        drawRoundRect(colors.textPrimary.copy(alpha = 0.18f), cornerRadius = r)
+        if (shown > 0.02f) drawRoundRect(colors.online, size = Size(size.width * shown, size.height), cornerRadius = r)
+    }
+}
+
+/** Up in 120 ms, down in 600 ms: desktop's fast attack and slow decay, over the 500 ms between readings. */
+@Composable
+private fun smoothedLevel(target: Float): AnimationSpec<Float> {
+    var last by remember { mutableFloatStateOf(0f) }
+    val up = target >= last
+    SideEffect { last = target }
+    return tween(if (up) 120 else 600, easing = LinearEasing)
 }
 
 /**

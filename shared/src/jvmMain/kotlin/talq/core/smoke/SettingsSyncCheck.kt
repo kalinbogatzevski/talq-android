@@ -265,7 +265,8 @@ object SettingsSyncCheck {
         check("H4 v 2 with a raw TAB inside a string: Unreadable", kind("{\"v\":2,\"note\":\"a\tb\"}") == unreadable)
         check("H4 v 2 with the escape \\w inside a string: Unreadable", kind("{\"v\":2,\"note\":\"\\w\"}") == unreadable)
         check("H5 another root member: Unreadable", kind("{\"keys\":{},\"v\":1,\"extra\":true}") == unreadable)
-        check("H6 a number for a known string key: Unreadable", kind(fileOf(ent("theme", "5", P, T3.toString()))) == unreadable)
+        // The spec's entry: by 0123456789abcdef, t 1796637600000 (ent's defaults), v 5.
+        check("H6 a number for a known string key: Unreadable", kind(fileOf(ent("theme", "5"))) == unreadable)
         for (bad in listOf("\"Ember\"", "\"a b\"", "\"" + "a".repeat(33) + "\"")) {
             check("H7 theme $bad: Unreadable", kind(fileOf(ent("theme", bad))) == unreadable)
         }

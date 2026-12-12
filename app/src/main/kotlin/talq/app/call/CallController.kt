@@ -529,6 +529,8 @@ class CallController(context: Context, private val container: AppContainer) {
         callScope.launch {
             container.network.networkId.drop(1).filter { it != 0L }.collect { session.networkChanged() }
         }
+        // The camera background chosen on this phone (Off, Blur, Image), and every change of it during the call.
+        callScope.launch { container.callBackgrounds.choice.collect { engine.setBackground(it) } }
         // The signaling client lives until the session has left everything.
         callScope.launch {
             http.use {

@@ -175,6 +175,9 @@ class AppContainer(context: Context) {
     /** How the app looks on this phone (theme); not tied to an account. */
     val appearance = AppearanceStore(appContext)
 
+    /** The camera background in calls (Off, Blur, Image) on this phone; never synced. */
+    val callBackgrounds = talq.app.call.CallBackgroundStore(appContext)
+
     /** Organisation mode (0.11.0): an invite code's server, ERP address and look. Signing out keeps it. */
     val organisation = OrganisationController(appContext, scope)
 

@@ -1,0 +1,1 @@
+0.18.0: blur or a picture behind you in calls, microphone level meters in calls, the chat background follows the season until you pick one, and the "What's new" picture is shown whole.

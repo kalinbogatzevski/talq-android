@@ -1,5 +1,6 @@
 package talq.app.data
 
+import java.time.LocalDate
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,8 +32,16 @@ enum class ChatPattern(val id: String, val label: String, val description: Strin
     ;
 
     companion object {
-        /** Until one is picked: the season's (Festive for Christmas, the owner's wish of 2026-12-06; Doodles again after it). */
-        fun fromId(id: String?): ChatPattern = entries.firstOrNull { it.id == id } ?: Festive
+        /** [id]'s pattern; until one is picked, the season's ([seasonal]). A picked pattern never changes by itself. */
+        fun fromId(id: String?, today: LocalDate = LocalDate.now()): ChatPattern =
+            entries.firstOrNull { it.id == id } ?: seasonal(today)
+
+        /**
+         * The default by the date: Festive from 1 December to 6 January (Christmas, New Year, Epiphany), Doodles
+         * the rest of the year. Read when the app starts, so the change shows at the first start after the date.
+         */
+        fun seasonal(today: LocalDate): ChatPattern =
+            if (today.monthValue == 12 || (today.monthValue == 1 && today.dayOfMonth <= 6)) Festive else Doodles
     }
 }
 

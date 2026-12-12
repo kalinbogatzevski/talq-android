@@ -162,6 +162,19 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
      */
     val signalQuality: StateFlow<Map<String, Int>> = _signalQuality.asStateFlow()
 
+    private val _audioLevels = MutableStateFlow<Map<String, Float>>(emptyMap())
+
+    /**
+     * The received sound's level per session (0..1, WebRTC's audioLevel of the camera subscriber), every
+     * stats round (500 ms), for the meter beside each person's name, as on TalQ for desktop's tiles.
+     */
+    val audioLevels: StateFlow<Map<String, Float>> = _audioLevels.asStateFlow()
+
+    private val _ownLevel = MutableStateFlow(0f)
+
+    /** Our own microphone's level (0..1, the media source's audioLevel), every stats round; 0 while muted. */
+    val ownLevel: StateFlow<Float> = _ownLevel.asStateFlow()
+
     // Worker thread only: statistics rounds since they started (the bars move every 4th, 2 s).
     private var statsRounds = 0
 
@@ -247,12 +260,16 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
     private var pubRemoteSet = false
     private val pubPending = ArrayList<IceCandidate>()
 
+    /** Blur or a picture behind the user ([setBackground]); on the camera's frames only while one is chosen. */
+    val background = CallBackground(appContext)
+
     // Worker thread only.
     private var capturer: CameraVideoCapturer? = null
     private var captureHelper: SurfaceTextureHelper? = null
     private var capturing = false
     private var captureFormat = Triple(640, 480, 30)
     private var cameraWanted = video
+    private var backgroundOn = false
     private var cameraApply: ScheduledFuture<*>? = null
     private var black: ScheduledFuture<*>? = null
     private var blackBuffer: JavaI420Buffer? = null
@@ -551,9 +568,30 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
         }
     }
 
+    /** Off, Blur or a picture behind the user, live: from the next camera frame on, for others and the preview. */
+    fun setBackground(choice: CallBackgroundChoice) {
+        background.choose(choice)
+        onWorker { applyBackground() }
+    }
+
+    /**
+     * Worker thread. The background goes on the camera's frames while the camera is on and one is chosen (never on
+     * the black frames of a camera that is off). Meanwhile the frames are kept at most 640 x 480 pixels (scaled, never
+     * cut): the background is drawn on the CPU, and this keeps it at the camera's frame rate on a mid-range phone.
+     */
+    private fun applyBackground() {
+        val on = cameraWanted && background.active
+        if (on == backgroundOn) return
+        backgroundOn = on
+        videoSource.setVideoProcessor(if (on) background else null)
+        val pixels: Int? = if (on) BACKGROUND_MAX_PIXELS else null
+        videoSource.adaptOutputFormat(VideoSource.AspectRatio.UNDEFINED, pixels, VideoSource.AspectRatio.UNDEFINED, pixels, null)
+    }
+
     /** Worker thread. Starts or stops the camera to match [cameraWanted]. */
     private fun applyCamera() {
         if (worker.isShutdown) return
+        applyBackground()
         if (cameraWanted) {
             stopBlack()
             localVideo.setEnabled(true)
@@ -743,6 +781,8 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
     /** Worker thread. */
     private fun subStats(s: Sub, packets: Long, level: Double) {
         if (subs[s.key] !== s) return
+        val sid = s.key.sid
+        if (_audioLevels.value[sid] != level.toFloat()) _audioLevels.value = _audioLevels.value + (sid to level.toFloat())
         val now = SystemClock.elapsedRealtime()
         if (s.lastPackets < 0 || packets > s.lastPackets) s.lastGrowth = now
         s.lastPackets = packets
@@ -818,6 +858,7 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
 
     /** Worker thread. */
     private fun ownStats(level: Double) {
+        _ownLevel.value = if (audioTrack.enabled()) level.toFloat() else 0f
         val speaking = audioTrack.enabled() && level > OWN_SPEAKING_LEVEL
         if (speaking == localSpeaking) return
         localSpeaking = speaking
@@ -854,6 +895,8 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
         _mediaNetwork.value = null
         resetSendFps()
         _signalQuality.value = emptyMap()
+        _audioLevels.value = emptyMap()
+        _ownLevel.value = 0f
         sentVideo = null
     }
 
@@ -984,6 +1027,7 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
                     if (h.handler.post { stopped.countDown() }) stopped.await(CAMERA_STOP_WAIT_MS, TimeUnit.MILLISECONDS)
                 }
                 runCatching { capturer?.dispose() }
+                runCatching { background.release() }
                 runCatching { captureHelper?.dispose() }
                 runCatching { audioTrack.dispose() }
                 runCatching { localVideo.dispose() }
@@ -1235,6 +1279,9 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
         private const val CLOSE_WAIT_S = 6L
         private const val DISPOSE_DELAY_MS = 500L
         private const val CAMERA_STOP_WAIT_MS = 2_000L
+
+        /** The frame size cap while a call background is drawn (640 x 480; a 1280 x 720 camera gives 640 x 360). */
+        private const val BACKGROUND_MAX_PIXELS = 640 * 480
 
         @Volatile private var initialized = false
 
