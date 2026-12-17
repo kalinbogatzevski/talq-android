@@ -1,5 +1,6 @@
 package talq.app.ui.room
 
+import talq.core.model.copiedText
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -289,6 +290,7 @@ private fun KeptMessages(
                             onOpenImage = { waiting() },
                             onOpenFile = { waiting() },
                             onReaction = { waiting() },
+                            onOpenPoll = { waiting() },
                         )
                     }
                     is ChatItem.Album -> AlbumRow(
@@ -322,7 +324,7 @@ private fun KeptMessages(
             onDismiss = { menuFor = null },
             onReply = {},
             onCopy = {
-                copyToClipboard(context, m.plainText)
+                copyToClipboard(context, m.copiedText)
                 menuFor = null
             },
             onReaction = {},

@@ -1,5 +1,13 @@
 package talq.app.ui.room
 
+import talq.core.model.canPin
+import talq.core.model.PinRequest
+import talq.core.model.ChatMessage
+import androidx.compose.material.icons.outlined.PushPin
+import talq.app.ui.chat.UpcomingRemindersSheet
+import talq.app.nav.DeepLink
+import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.filled.Search
 import talq.core.call.PublishRights
 import talq.core.call.callOffered
 import androidx.compose.material3.LocalContentColor
@@ -166,6 +174,7 @@ fun RoomHostScreen(
     session: TalkSession,
     route: RoomRoute,
     onBack: () -> Unit,
+    onOpenSearch: () -> Unit,
     onOpenSharedFiles: () -> Unit,
     showBack: Boolean = true,
     tabRequest: TabRequest? = null,
@@ -489,6 +498,22 @@ fun RoomHostScreen(
     var renameBusy by remember { mutableStateOf(false) }
     // Saved, both: a turned phone shows them again, with what was running there.
     var scheduledOpen by rememberSaveable { mutableStateOf(false) }
+    var remindersOpen by rememberSaveable { mutableStateOf(false) }
+    var pinsOpen by rememberSaveable { mutableStateOf(false) }
+    // Pinned messages: asked for as the room opens, when the list says the newest pin changed, and by the live feed.
+    val allPins by session.pins(token).pins.collectAsStateWithLifecycle()
+    val lastPinned = room?.lastPinnedId ?: 0L
+    LaunchedEffect(session, token, lastPinned, inFront) {
+        if (inFront && session.capabilities.pinnedMessages && (lastPinned > 0L || allPins.isNotEmpty())) session.pins(token).refresh()
+    }
+    // One whose time is over counts no more, though the server may still list it.
+    val pins = remember(allPins, inFront) { allPins.filter { it.pinnedUntil == 0L || it.pinnedUntil > System.currentTimeMillis() / 1000 } }
+    val openPin: (ChatMessage) -> Unit = { m ->
+        pinsOpen = false
+        val to = if (m.topicId > 0L) RoomTab.Topic(m.topicId) else RoomTab.General
+        vm.select(to)
+        vm.jump = to to m.id
+    }
     var membersOpen by rememberSaveable { mutableStateOf(false) }
     var forwardOpen by remember { mutableStateOf(false) }
     // The picker was opened by touch and hold's Forward on one message: closing it without a
@@ -723,6 +748,37 @@ fun RoomHostScreen(
                                         },
                                     )
                                 }
+                                if (pins.isNotEmpty()) {
+                                    DropdownMenuItem(
+                                        text = { Text("Pinned messages") },
+                                        leadingIcon = { Icon(Icons.Outlined.PushPin, contentDescription = null) },
+                                        onClick = {
+                                            menuOpen = false
+                                            pinsOpen = true
+                                        },
+                                    )
+                                }
+                                if (session.capabilities.upcomingReminders) {
+                                    DropdownMenuItem(
+                                        text = { Text("Upcoming reminders") },
+                                        leadingIcon = { Icon(Icons.Outlined.Alarm, contentDescription = null) },
+                                        onClick = {
+                                            menuOpen = false
+                                            remindersOpen = true
+                                        },
+                                    )
+                                }
+                                // The server searches only conversations of its own.
+                                if (session.capabilities.messageSearch && room?.isFederated == false) {
+                                    DropdownMenuItem(
+                                        text = { Text("Search messages") },
+                                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                                        onClick = {
+                                            menuOpen = false
+                                            onOpenSearch()
+                                        },
+                                    )
+                                }
                                 if (session.capabilities.sharedItems) {
                                     DropdownMenuItem(
                                         text = { Text("Shared files") },
@@ -756,6 +812,14 @@ fun RoomHostScreen(
                         )
                     },
                     videoAllowed = room?.let { PublishRights.of(it.permissions).video } ?: true,
+                )
+            }
+            // Hiding is remembered for the newest pin only: no other takes its place then.
+            pins.firstOrNull()?.takeIf { it.id != room?.hiddenPinnedId && !onDraft }?.let { pin ->
+                PinnedBar(
+                    session, pin, pins.size,
+                    onOpen = { openPin(pin) },
+                    onHide = { session.pin(appContext, token, PinRequest.Hide) { hide(pin.id) } },
                 )
             }
             if (stripTab != null) {
@@ -892,6 +956,25 @@ fun RoomHostScreen(
         }
     }
 
+    if (pinsOpen) {
+        PinnedMessagesSheet(
+            session, pins,
+            onOpen = openPin,
+            onUnpin = if (room != null && canPin(room, session.capabilities)) ({ m -> session.pin(appContext, token, PinRequest.Unpin) { unpin(m.id) } }) else null,
+            onDismiss = { pinsOpen = false },
+        )
+    }
+    if (remindersOpen) {
+        UpcomingRemindersSheet(
+            session = session,
+            onOpen = { r ->
+                remindersOpen = false
+                // As a tapped notification: any conversation, at the message, in its topic.
+                appContext.appContainer.pendingDeepLink.value = DeepLink(r.token, null, r.messageId)
+            },
+            onDismiss = { remindersOpen = false },
+        )
+    }
     if (scheduledOpen) {
         ScheduledMessagesSheet(session = session, token = token, onDismiss = { scheduledOpen = false })
     }

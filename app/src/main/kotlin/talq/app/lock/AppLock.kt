@@ -46,7 +46,9 @@ const val APP_LOCK_DEFAULT_TIMEOUT = 60
  * guarded: the call screen never calls [guard], so a call rings and can be answered while the rest
  * of the app is locked.
  *
- * "Away" is the whole app off screen (ProcessLifecycleOwner), not one of its screens. [locked] is true
+ * "Away" is the whole app off screen (ProcessLifecycleOwner), not one of its screens. A call in its small window
+ * (picture-in-picture) over other apps keeps the process "on screen" without end: then the app is away while none of its
+ * guarded screens shows ([callInWindow], [screenShown], [screenGone]). [locked] is true
  * while the lock is on and the app was away for at least [timeout] seconds, or since it started.
  * On this device for every account; signing out keeps it. A phone without a screen lock cannot be
  * locked: the setting is then ignored. Main thread.
@@ -86,6 +88,38 @@ class AppLock(context: Context, private val scope: CoroutineScope) {
 
     /** When the app left the screen (elapsedRealtime); -1 while it is on screen. */
     private var leftAt = -1L
+
+    /** A call shows in the small window; the guarded screens on screen; the app is away although the window shows. */
+    private var callWindow = false
+    private var screens = 0
+    private var awayBehindCall = false
+
+    fun callInWindow(on: Boolean) {
+        callWindow = on
+        noteAwayBehindCall()
+    }
+
+    /** The small window is the whole call screen again: the app is back, and judged as on any return. */
+    fun callExpanded() {
+        callWindow = false
+        if (awayBehindCall) backOnScreen()
+    }
+
+    /** A screen that calls [guard] was started, or stopped. */
+    fun screenShown() {
+        screens++
+    }
+
+    fun screenGone() {
+        if (screens > 0) screens--
+        noteAwayBehindCall()
+    }
+
+    private fun noteAwayBehindCall() {
+        if (!callWindow || screens > 0) return
+        awayBehindCall = true
+        leftScreen()
+    }
 
     /** Prompts open now: there can be two lock screens (TalQ's own, and one over the share screen). */
     private var promptsOpen = 0
@@ -136,6 +170,12 @@ class AppLock(context: Context, private val scope: CoroutineScope) {
      * lock screen cancels the share.
      */
     fun guard(activity: ComponentActivity, share: Boolean = false) {
+        // The process never left the screen, so nothing else has judged this return. From the call straight into TalQ
+        // (Back on the call screen) is no absence, whatever the time set.
+        if (awayBehindCall) {
+            if (leftAt >= 0 && SystemClock.elapsedRealtime() - leftAt >= SWITCH_MILLIS) backOnScreen() else leftAt = -1L
+            awayBehindCall = false
+        }
         activity.lifecycleScope.launch {
             known.first { it }
             if (!_locked.value || activity.isFinishing) return@launch
@@ -154,7 +194,8 @@ class AppLock(context: Context, private val scope: CoroutineScope) {
 
     /** The app went off screen. Always counted: an open prompt must never keep the app from locking. */
     fun leftScreen() {
-        leftAt = SystemClock.elapsedRealtime()
+        // Away already, behind a call: since then.
+        if (leftAt < 0) leftAt = SystemClock.elapsedRealtime()
     }
 
     /**
@@ -164,7 +205,14 @@ class AppLock(context: Context, private val scope: CoroutineScope) {
      */
     fun backOnScreen() {
         val since = leftAt
-        leftAt = -1L
+        judgeReturn(since)
+        // The phone woke up with only the call's small window to show: still away, since the same moment.
+        val stillAway = callWindow && screens == 0
+        awayBehindCall = stillAway
+        leftAt = if (!stillAway) -1L else if (since >= 0) since else SystemClock.elapsedRealtime()
+    }
+
+    private fun judgeReturn(since: Long) {
         if (!_known.value) return
         if (!_enabled.value || !canLock()) {
             _locked.value = false
@@ -210,6 +258,9 @@ class AppLock(context: Context, private val scope: CoroutineScope) {
 
     private companion object {
         const val TAG = "AppLock"
+
+        /** One screen of the app giving way to another takes less (ProcessLifecycleOwner waits as long). */
+        const val SWITCH_MILLIS = 700L
         val ENABLED = booleanPreferencesKey("enabled")
         val TIMEOUT = intPreferencesKey("timeoutSeconds")
     }

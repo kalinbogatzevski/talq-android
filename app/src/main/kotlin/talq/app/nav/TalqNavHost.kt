@@ -1,5 +1,7 @@
 package talq.app.nav
 
+import talq.core.model.MessageHit
+import talq.app.ui.room.MessageSearchScreen
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.BackHandler
@@ -243,6 +245,12 @@ fun TalqNavHost(container: AppContainer, session: TalkSession?) {
                             }
                         }
                     },
+                    onOpenMessage = { hit ->
+                        if (nav.topIsResumed()) {
+                            container.chosen(session, hit.token)
+                            nav.showInRoom(hit.token, hit.tab, hit.messageId, tabRequest)
+                        }
+                    },
                     onOpenSettings = {
                         if (nav.topIsResumed()) {
                             container.chosen(session)
@@ -314,6 +322,12 @@ private fun TalqGraph(
                     if (entry.isResumed()) {
                         container.chosen(session, token)
                         nav.openRoom(token, RoomTab.Topic(topicId))
+                    }
+                },
+                onOpenMessage = { hit ->
+                    if (entry.isResumed()) {
+                        container.chosen(session, hit.token)
+                        nav.showInRoom(hit.token, hit.tab, hit.messageId, tabRequest)
                     }
                 },
                 onOpenSettings = {
@@ -399,7 +413,25 @@ private fun TalqGraph(
                 tabRequest = tabRequest.value,
                 onTabRequestDone = { tabRequest.value = null },
                 onBack = { nav.back(entry) },
+                onOpenSearch = { if (entry.isResumed()) nav.navigate(MessageSearchRoute(entry.toRoute<RoomRoute>().token)) },
                 onOpenSharedFiles = { if (entry.isResumed()) nav.navigate(SharedFilesRoute(entry.toRoute<RoomRoute>().token)) },
+            )
+        }
+
+        composable<MessageSearchRoute> { entry ->
+            val session = shown.value ?: return@composable
+            val token = entry.toRoute<MessageSearchRoute>().token
+            if (!session.checked) {
+                RoomWaitingScreen(session, token, showBack = true, onBack = { nav.back(entry) })
+                return@composable
+            }
+            MessageSearchScreen(
+                session = session,
+                token = token,
+                // The conversation under this screen keeps the search; without one (never so far) this screen does.
+                owner = remember(entry) { runCatching { nav.getBackStackEntry<RoomRoute>() }.getOrDefault(entry) },
+                onBack = { nav.back(entry) },
+                onOpen = { hit -> if (entry.isResumed()) nav.showInRoom(token, hit.tab, hit.messageId, tabRequest) },
             )
         }
 
@@ -472,10 +504,14 @@ private fun NavHostController.showInRoom(token: String, tab: RoomTab?, messageId
     }
 }
 
-/** The conversation [this] entry shows, itself or as its shared files. */
+/** Where a found message is: its topic, or General (the whole chat without topics). */
+private val MessageHit.tab: RoomTab get() = if (topicId > 0) RoomTab.Topic(topicId) else RoomTab.General
+
+/** The conversation [this] entry shows, itself, as its shared files or as the search in it. */
 private fun NavBackStackEntry.openToken(): String? = when {
     destination.hasRoute<RoomRoute>() -> toRoute<RoomRoute>().token
     destination.hasRoute<SharedFilesRoute>() -> toRoute<SharedFilesRoute>().token
+    destination.hasRoute<MessageSearchRoute>() -> toRoute<MessageSearchRoute>().token
     else -> null
 }
 

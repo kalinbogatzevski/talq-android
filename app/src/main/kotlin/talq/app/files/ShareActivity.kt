@@ -109,6 +109,16 @@ class ShareActivity : ComponentActivity() {
         if (!cancelledByLock && !isFinishing) appContainer.appLock.guard(this, share = true)
     }
 
+    override fun onStart() {
+        super.onStart()
+        appContainer.appLock.screenShown()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        appContainer.appLock.screenGone()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

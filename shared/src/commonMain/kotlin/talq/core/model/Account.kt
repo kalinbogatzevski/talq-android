@@ -128,6 +128,24 @@ data class TalkCapabilities(
     /** The user's own "Note to self" conversation can be asked for (`GET room/note-to-self` makes it). */
     val noteToSelf: Boolean get() = has("note-to-self")
 
+    /** A location can be shared (not into a federated conversation). */
+    val locations: Boolean get() = has("geo-location-sharing")
+
+    /** Messages can be pinned, and the pinned ones listed. */
+    val pinnedMessages: Boolean get() = has("pinned-messages") && sharedItems
+
+    /** A reminder can be set on a message (not for a federated conversation). */
+    val remindLater: Boolean get() = has("remind-me-later")
+
+    /** The reminders still to come can be listed. */
+    val upcomingReminders: Boolean get() = has("upcoming-reminders")
+
+    /** Messages can be searched, in one conversation and in all of them. */
+    val messageSearch: Boolean get() = has("unified-search")
+
+    /** Polls in group conversations can be read, voted in, ended and created. */
+    val polls: Boolean get() = has("talk-polls")
+
     /** The `/chat/{token}/schedule` family (list, schedule, edit, delete) exists; not for a federated conversation. */
     val scheduledMessages: Boolean get() = has("scheduled-messages")
 

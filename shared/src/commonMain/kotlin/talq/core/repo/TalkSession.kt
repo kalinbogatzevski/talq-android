@@ -214,6 +214,7 @@ class TalkSession private constructor(
     internal fun chatRefused(token: String, scope: ChatScope, error: TalkError) {
         val topic = (scope as? ChatScope.Topic)?.takeIf { error is TalkError.NotFound }
         for (repo in chatsOf(token)) if (topic == null || repo.chatScope == topic) repo.refused(error)
+        if (topic == null) pinsIfCreated(token)?.clear()
         savedChats.refused(token, topic ?: ChatScope.All)
     }
 
@@ -238,6 +239,7 @@ class TalkSession private constructor(
     private val feeds = MutableStateFlow<Map<String, RoomFeed>>(emptyMap())
     private val chats = MutableStateFlow<Map<Pair<String, ChatScope>, ChatRepository>>(emptyMap())
     private val topicRepos = MutableStateFlow<Map<String, TopicsRepository>>(emptyMap())
+    private val pinRepos = MutableStateFlow<Map<String, PinsRepository>>(emptyMap())
     private val unreadTrackers = MutableStateFlow<Map<String, UnreadTracker>>(emptyMap())
 
     private val _roomsWithTopics = MutableStateFlow<Set<String>>(emptySet())
@@ -299,6 +301,11 @@ class TalkSession private constructor(
     fun topics(token: String): TopicsRepository = getOrCreate(topicRepos, token) { TopicsRepository(this, token) }
 
     internal fun topicsIfCreated(token: String): TopicsRepository? = topicRepos.value[token]
+
+    /** The pinned messages of one room. */
+    fun pins(token: String): PinsRepository = getOrCreate(pinRepos, token) { PinsRepository(this, token) }
+
+    internal fun pinsIfCreated(token: String): PinsRepository? = pinRepos.value[token]
 
     /** Per-topic unread counts of one room (the server only counts per room). */
     fun unread(token: String): UnreadTracker = getOrCreate(unreadTrackers, token) { UnreadTracker(this, token) }

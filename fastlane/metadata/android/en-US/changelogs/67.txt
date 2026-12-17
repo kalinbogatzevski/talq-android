@@ -1,0 +1,1 @@
+0.19.0: polls; search in messages; remind me later; pinned messages; a video call goes on in a small window over other apps; raise your hand in a call; share your location once from the paperclip menu. Calls no longer start with the question about nearby devices.

@@ -657,6 +657,7 @@ class ChatRepository internal constructor(
         filesArrived(batch)
         noticed(batch)
         session.topicsIfCreated(token)?.onLiveMessages(batch)
+        session.pinsIfCreated(token)?.onLiveMessages(batch)
     }
 
     /** A file this session sent has arrived as a message: its pending entry is done. */

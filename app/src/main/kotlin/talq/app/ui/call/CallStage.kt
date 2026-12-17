@@ -194,6 +194,7 @@ fun PersonTile(call: CallController.ActiveCall, p: CallParticipant, videos: Map<
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
             )
         }
+        if (p.handRaised) HandBadge(Modifier.align(Alignment.TopStart).padding(8.dp))
         NameLabel(p, signal[p.sid], levels[p.sid], Modifier.align(Alignment.BottomStart).padding(8.dp))
     }
 }
@@ -413,6 +414,7 @@ fun FullScreenShare(
                         .then(if (person.speaking) Modifier.border(3.dp, colors.amber, shape) else Modifier),
                 ) {
                     VideoTexture(camera, call.engine.eglBase, fill = true, modifier = Modifier.fillMaxSize())
+                    if (person.handRaised) HandBadge(Modifier.align(Alignment.TopStart).padding(4.dp), size = 28.dp)
                     Text(
                         person.displayName,
                         style = MaterialTheme.typography.labelSmall,
@@ -449,12 +451,68 @@ fun FullScreenShare(
  * the first person whose camera is on; null when no camera is on.
  */
 @Composable
-private fun featuredCamera(participants: List<CallParticipant>, videos: Map<SubscriberKey, VideoTrack>): Pair<CallParticipant, VideoTrack>? {
+internal fun featuredCamera(participants: List<CallParticipant>, videos: Map<SubscriberKey, VideoTrack>): Pair<CallParticipant, VideoTrack>? {
     val withCamera = participants.mapNotNull { p -> videos[SubscriberKey(p.sid, StreamKind.Camera)]?.takeIf { p.video }?.let { p to it } }
     val speaking = withCamera.firstOrNull { it.first.speaking }?.first?.sid
     var lastSpeaker by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(speaking) { if (speaking != null) lastSpeaker = speaking }
     return withCamera.firstOrNull { it.first.sid == (speaking ?: lastSpeaker) } ?: withCamera.firstOrNull()
+}
+
+/**
+ * The call in its small window (picture-in-picture): one picture and nothing to press, Android puts the microphone and
+ * Hang up over it on a tap. The shared screen, else the [camera] of whoever speaks, else the picture of [peer] (or the
+ * conversation's name). [line]: said only when the call is not plainly running. [handUp]: somebody raised a hand.
+ */
+@Composable
+internal fun PipCall(
+    call: CallController.ActiveCall,
+    sharer: CallParticipant?,
+    screen: ScreenView?,
+    camera: Pair<CallParticipant, VideoTrack>?,
+    peer: CallParticipant?,
+    line: String?,
+    muted: Boolean,
+    handUp: Boolean,
+) {
+    val colors = TalqTheme.colors
+    val phoneDensity = LocalContext.current.resources.displayMetrics.density
+    var height by remember { mutableIntStateOf(0) }
+    val shown = camera?.takeIf { sharer == null || screen == null }
+    // The layer the small picture deserves; whoever it showed before goes to the lowest.
+    DisposableEffect(shown?.first?.sid) {
+        val sid = shown?.first?.sid
+        onDispose { if (sid != null) call.session.setSubstream(sid, 0) }
+    }
+    LaunchedEffect(shown?.first?.sid, height) {
+        val sid = shown?.first?.sid
+        if (sid != null && height > 0) call.session.setSubstream(sid, substreamFor(height / phoneDensity, -1))
+    }
+    Box(Modifier.fillMaxSize().background(colors.bgPrimary).onSizeChanged { height = it.height }, contentAlignment = Alignment.Center) {
+        when {
+            sharer != null && screen != null -> screen(Modifier) {}
+            shown != null -> VideoTexture(shown.second, call.engine.eglBase, fill = true, modifier = Modifier.fillMaxSize())
+            peer != null -> PersonPicture(call, peer, size = 72)
+            else -> Text(
+                call.title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(12.dp),
+            )
+        }
+        val label = Modifier.padding(6.dp).clip(RoundedCornerShape(8.dp)).background(colors.bgPrimary.copy(alpha = 0.72f))
+        if (line != null) {
+            Text(
+                line, style = MaterialTheme.typography.labelMedium, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.BottomCenter).then(label).padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+        if (handUp) HandBadge(Modifier.align(Alignment.TopStart).padding(6.dp), size = 28.dp)
+        if (muted) {
+            Icon(
+                Icons.Filled.MicOff, contentDescription = "Your microphone is off", tint = colors.danger,
+                modifier = Modifier.align(Alignment.TopEnd).then(label).padding(3.dp).size(18.dp),
+            )
+        }
+    }
 }
 
 /** Every camera at its lowest while a screen is shown: the strip and the corner show them small. */
@@ -527,6 +585,7 @@ private fun PeopleStrip(
                     } else {
                         PersonPicture(call, p, size = 48)
                     }
+                    if (p.handRaised) HandBadge(Modifier.align(Alignment.TopStart), size = 24.dp)
                     if (!p.audio) {
                         Icon(
                             Icons.Filled.MicOff, contentDescription = "Microphone off", tint = colors.danger,

@@ -36,6 +36,10 @@ data class RoomRoute(val token: String, val tab: Long = REMEMBERED, val messageI
     }
 }
 
+/** "Search messages" of a conversation, over it. */
+@Serializable
+data class MessageSearchRoute(val token: String)
+
 /** "Shared files" of a conversation: its media, files and voice messages. */
 @Serializable
 data class SharedFilesRoute(val token: String)

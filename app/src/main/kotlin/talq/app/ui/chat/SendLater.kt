@@ -150,7 +150,7 @@ fun SendOptionsSheet(
 }
 
 @Composable
-private fun OptionRow(onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
+internal fun OptionRow(onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 20.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -1,5 +1,6 @@
 package talq.app.ui.message
 
+import talq.core.model.place
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
@@ -206,6 +207,7 @@ fun MessageRow(
     onOpenImage: (RichObject) -> Unit,
     onOpenFile: (RichObject) -> Unit,
     onReaction: (String) -> Unit,
+    onOpenPoll: (RichObject) -> Unit,
     /** Messages are being picked: a tap (or touch and hold) anywhere on the row picks this one. */
     selecting: Boolean = false,
     selected: Boolean = false,
@@ -236,7 +238,7 @@ fun MessageRow(
                             .padding(horizontal = 10.dp, vertical = 7.dp),
                     ) {
                         if (topicChip != null) TopicChipRow(topicChip, onOpenTopic)
-                        BubbleBody(m, session, quoteLoading, onQuoteClick, onOpenImage, onOpenFile, onLongPress)
+                        BubbleBody(m, session, quoteLoading, onQuoteClick, onOpenImage, onOpenFile, onOpenPoll, onLongPress)
                         BubbleFooter(m, readMark, Modifier.align(Alignment.End).padding(top = 2.dp))
                     }
                     if (m.reactions.isNotEmpty()) ReactionChips(m, onReaction, onLongPress)
@@ -269,6 +271,7 @@ private fun BubbleBody(
     onQuoteClick: (Long) -> Unit,
     onOpenImage: (RichObject) -> Unit,
     onOpenFile: (RichObject) -> Unit,
+    onOpenPoll: (RichObject) -> Unit,
     onLongPress: () -> Unit,
 ) {
     val colors = TalqTheme.colors
@@ -295,7 +298,12 @@ private fun BubbleBody(
             else -> FileCard(file, onClick = { onOpenFile(file) }, onLongPress = onLongPress)
         }
     }
-    MessageTextBlocks(m, session)
+    val poll = m.poll
+    if (poll != null) PollCard(poll, onClick = { onOpenPoll(poll) }, onLongPress = onLongPress)
+    val place = remember(m) { m.place }
+    if (place != null) LocationCard(m.location?.name.orEmpty(), place, onLongPress)
+    // The card says what the placeholder stands for.
+    if ((poll == null && place == null) || m.message.trim() != "{object}") MessageTextBlocks(m, session)
 }
 
 /** What [m] says, as a bubble shows it: running text and code blocks (one emoji alone, large); nothing for a file alone. */

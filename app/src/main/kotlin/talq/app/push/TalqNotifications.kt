@@ -93,6 +93,8 @@ data class NotificationContent(
      * conversation or topic silences. Not a call, an invitation or a reminder the user set.
      */
     val aboutChat: Boolean = false,
+    /** The user asked to be reminded of a message. */
+    val reminder: Boolean = false,
     /**
      * False while it is not known which topic the message is in (the push does not say, and
      * the message has not been asked yet or could not be): [threadId] 0 then does not mean
@@ -130,6 +132,7 @@ object TalqNotifications {
     /** Missed calls; the message channels' ids come from [talq.app.sound.SoundStore]. */
     private const val CHANNEL_CALLS = "calls"
     private const val EXTRA_TOPIC = "talq.topic"
+    private const val EXTRA_REMINDER = "talq.reminder"
     private const val EXTRA_CHAT = "talq.chat"
     private const val EXTRA_TOPIC_UNKNOWN = "talq.topicUnknown"
     private const val EXTRA_MESSAGE = "talq.message"
@@ -162,7 +165,9 @@ object TalqNotifications {
             return
         }
         val gone = active.filter {
+            // A reminder stays: opening the conversation does not answer it.
             it.tag == TAG_ITEM && it.notification.group == GROUP_PREFIX + token &&
+                !it.notification.extras.getBoolean(EXTRA_REMINDER, false) &&
                 open.covers(
                     token,
                     it.notification.extras.getLong(EXTRA_TOPIC, 0L),
@@ -438,6 +443,7 @@ object TalqNotifications {
                 Bundle().apply {
                     putLong(EXTRA_TOPIC, content.threadId)
                     putBoolean(EXTRA_CHAT, content.aboutChat)
+                    putBoolean(EXTRA_REMINDER, content.reminder)
                     putBoolean(EXTRA_TOPIC_UNKNOWN, !content.topicKnown)
                     putLong(EXTRA_MESSAGE, content.messageId)
                 },

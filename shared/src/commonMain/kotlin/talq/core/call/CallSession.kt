@@ -26,6 +26,7 @@ import kotlinx.serialization.json.put
 import talq.core.TalkClient
 import talq.core.TalkError
 import talq.core.net.EmptyJsonObject
+import talq.core.net.bool
 import talq.core.net.int
 import talq.core.net.obj
 import talq.core.net.str
@@ -120,6 +121,14 @@ class CallSession(
     /** Our camera is on. */
     val camera: StateFlow<Boolean> = _camera.asStateFlow()
 
+    private val _hand = MutableStateFlow(false)
+
+    /** Our hand is raised. Down again with every new call. */
+    val hand: StateFlow<Boolean> = _hand.asStateFlow()
+
+    /** When it was raised or lowered last (milliseconds, UTC). */
+    private var handAt = 0L
+
     private val _rights = MutableStateFlow(rights)
 
     /** What may be published now; neither = the user only listens. */
@@ -158,6 +167,7 @@ class CallSession(
         data class Timer(val kind: TimerKind) : Input
         data class Mic(val on: Boolean) : Input
         data class Camera(val on: Boolean) : Input
+        data class Hand(val up: Boolean) : Input
         data class End(val reason: CallEndReason, val why: String) : Input
     }
 
@@ -271,6 +281,11 @@ class CallSession(
 
     suspend fun setCamera(on: Boolean) {
         inbox.send(Input.Camera(on))
+    }
+
+    /** Raise the hand, or lower it: everybody in the call sees it (capability `raise-hand`). */
+    suspend fun setHand(up: Boolean) {
+        inbox.send(Input.Hand(up))
     }
 
     /** The phone's default network changed (Wi-Fi to mobile data or back): see moveToNewNetwork. */
@@ -418,6 +433,7 @@ class CallSession(
             is Input.Peers -> peers(input.peers)
             is Input.Timer -> timer(input.kind)
             is Input.Mic -> microphone(input.on)
+            is Input.Hand -> hand(input.up)
             is Input.Camera -> camera(input.on)
             is Input.End -> end(input.reason, input.why)
         }
@@ -520,6 +536,8 @@ class CallSession(
         // meanwhile went to that publisher directly (engine.setLocalAudio / setLocalVideo).
         if (pubSid == null) publish()
         for (l in links.values) requestCamera(l)
+        // A new signaling session is somebody new to the others.
+        if (_hand.value) links.keys.forEach { tellHand(it) }
         if (pollWanted()) startTimer(TimerKind.Poll, FIRST_POLL_MS)
         // A group call: nobody else for a minute from the confirmed join (a slow join must not count).
         if (oneToOne == null && links.isEmpty()) startTimer(TimerKind.Alone, ALONE_MS)
@@ -678,6 +696,8 @@ class CallSession(
         // Their client learns what is off here from the flags and from these.
         if (!micOn) send(sid, "mute", signal(sid, "mute", "", payload = buildJsonObject { put("name", "audio") }))
         if (!camOn) send(sid, "mute", signal(sid, "mute", "", payload = buildJsonObject { put("name", "video") }))
+        // Talk on the web does not tell people who join later; here they see it.
+        if (_hand.value) tellHand(sid)
         log(
             when {
                 oneToOne == null -> "someone joined the call (${links.size} others)"
@@ -1481,6 +1501,10 @@ class CallSession(
                 publishParticipants()
             }
             "unshareScreen" -> screenEnded(l)
+            "raiseHand" -> {
+                l.handRaised = s.payload.bool("state")
+                publishParticipants()
+            }
         }
     }
 
@@ -1823,6 +1847,22 @@ class CallSession(
         engine.sendStatus(if (on) "videoOn" else "videoOff")
         announce(on, "video")
     }
+
+    private fun hand(up: Boolean) {
+        if (_hand.value == up) return
+        _hand.value = up
+        handAt = now()
+        links.keys.forEach { tellHand(it) }
+    }
+
+    /** Once per change and per new person: Talk on the web says "... raised their hand" each time. Both fields are needed. */
+    private fun tellHand(sid: String) = send(
+        sid, "raiseHand",
+        signal(sid, "raiseHand", "", payload = buildJsonObject {
+            put("state", _hand.value)
+            put("timestamp", handAt)
+        }),
+    )
 
     /** Tells everyone in the call (signaling) and the server (the call flags). */
     private fun announce(on: Boolean, name: String) {

@@ -101,6 +101,9 @@ data class Room(
     val canStartCall: Boolean = true,
     /** The user is rung for calls here (a switch of its own beside [notificationLevel]); absent = yes. */
     val notificationCalls: Boolean = true,
+    /** The message pinned last, and the one whose pin the user hid for themselves (one only); 0 = none. */
+    val lastPinnedId: Long = 0L,
+    val hiddenPinnedId: Long = 0L,
 ) {
     /**
      * The conversation lives on another server. Ours passes only some requests on to it; the rest
@@ -185,6 +188,8 @@ data class Room(
             canLeave = o.bool("canLeaveConversation", true),
             canStartCall = o.bool("canStartCall", true),
             notificationCalls = o.bool("notificationCalls", true),
+            lastPinnedId = o.long("lastPinnedId"),
+            hiddenPinnedId = o.long("hiddenPinnedId"),
         )
     }
 }

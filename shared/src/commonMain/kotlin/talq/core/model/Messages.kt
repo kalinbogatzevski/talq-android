@@ -127,6 +127,27 @@ data class ChatMessage(
     /** The message's downloadable files: at most the one real file share. */
     val files: List<RichObject> get() = listOfNotNull(file)
 
+    /** The poll this message posted, or null. Its state (votes, ended) is asked for by [RichObject.id]. */
+    val poll: RichObject? get() = if (isSystem || deleted) null else parameters["object"]?.takeIf { it.type == "talk-poll" && it.id.toLongOrNull() != null }
+
+    /** A shared location, or null; its place is [talq.core.model.place]. */
+    val location: RichObject? get() = if (isSystem || deleted) null else parameters["object"]?.takeIf { it.type == "geo-location" }
+
+    // Pinned messages: only a copy from the list of pins is sure to carry these (`PinsRepository`).
+    private val pin: JsonObject? get() = raw.obj("metaData")
+
+    /** Seconds, UTC; 0 = not pinned (or this copy does not say). */
+    val pinnedAt: Long get() = pin?.long("pinnedAt") ?: 0L
+
+    /** When the pin ends by itself, 0 = it does not. The server may be late in taking it off. */
+    val pinnedUntil: Long get() = pin?.long("pinnedUntil") ?: 0L
+    val pinnedByType: String get() = pin?.str("pinnedActorType").orEmpty()
+    val pinnedById: String get() = pin?.str("pinnedActorId").orEmpty()
+    val pinnedByName: String get() = pin?.str("pinnedActorDisplayName").orEmpty()
+
+    /** "Message was automatically unpinned": nobody did it, so nobody needs to be told. */
+    val isAutoUnpinNotice: Boolean get() = systemMessage == "message_unpinned" && actorType == "guests" && actorId == "system"
+
     /** A voice message: an audio file sent with message type `voice-message`. Play it inline. */
     val isVoiceMessage: Boolean get() = messageType == "voice-message" && file != null
     val isImage: Boolean get() = file?.isImage == true

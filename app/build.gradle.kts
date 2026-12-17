@@ -41,8 +41,8 @@ android {
         applicationId = "io.github.kalinbogatzevski.talq"
         minSdk = 26
         targetSdk = 36
-        versionCode = 66
-        versionName = "0.18.2"
+        versionCode = 67
+        versionName = "0.19.0"
         // Calls bring libwebrtc's native library (12 MB for arm64, 7 MB for 32-bit ARM, more
         // for x86). Phones and tablets are ARM; x86 builds would only serve emulators and a few
         // Chromebooks, at three times the size.
@@ -89,6 +89,12 @@ android {
         }
     }
     buildTypes {
+        // -Ptalq.beside=true: a build with its own id and name ("TalQ test"), installed beside the real app, which
+        // it never touches: for trying things out on a phone that is in use. The release build too (shrunk as the real
+        // one, but signed with the debug key, so it updates the debug one): for a last look before a release.
+        debug {
+            if (providers.gradleProperty("talq.beside").orNull == "true") applicationIdSuffix = ".rtest"
+        }
         // The build to hand out: shrunk (R8 drops unused code and resources, which takes the
         // APK from about 32 MB to under 4 MB) and not debuggable, so it also runs faster.
         // Signed with the release key when there is one; otherwise left unsigned.
@@ -104,7 +110,14 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (providers.gradleProperty("talq.beside").orNull == "true") {
+                applicationIdSuffix = ".rtest"
+                signingConfig = signingConfigs.getByName("debug")
+            }
         }
+    }
+    if (providers.gradleProperty("talq.beside").orNull == "true") {
+        for (type in listOf("debug", "release")) sourceSets.getByName(type).res.directories.add("src/beside/res")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

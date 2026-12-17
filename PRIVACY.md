@@ -72,6 +72,14 @@ leave the phone; the rest is kept as it is.
 - The clipboard is read only when you paste. To offer "Paste", the app only asks Android what kind
   of thing the clipboard holds.
 
+## Your location
+
+Only when you tap **Location** in a conversation and then **Send location**. The phone is asked once, while that sheet is
+open; the place goes to your own Nextcloud server as a message in that conversation and is kept nowhere else. You are not
+followed afterwards. Your server passes it to the people in the conversation, and to bots enabled there. TalQ loads no map
+and looks up no address. Opening a shared location hands it to your map app, or to openstreetmap.org in your browser, and
+Nextcloud's own web page shows a map from OpenStreetMap around it.
+
 ## Location in photos, videos and files you send
 
 - **Photos** (JPEG and HEIC) are made smaller on the phone and saved anew without their location and
@@ -101,7 +109,8 @@ leave the phone; the rest is kept as it is.
   is redirected elsewhere. What you do in the app goes
   there: messages, files, voice messages and reactions, what you edit and delete, how far you have
   read, the names you type to start a conversation, to add members or after an "@", the letters you
-  type in the conversation search (two or more, to find people on your server), and what you
+  type in the conversation search or in the search of a conversation (two or more, to find messages and people on
+  your server), the polls you create and vote in, the reminders you set on messages, and what you
   change about a conversation, its members, its topics and its notifications. A scheduled message
   waits on the server, which sends it.
 - **Other ways in to your server**, only with an organisation whose signed brand file lists them: other
@@ -253,7 +262,9 @@ Asked for when they are first needed; chats work without them:
 - **Microphone**: for your first call or your first voice message.
 - **Camera**: for your first video call, when you switch the camera on in a call, or when you first
   take a photo to send (Android lets an app that makes video calls open the camera app only with it).
-- **Names of Bluetooth devices** (Android 12 and later): at your first call, for the audio output list.
+- **Location**: when you first tap Location to share where you are. Approximate is enough.
+- **Names of Bluetooth devices** (Android 12 and later): when you open the audio output list in a call and a
+  Bluetooth device has no name there.
 
 Given by Android without asking: internet, and whether there is a network; running uploads in the
 background (foreground service, data sync) and keeping a call running there (foreground service for

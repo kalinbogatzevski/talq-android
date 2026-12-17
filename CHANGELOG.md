@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.19.0
+
+- **Polls**: ask a question from the paperclip menu, tap a poll to vote, and see the results as bars with the number
+  of votes. Answers can be hidden until the poll ends, and people can be allowed more than one.
+- **Search in messages**: type in the search box of the conversation list to find a message in any conversation, or
+  use "Search messages" in a chat's menu for that chat only. Tapping a result opens the chat at that message.
+- **Remind me later**: hold a message and pick a time; TalQ brings it back as a notification. "Upcoming reminders"
+  lists them all.
+- **Pinned messages**: a bar under the chat's title shows what a moderator pinned. Moderators pin and unpin from a
+  message's menu, for a time or until taken down.
+- **A call goes on in a small window**: press Home during a video call and the picture stays over your other apps,
+  with Mute and Hang up on a tap.
+- **Raise your hand in a call**: a button in the call tells everyone that you want to speak. A raised hand is a badge
+  on the person's picture until they lower it.
+- **Share your location**: from the paperclip menu, once, only when you press Send. TalQ never follows where you are.
+- **A call starts without the question about nearby devices**: it was asked before the first call, and on some phones
+  its buttons did not answer. TalQ needs it only for the names of Bluetooth devices, and asks in the audio output list.
+
 ## 0.18.2
 
 - **Your call background follows you to your other devices**: with "Keep my settings in sync" on, the choice of no

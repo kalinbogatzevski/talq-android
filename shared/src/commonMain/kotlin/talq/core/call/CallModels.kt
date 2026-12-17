@@ -86,6 +86,8 @@ data class CallParticipant(
     val sharing: Boolean,
     val screen: MediaConnection,
     val peer: Boolean = false,
+    /** They raised their hand (Talk's `raiseHand`). */
+    val handRaised: Boolean = false,
 )
 
 /** A status message one person's client sent on its data channel (audioOn, speaking, ...). */

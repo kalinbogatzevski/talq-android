@@ -1,5 +1,10 @@
 package talq.app.ui.call
 
+import androidx.compose.material.icons.filled.BackHand
+import org.webrtc.VideoSink
+import kotlin.math.abs
+import android.os.Looper
+import android.os.Handler
 import talq.app.theme.ZoomedDropdownMenu
 import talq.app.call.BackgroundMode
 import androidx.compose.material3.DropdownMenuItem
@@ -18,6 +23,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.LinearEasing
+import android.os.Build
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -369,6 +376,7 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
     val participants by call.session.participants.collectAsStateWithLifecycle()
     val sessionNotice by call.session.notice.collectAsStateWithLifecycle()
     val mic by call.session.microphone.collectAsStateWithLifecycle()
+    val hand by call.session.hand.collectAsStateWithLifecycle()
     val camera by call.session.camera.collectAsStateWithLifecycle()
     val videos by call.engine.remoteVideos.collectAsStateWithLifecycle()
     val front by call.engine.frontCamera.collectAsStateWithLifecycle()
@@ -403,7 +411,9 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
     var choosingBackground by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf(startNotice) }
     val hasCamera = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
+    var askingCamera by remember { mutableStateOf(false) }
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        askingCamera = false
         if (granted) {
             notice = null
             calls.setCamera(true)
@@ -426,14 +436,27 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
 
     val ended = state is CallState.Ended
     val staged = !ended && (sharer != null || participants.size >= 2)
-    LaunchedEffect(peer?.sid, staged) {
+    // A running call with a picture goes on in a small window when the user leaves this screen (CallActivity.updatePip).
+    // Not while the app itself opens another screen: the question for the camera, the picker of a background picture.
+    val activity = remember(context) { context.findActivity() as? CallActivity }
+    val inPip = activity?.inPip == true
+    val pictures = camera || participants.any { it.video || it.sharing }
+    val pipWanted = (state is CallState.Active || state is CallState.Reconnecting) && pictures && !choosingBackground && !askingCamera
+    val pipCamera = featuredCamera(participants, videos)
+    val pipTrack = sharer?.let { videos[SubscriberKey(it.sid, StreamKind.Screen)] } ?: pipCamera?.second
+    val pipAspect = pictureAspect(pipTrack)
+    LaunchedEffect(activity, pipWanted, pipAspect, mic) { activity?.updatePip(pipWanted, pipAspect, mic, call.isGroup) }
+    DisposableEffect(activity) { onDispose { activity?.updatePip(false, 16f / 9f, mic = true, group = false) } }
+    LaunchedEffect(inPip) { if (inPip) choosingOutput = false }
+    LaunchedEffect(peer?.sid, staged, inPip) {
         val p = peer
-        if (p != null && !staged) call.session.setSubstream(p.sid, 2)
+        if (p != null && !staged && !inPip) call.session.setSubstream(p.sid, 2)
     }
     val remoteShown = !ended && !staged && peer?.video == true && remote != null
     val previewShown = !ended && camera
     if (remoteShown || camera || staged) KeepScreenOn()
     BackHandler(enabled = ended) { onDone() }
+    BackHandler(enabled = !ended && pipWanted) { if (activity?.enterPip() != true) onDone() }
     LaunchedEffect(ended) {
         if (ended) {
             delay(ENDED_SHOWN_MS)
@@ -473,13 +496,27 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
         when {
             camera -> calls.setCamera(false)
             CallActivity.granted(context, Manifest.permission.CAMERA) -> calls.setCamera(true)
-            else -> cameraPermission.launch(Manifest.permission.CAMERA)
+            else -> {
+                askingCamera = true
+                // At once: before Android 12 the question itself would send the call into the small window.
+                activity?.updatePip(false, pipAspect, mic, call.isGroup)
+                cameraPermission.launch(Manifest.permission.CAMERA)
+            }
         }
     }
     // Landscape with a shared screen: the screen fills the window, the rest comes over it on a tap.
     val fullScreenSharer = sharer?.takeIf { staged && compact }
     // One view for the shared screen, upright and sideways: turning the phone moves it, with its picture.
     val screenView = rememberScreenView(sharer?.let { videos[SubscriberKey(it.sid, StreamKind.Screen)] }, call.engine.eglBase)
+    if (inPip) {
+        PipCall(
+            call, sharer, screenView, pipCamera, peer,
+            line = line.takeIf { state !is CallState.Active },
+            muted = !mic && !ended,
+            handUp = participants.any { it.handRaised },
+        )
+        return
+    }
     // Shown when that starts, so it is clear they are there; only briefly then, so the screen is soon
     // in full view (a tap or a key since, or a new problem line, gives the usual time).
     var controlsShown by remember(fullScreenSharer != null) { mutableStateOf(true) }
@@ -558,7 +595,10 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
                     Spacer(Modifier.height(if (remoteShown || compact) 16.dp else 72.dp))
                     if (!remoteShown) {
                         when {
-                            peer != null && call.isGroup -> PersonPicture(call, peer, size = if (compact) 72 else 120)
+                            peer != null && call.isGroup -> Box {
+                                PersonPicture(call, peer, size = if (compact) 72 else 120)
+                                if (peer.handRaised) HandBadge(Modifier.align(Alignment.TopEnd), size = if (compact) 28.dp else 40.dp)
+                            }
                             call.isGroup -> Avatar(
                                 call.account.client.roomAvatarUrl(call.token, call.account.rooms.room(call.token)?.avatarVersion.orEmpty(), !colors.isLight),
                                 call.account.client.authorizationHeader,
@@ -600,6 +640,21 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
                 Spacer(Modifier.height(if (compact) 12.dp else 32.dp))
             }
         }
+        if (!ended) {
+            // Over the buttons, and over the tiles' name labels; over a full-window share at the bottom edge.
+            val above = when {
+                fullScreenSharer != null -> if (controlsShown) 196.dp else 12.dp
+                staged -> if (compact) 128.dp else 148.dp
+                else -> if (compact) 92.dp else 124.dp
+            }
+            HandPills(
+                participants.filter { it.handRaised && (call.isGroup || it.peer) },
+                own = hand && (fullScreenSharer == null || controlsShown),
+                lasting = remoteShown, // a full-screen picture has no badge of its own
+                onLower = { calls.setHand(false) },
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = above),
+            )
+        }
         // Over a full-window share only together with the controls: it would cover the screen.
         if (previewShown && (fullScreenSharer == null || controlsShown)) {
             Box(
@@ -612,6 +667,7 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
                     call.engine.localVideo, call.engine.eglBase, fill = true,
                     modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = if (front) -1f else 1f),
                 )
+                if (hand) HandBadge(Modifier.align(Alignment.TopStart).padding(6.dp), size = 28.dp)
                 sendFps?.takeIf { it > 0 }?.let { fps ->
                     Text(
                         "$fps fps",
@@ -626,6 +682,18 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
                     )
                 }
             }
+        }
+    }
+    // For the devices' names only, so asked here and not before a call; refused, the list says "Bluetooth".
+    val namesPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    var namesAsked by rememberSaveable { mutableStateOf(false) }
+    val nameless = outputs.any { it.kind == AudioOutput.Kind.Bluetooth && it.name.isBlank() }
+    LaunchedEffect(choosingOutput, nameless) {
+        if (choosingOutput && nameless && !namesAsked && Build.VERSION.SDK_INT >= 31 &&
+            !CallActivity.granted(context, Manifest.permission.BLUETOOTH_CONNECT)
+        ) {
+            namesAsked = true
+            namesPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
         }
     }
     if (choosingOutput) {
@@ -745,8 +813,12 @@ private fun CallButtons(
     // controls"). Where more than five would not fit (under 400 dp), Switch camera and Audio output go into a More
     // menu, as common call apps do; the background stays in the row.
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-    val count = 3 + (if (hasCamera) 1 else 0) + (if (camera) 2 else 0) + (if (canChooseOutput) 1 else 0) - 1
-    val folded = maxWidth < 400.dp && count > 5
+    // In a call of two there is nobody to wait for a turn behind.
+    val canRaise = call.isGroup && call.account.capabilities.has("raise-hand")
+    val hand by call.session.hand.collectAsStateWithLifecycle()
+    val count = 3 + (if (hasCamera) 1 else 0) + (if (camera) 2 else 0) + (if (canChooseOutput) 1 else 0) - 1 + (if (canRaise) 1 else 0)
+    // [count] buttons of 56 dp, Leave is 64; at a large interface size even five do not fit.
+    val folded = (maxWidth < 400.dp && count > 5) || (count >= 5 && maxWidth < (56 * count + 8).dp)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
         // While the microphone is on, a ring round its button shows its level (TalQ for desktop shows it on the
         // own tile's name plate; here there is no own tile while the camera is off).
@@ -775,11 +847,22 @@ private fun CallButtons(
                 onClick = onBackground,
             )
         }
+        if (canRaise && !folded) {
+            RoundButton(
+                Icons.Filled.BackHand, if (hand) "Lower hand" else "Raise hand",
+                fill = if (hand) colors.amber else colors.bgSecondary, iconTint = if (hand) colors.bgPrimary else colors.textPrimary,
+            ) { calls.setHand(!hand) }
+        }
         if (folded) {
             var more by remember { mutableStateOf(false) }
             Box {
                 RoundButton(Icons.Filled.MoreVert, "More call controls", colors.bgSecondary) { more = true }
                 ZoomedDropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                    if (canRaise) DropdownMenuItem(
+                        text = { Text(if (hand) "Lower hand" else "Raise hand") },
+                        leadingIcon = { Icon(Icons.Filled.BackHand, contentDescription = null, tint = if (hand) colors.amber else colors.textPrimary) },
+                        onClick = { more = false; calls.setHand(!hand) },
+                    )
                     if (camera) DropdownMenuItem(
                         text = { Text("Switch camera") },
                         leadingIcon = { Icon(Icons.Filled.Cameraswitch, contentDescription = null) },
@@ -903,6 +986,28 @@ private fun touchExplorationOn(): Boolean {
         onDispose { manager.removeTouchExplorationStateChangeListener(listener) }
     }
     return on
+}
+
+/** Width by height of what [track] shows, as it arrives; 16:9 until then and without one. */
+@Composable
+private fun pictureAspect(track: VideoTrack?): Float {
+    var aspect by remember(track) { mutableFloatStateOf(16f / 9f) }
+    DisposableEffect(track) {
+        if (track == null) return@DisposableEffect onDispose {}
+        val main = Handler(Looper.getMainLooper())
+        var last = 0f
+        val sink = VideoSink { frame ->
+            val now = frame.rotatedWidth.toFloat() / frame.rotatedHeight.coerceAtLeast(1)
+            // The sender changes the size all the time, the shape hardly ever.
+            if (now > 0f && abs(now - last) > 0.02f) {
+                last = now
+                main.post { aspect = now }
+            }
+        }
+        runCatching { track.addSink(sink) }
+        onDispose { runCatching { track.removeSink(sink) } }
+    }
+    return aspect
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

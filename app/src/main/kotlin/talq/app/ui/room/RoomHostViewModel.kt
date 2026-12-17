@@ -611,6 +611,7 @@ class RoomHostViewModel(
                                 target, session.files.ownCopyOf(plan.fileId, plan.path, plan.name),
                                 options = FileShareOptions(caption = plan.caption),
                             )
+                            is ForwardPlan.Location -> session.client.shareLocation(target, plan.at, plan.name)
                             is ForwardPlan.Text -> session.client.sendMessage(target, plan.body)
                             ForwardPlan.Empty -> continue
                         }

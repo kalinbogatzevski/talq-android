@@ -839,11 +839,14 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         // bubble would, unstyled, from the version with placeholders, so a name with "_" or "*"
         // in it (a file, a person) is not read as markdown. Other notifications are plain already.
         val rich = detail?.messageRich.orEmpty()
-        val quoted = if (aboutChat && rich.isNotEmpty()) plainPreview(rich, detail?.messageRichParameters.orEmpty(), oneLine = false)
+        val reminder = isTalk && push.objectType == "reminder"
+        val quoted = if ((aboutChat || reminder) && rich.isNotEmpty()) plainPreview(rich, detail?.messageRichParameters.orEmpty(), oneLine = false)
         else detail?.message.orEmpty()
         // A reaction's message is the user's OWN message: under the reactor's name it read as if they had written it.
         val reaction = subjectObjects["reaction"]?.name.orEmpty()
         val body = when {
+            // The server's line says that it is a reminder, and whose message it is about: without it, it read as a new one.
+            reminder && detail != null -> listOf(detail.subject, quoted).filter { it.isNotEmpty() }.joinToString("\n")
             "reaction" !in subjectObjects -> quoted
             reaction.isNotEmpty() && quoted.isNotEmpty() -> "Reacted $reaction to: $quoted"
             else -> "" // the server's line says it whole
@@ -863,11 +866,12 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
             title = title,
             topicTitle = topicTitle,
             // With no message text the subject line already names the sender: show it whole.
-            sender = if (body.isNotEmpty()) sender else "",
+            sender = if (body.isNotEmpty() && !reminder) sender else "",
             text = body.ifEmpty { detail?.subject.orEmpty() }.ifEmpty { push.subject }.ifEmpty { "New notification" },
             whenMillis = parseTime(detail?.datetime),
             isGroup = !oneToOne,
             aboutChat = aboutChat,
+            reminder = reminder,
             kindKnown = detail != null || !aboutChat || kind == NotificationKind.Direct,
             sensitive = sensitive,
         )

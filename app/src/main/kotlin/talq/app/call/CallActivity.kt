@@ -1,5 +1,16 @@
 package talq.app.call
 
+import androidx.lifecycle.Lifecycle
+import talq.app.R
+import kotlin.math.roundToInt
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import android.util.Rational
+import android.graphics.drawable.Icon
+import android.content.res.Configuration
+import android.app.RemoteAction
+import android.app.PictureInPictureParams
+import android.app.PendingIntent
 import android.Manifest
 import android.app.KeyguardManager
 import android.content.Context
@@ -25,6 +36,9 @@ import talq.app.ui.call.CallRoot
  * the screen on, which the chats must never do. What it shows comes from its intent: place a
  * call, answer one, show one that rings (the full-screen intent), or return to the running one.
  * Not exported; every intent to it is explicit.
+ *
+ * A running call with a picture goes on in a small window over other apps (picture-in-picture) when the user leaves this
+ * screen: the in-call screen says when it may ([updatePip]). Closing that window does not end the call.
  */
 class CallActivity : ComponentActivity() {
     /**
@@ -44,10 +58,80 @@ class CallActivity : ComponentActivity() {
 
     private val request = mutableStateOf<Request>(Request.Show)
 
+    /** The small window is what shows now. */
+    var inPip by mutableStateOf(false)
+        private set
+
+    /** What the small window would be, as [updatePip] was last told; [wanted] false: leaving does not open it. */
+    private data class Pip(val wanted: Boolean, val aspect: Rational, val mic: Boolean, val group: Boolean)
+
+    private var pip: Pip? = null
+    private val hasPip by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
+
+    /** [aspect]: width by height of the picture it would show; [mic]: the user's microphone is on; [group]: "Leave", not "Hang up". */
+    fun updatePip(wanted: Boolean, aspect: Float, mic: Boolean, group: Boolean) {
+        if (!hasPip) return
+        // Android throws outside 1:2.39 to 2.39:1.
+        val next = Pip(wanted, Rational((aspect.coerceIn(0.43f, 2.3f) * 1000).roundToInt(), 1000), mic, group)
+        if (next == pip) return
+        pip = next
+        runCatching { setPictureInPictureParams(pipParams(next)) }
+    }
+
+    private fun pipParams(p: Pip): PictureInPictureParams {
+        fun action(icon: Int, label: String, intent: PendingIntent) = RemoteAction(Icon.createWithResource(this, icon), label, label, intent)
+        return PictureInPictureParams.Builder()
+            .setAspectRatio(p.aspect)
+            .setActions(
+                listOf(
+                    if (p.mic) action(R.drawable.ic_call_mic, "Mute", CallActionReceiver.toggleMicrophone(this))
+                    else action(R.drawable.ic_call_mic_off, "Unmute", CallActionReceiver.toggleMicrophone(this)),
+                    action(R.drawable.ic_call_end, if (p.group) "Leave" else "Hang up", CallActionReceiver.hangUp(this)),
+                ),
+            )
+            .apply { if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(p.wanted) }
+            .build()
+    }
+
+    /** Into the small window now. False: not wanted, not possible here, switched off for the app, or the phone is locked. */
+    fun enterPip(): Boolean {
+        val p = pip?.takeIf { it.wanted } ?: return false
+        if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) return false
+        return try {
+            enterPictureInPictureMode(pipParams(p))
+        } catch (e: IllegalStateException) {
+            false
+        }
+    }
+
+    /** Home, before Android 12; from 12 on the system does it by itself (`setAutoEnterEnabled`). */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < 31) enterPip()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+        // Made large again, the call screen is in front; closed, it is stopped by now and the app stays away.
+        if (!inPip && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) appContainer.appLock.callExpanded()
+        else appContainer.appLock.callInWindow(inPip)
+    }
+
+    override fun onDestroy() {
+        if (inPip) appContainer.appLock.callInWindow(false)
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         showOverLockScreen()
         enableEdgeToEdge()
+        // Made anew while in the small window (the font size or the language changed): nobody says so again.
+        if (isInPictureInPictureMode) {
+            inPip = true
+            appContainer.appLock.callInWindow(true)
+        }
         // A recreated screen (its old intent replayed) never places or answers a call again.
         accept(if (savedInstanceState == null) parse(intent) else Request.Show)
         setContent {
@@ -146,11 +230,14 @@ class CallActivity : ComponentActivity() {
 
         fun showIntent(context: Context): Intent = base(context, ACTION_SHOW)
 
-        /** The permissions a call asks for: the microphone always, the camera for video, Bluetooth names on 12+. */
+        /**
+         * The permissions a call asks for before it starts: the microphone always, the camera for video. Not the one
+         * for the names of Bluetooth devices: the call would wait for the answer, and on a Honor phone whose voice
+         * assistant keeps a window on top, that question took no touches at all. The audio output list asks for it.
+         */
         fun permissionsFor(video: Boolean): List<String> = buildList {
             add(Manifest.permission.RECORD_AUDIO)
             if (video) add(Manifest.permission.CAMERA)
-            if (Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_CONNECT)
         }
 
         fun granted(context: Context, permission: String): Boolean =

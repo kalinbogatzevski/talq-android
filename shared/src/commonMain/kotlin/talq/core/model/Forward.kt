@@ -78,6 +78,9 @@ sealed interface ForwardPlan {
      */
     data class Copy(val fileId: Long, val path: String, val name: String, val caption: String) : ForwardPlan
 
+    /** Share this place into the target. */
+    data class Location(val at: GeoPoint, val name: String) : ForwardPlan
+
     /** Nothing that could be sent. */
     data object Empty : ForwardPlan
 }
@@ -89,8 +92,9 @@ sealed interface ForwardPlan {
  *   reader may share it (the share bit, 16, of the reader's own `permissions` on it; a file
  *   somebody else sent usually lacks it, and the server refuses): otherwise the user's own copy
  *   goes, with the caption (the file reached them, so they may pass it on);
+ * - a location is shared again;
  * - otherwise the raw text with the attribution line;
- * - a text that holds a rich object (a poll, a card, a location) cannot go as markup: its plain
+ * - a text that holds a rich object (a poll, a card) cannot go as markup: its plain
  *   text goes instead, without attribution (desktop's fallback), or nothing when that is empty.
  */
 fun forwardPlan(m: ChatMessage): ForwardPlan {
@@ -102,6 +106,7 @@ fun forwardPlan(m: ChatMessage): ForwardPlan {
         val caption = plainMessageText(m).takeIf { it != "[File: ${file.name}]" }.orEmpty()
         return ForwardPlan.Copy(file.fileId, file.path, file.name, caption)
     }
+    m.place?.let { return ForwardPlan.Location(it, m.location?.name.orEmpty()) }
     val raw = m.message
     if (raw.isNotEmpty()) {
         val mentions = m.parameters.values.filter { it.key.startsWith("mention") }

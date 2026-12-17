@@ -1,5 +1,12 @@
 package talq.app.ui.chat
 
+import talq.core.model.copiedText
+import talq.core.model.canPin
+import talq.core.model.PinRequest
+import talq.app.ui.room.pin
+import talq.app.ui.room.PinForSheet
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.draw.shadow
@@ -140,6 +147,7 @@ import talq.core.TalkError
 import talq.core.model.ChatMessage
 import talq.core.model.RichObject
 import talq.core.model.Room
+import talq.core.model.ParticipantType
 import talq.core.model.RoomType
 import talq.core.model.VoicePlace
 import talq.core.model.captionOver
@@ -341,6 +349,17 @@ fun ChatPane(
     val pickers = LocalAttachPickers.current
     val attach = remember(pickers, vm) { pickers.into(vm.trayKey) { vm.notice = it } }
     var attachOpen by remember { mutableStateOf(false) }
+    // Polls: group and public conversations only (the server refuses one anywhere else).
+    val canPoll = session.capabilities.polls && (room?.type == RoomType.GROUP || room?.type == RoomType.PUBLIC) &&
+        room.takesPosts(session.capabilities, System.currentTimeMillis() / 1000)
+    val canLocate = session.capabilities.locations && room != null && !room.isFederated &&
+        room.takesPosts(session.capabilities, System.currentTimeMillis() / 1000)
+    var locating by rememberSaveable(token) { mutableStateOf(false) }
+    var openPoll by rememberSaveable(token) { mutableStateOf(0L) }
+    var newPoll by rememberSaveable(token) { mutableStateOf(false) }
+    var remindOf by rememberSaveable(token) { mutableStateOf(0L) }
+    val pins by session.pins(token).pins.collectAsStateWithLifecycle()
+    var pinOf by rememberSaveable(token) { mutableStateOf(0L) }
     // Voice messages: the microphone on the empty composer, only where the server keeps the
     // voice-message flag and the user may upload. A recording belongs to the ROOM where it
     // started (and the topic of the tab it started in); every tab of the room shows its controls.
@@ -1048,6 +1067,7 @@ fun ChatPane(
                                     onOpenImage = { fileUi.openImage(it, m.id, images) },
                                     onOpenFile = fileUi::open,
                                     onReaction = { emoji -> vm.toggleReaction(m.id, emoji) },
+                                    onOpenPoll = { openPoll = it.id.toLongOrNull() ?: 0L },
                                 )
                             }
                             is ChatItem.Album -> {
@@ -1164,7 +1184,7 @@ fun ChatPane(
                     onCancelReply = { vm.replyTo = null },
                     onSend = { send() },
                     placeholder = if (captioned) "Add a caption" else if (tabTitle.isNullOrBlank()) "Message" else "Message in $tabTitle",
-                    onAttach = if (plain && filesAllowed) ({ attachOpen = true }) else null,
+                    onAttach = if (plain && (filesAllowed || ((canPoll || canLocate) && tray.isEmpty()))) ({ attachOpen = true }) else null,
                     onSendOptions = if (plain && (canSendSilently || canSendLater)) ({ sendOptions = true }) else null,
                     busy = vm.scheduling || vm.saving,
                     sentSilently = sentSilently,
@@ -1210,7 +1230,7 @@ fun ChatPane(
                 startReply(m)
             },
             onCopy = {
-                copyToClipboard(context, m.plainText)
+                copyToClipboard(context, m.copiedText)
                 actionsFor = null
             },
             transcript = transcript,
@@ -1245,6 +1265,15 @@ fun ChatPane(
             onDelete = if (vm.canDelete(m)) ({
                 actionsFor = null
                 vm.confirmDelete = m
+            }) else null,
+            onRemind = if (session.capabilities.remindLater && room?.isFederated == false && isSelectableMessage(m)) ({
+                actionsFor = null
+                remindOf = m.id
+            }) else null,
+            pinned = pins.any { it.id == m.id },
+            onPin = if (room != null && canPin(room, session.capabilities) && isSelectableMessage(m)) ({
+                actionsFor = null
+                if (pins.any { it.id == m.id }) session.pin(appContext, token, PinRequest.Unpin) { unpin(m.id) } else pinOf = m.id
             }) else null,
             file = m.file.takeIf { !m.deleted },
             onSave = { file ->
@@ -1297,11 +1326,32 @@ fun ChatPane(
     if (attachOpen) {
         val pasteOffered = remember { clipboardMayHoldFiles(context) }
         AttachSheet(
-            attach,
-            onPaste = if (pasteOffered) ({ if (!paste()) vm.notice = "The clipboard holds no file." }) else null,
+            attach.takeIf { filesAllowed },
+            onPaste = if (pasteOffered && filesAllowed) ({ if (!paste()) vm.notice = "The clipboard holds no file." }) else null,
+            // Not over files waiting in the tray: neither takes one with it.
+            onPoll = if (canPoll && tray.isEmpty()) ({ newPoll = true }) else null,
+            onLocation = if (canLocate && tray.isEmpty()) ({ locating = true }) else null,
             onDismiss = { attachOpen = false },
         )
     }
+    if (openPoll > 0L) {
+        val role = room?.participantType
+        PollSheet(
+            session = session,
+            token = token,
+            pollId = openPoll,
+            moderator = room?.isModerator == true || role == ParticipantType.GUEST_MODERATOR,
+            canVote = !readOnly,
+            onDismiss = { openPoll = 0L },
+        )
+    }
+    if (remindOf > 0L) ReminderSheet(session, token, remindOf, onDismiss = { remindOf = 0L })
+    if (pinOf > 0L) {
+        val id = pinOf
+        PinForSheet(onPin = { until -> session.pin(appContext, token, PinRequest.Pin) { pin(id, until) } }, onDismiss = { pinOf = 0L })
+    }
+    if (locating) ShareLocationSheet(session, token, topicId = vm.bucket?.takeIf { it > 0 } ?: 0L, onDismiss = { locating = false })
+    if (newPoll) NewPollSheet(session, token, topicId = vm.bucket?.takeIf { it > 0 } ?: 0L, onDismiss = { newPoll = false })
     FileOverlays(fileUi, session)
 }
 
@@ -1334,6 +1384,10 @@ internal fun MessageActionsSheet(
     onShare: (RichObject) -> Unit,
     onEdit: (() -> Unit)?,
     onDelete: (() -> Unit)?,
+    onRemind: (() -> Unit)? = null,
+    /** Pin, or with [pinned] unpin. */
+    onPin: (() -> Unit)? = null,
+    pinned: Boolean = false,
 ) {
     val colors = TalqTheme.colors
     ZoomedModalBottomSheet(onDismissRequest = onDismiss) {
@@ -1382,6 +1436,8 @@ internal fun MessageActionsSheet(
             // This one message to another conversation (desktop's right-click Forward).
             if (onForward != null) SheetAction("Forward", { Icon(Icons.AutoMirrored.Filled.Forward, contentDescription = null) }, onForward)
             if (showOpenTopic) SheetAction("Open topic", { Icon(Icons.Outlined.Forum, contentDescription = null) }, onOpenTopic)
+            if (onRemind != null) SheetAction("Remind me later", { Icon(Icons.Outlined.Alarm, contentDescription = null) }, onRemind)
+            if (onPin != null) SheetAction(if (pinned) "Unpin" else "Pin", { Icon(Icons.Outlined.PushPin, contentDescription = null) }, onPin)
             // In desktop's order (Edit, Delete, then Select).
             if (onEdit != null) SheetAction("Edit", { Icon(Icons.Outlined.Edit, contentDescription = null) }, onEdit)
             if (onDelete != null) {

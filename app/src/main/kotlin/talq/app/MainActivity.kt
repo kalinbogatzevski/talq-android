@@ -166,8 +166,14 @@ class MainActivity : ComponentActivity() {
         })
     }
 
+    override fun onStop() {
+        super.onStop()
+        appContainer.appLock.screenGone()
+    }
+
     override fun onStart() {
         super.onStart()
+        appContainer.appLock.screenShown()
         // A start in the background (a push) may have found no network. Now that the app is in
         // front, try again instead of leaving the user on the "can't reach the server" screen.
         appContainer.restoreIfUnreachable()

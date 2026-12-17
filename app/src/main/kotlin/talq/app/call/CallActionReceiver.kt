@@ -8,7 +8,7 @@ import talq.app.appContainer
 
 /**
  * The notification buttons that show no screen: Decline on a ringing call, Hang up on a running
- * one. (Answer opens [CallActivity] directly: Android does not let a receiver start an activity
+ * one, and the microphone and Hang up in the menu of a call's small window (picture-in-picture). (Answer opens [CallActivity] directly: Android does not let a receiver start an activity
  * from a notification.) Not exported.
  */
 class CallActionReceiver : BroadcastReceiver() {
@@ -25,12 +25,14 @@ class CallActionReceiver : BroadcastReceiver() {
                 container.calls.cancelStart()
                 container.calls.hangUp()
             }
+            ACTION_TOGGLE_MIC -> container.calls.current.value?.let { container.calls.setMicrophone(!it.session.microphone.value) }
         }
     }
 
     companion object {
         private const val ACTION_DECLINE = "talq.app.call.DECLINE"
         private const val ACTION_HANG_UP = "talq.app.call.HANG_UP"
+        private const val ACTION_TOGGLE_MIC = "talq.app.call.TOGGLE_MIC"
         private const val EXTRA_NID = "talq.call.nid"
         private const val EXTRA_TOKEN = "talq.call.token"
 
@@ -40,6 +42,13 @@ class CallActionReceiver : BroadcastReceiver() {
                 CallNotifications.receiverIntent(context, ACTION_DECLINE)
                     .putExtra(EXTRA_NID, nid)
                     .putExtra(EXTRA_TOKEN, token),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+
+        fun toggleMicrophone(context: Context): PendingIntent =
+            PendingIntent.getBroadcast(
+                context, CallNotifications.ONGOING_ID + 2,
+                CallNotifications.receiverIntent(context, ACTION_TOGGLE_MIC),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
 

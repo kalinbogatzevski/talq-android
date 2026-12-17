@@ -1,5 +1,6 @@
 package talq.app.ui.chatlist
 
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.imePadding
@@ -130,6 +131,7 @@ import talq.core.folders.FolderSection
 import talq.core.folders.addToRollup
 import talq.core.folders.buildRoomSections
 import talq.core.folders.roomFolderMember
+import talq.core.model.MessageHit
 import talq.core.repo.listedRoom
 
 /** How often the list is reloaded while it is on screen. */
@@ -156,6 +158,8 @@ fun ChatListScreen(
     /** [draftTab]: the tab that holds the row's "Not sent:" or "Draft:" text (a `RoomTab` key or KEY_NEW_TOPIC); null without one. */
     onOpenRoom: (token: String, draftTab: Long?) -> Unit,
     onOpenTopic: (token: String, topicId: Long) -> Unit,
+    /** A message the search found. */
+    onOpenMessage: (MessageHit) -> Unit,
     onOpenSettings: () -> Unit,
     /** Settings, scrolled to its Notifications section (the notice's Fix when push is not set up). */
     onOpenPushSettings: () -> Unit,
@@ -295,6 +299,12 @@ fun ChatListScreen(
     }
     // People without a chat yet, after the conversations (SearchPeople.kt).
     val people = rememberSearchPeople(session, query, rooms, enabled = live && session.checked)
+    // Messages with the text, from the server, after everything else (SearchMessages.kt).
+    // In a model: back from a found message the hits are still there, at their place.
+    val messages = viewModel<ListSearchModel>(key = "list-search-${System.identityHashCode(session)}") { ListSearchModel(session) }.search
+    val searchesMessages = live && session.checked && session.capabilities.messageSearch
+    LaunchedEffect(messages, query, searchesMessages) { messages.search(if (searchesMessages) query else "") }
+    LaunchedEffect(messages.error) { if (messages.error is TalkError.Unauthorized) onUnauthorized() }
     // Back empties the field first (the keyboard, when up, takes the first Back itself).
     BackHandler(enabled = query.isNotEmpty()) {
         query = ""
@@ -551,7 +561,7 @@ fun ChatListScreen(
                     )
 
                 // No conversations, but the search found people: the list below shows them.
-                rooms.isEmpty() && !(searching && people.isNotEmpty()) ->
+                rooms.isEmpty() && !(searching && (people.isNotEmpty() || messages.term.isNotEmpty())) ->
                     MessagePane(
                         title = "No conversations yet",
                         detail = "Conversations you join on your server show up here.",
@@ -687,6 +697,16 @@ fun ChatListScreen(
                                 },
                             )
                         }
+                    }
+                    if (searching && messages.term.isNotEmpty()) {
+                        item(key = "x:messages") { MessagesHeader() }
+                        items(messages.found?.hits.orEmpty(), key = { "m:" + it.key }) { hit ->
+                            MessageHitRow(session, hit, messages.term) {
+                                focusManager.clearFocus()
+                                onOpenMessage(hit)
+                            }
+                        }
+                        item(key = "x:messages-end") { MessageSearchEnd(messages, more = true) }
                     }
                 }
             }

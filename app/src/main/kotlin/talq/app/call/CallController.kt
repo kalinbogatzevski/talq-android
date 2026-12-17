@@ -612,6 +612,11 @@ class CallController(context: Context, private val container: AppContainer) {
         }
     }
 
+    fun setHand(up: Boolean) {
+        val call = _current.value ?: return
+        call.scope.launch { call.session.setHand(up) }
+    }
+
     fun selectEndpoint(output: AudioOutput) = telecom.select(output)
 
     /**

@@ -1,9 +1,13 @@
 package talq.core.smoke
 
+import talq.core.model.place
+import talq.core.model.parseGeo
+import talq.core.model.GeoPoint
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonPrimitive
+import talq.core.model.statusAndCode
 import talq.core.net.asObject
 import talq.core.call.NotificationState
 import kotlinx.coroutines.CoroutineStart
@@ -84,6 +88,8 @@ import kotlin.system.exitProcess
  *                                            outbox) with a reply, a General message, a reaction added
  *                                            and removed, ONE tiny file, a chunked upload that is
  *                                            removed again, and the room marked read
+ *   ./gradlew :shared:smoke --args=--search  only this: one message posted to the test room and found again
+ *   ./gradlew :shared:smoke --args=--polls   only this: ONE poll in the test room, voted in and ended
  *
  * Reads ~/.talq-test.env: TALQ_TEST_SERVER, TALQ_TEST_USERA / TALQ_TEST_USERA_PASS and
  * TALQ_TEST_USERB / TALQ_TEST_USERB_PASS (two accounts, app passwords), TALQ_TEST_TOKEN (a room
@@ -97,7 +103,7 @@ object SmokeMain {
         val write = "--write" in args
         val call = "--call" in args
         val code = try {
-            runBlocking { run(write, call) }
+            runBlocking { if ("--hands" in args) handsShow(args.last()) else if ("--polls" in args) pollChecks() else if ("--search" in args) searchChecks() else run(write, call) }
             if (failures == 0) 0 else 1
         } catch (e: Throwable) {
             println("SMOKE ABORTED: ${e::class.simpleName}: ${e.message}")
@@ -117,6 +123,97 @@ object SmokeMain {
         require(file.exists()) { "missing ${file.path}" }
         return file.readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") && "=" in it }
             .associate { it.substringBefore("=").trim().removePrefix("export ") to it.substringAfter("=").trim().trim('"', '\'') }
+    }
+
+    /** One message with awkward characters, found in its room and among all; the pages of a common word. */
+    private suspend fun searchChecks() {
+        val env = env()
+        val token = env.getValue("TALQ_TEST_TOKEN")
+        val a = TalkSession.open(Credentials(env.getValue("TALQ_TEST_SERVER"), env.getValue("TALQ_TEST_USERA"), env.getValue("TALQ_TEST_USERA_PASS")))
+        try {
+            check("the server searches messages", a.capabilities.messageSearch)
+            val mark = System.currentTimeMillis().toString(36)
+            val sent = a.client.sendMessage(token, "Търсене C++ & 50% $mark")
+            for (term in listOf(mark, "C++ & 50% $mark", "търсене c++", " $mark ")) {
+                val here = a.client.searchMessages(term, token)
+                check("\"$term\" in the room", here.hits.any { it.messageId == sent.id && it.token == token && it.timestamp > 0 }, "${here.hits.size} hits")
+            }
+            check("among all conversations", a.client.searchMessages(mark).hits.singleOrNull()?.messageId == sent.id)
+            // The same message also serves the reminders.
+            val at = System.currentTimeMillis() / 1000 + 86_400
+            check("no reminder yet", a.client.reminderAt(token, sent.id) == null)
+            a.client.setReminder(token, sent.id, at)
+            a.client.setReminder(token, sent.id, at + 60)
+            check("a reminder, moved", a.client.reminderAt(token, sent.id) == at + 60)
+            check("it is listed once, with its text", a.client.upcomingReminders().filter { it.messageId == sent.id }.let { it.size == 1 && mark in it[0].message && it[0].at == at + 60 })
+            a.client.deleteReminder(token, sent.id)
+            check("removed", a.client.reminderAt(token, sent.id) == null && a.client.upcomingReminders().none { it.messageId == sent.id })
+            // And the pins.
+            val until = System.currentTimeMillis() / 1000 + 7_200
+            a.pins(token).pin(sent.id, until)
+            val pin = a.pins(token).pins.value.firstOrNull()
+            check("pinned, first in the list, by A, until then", pin?.id == sent.id && pin.pinnedUntil == until && a.isMe(pin.pinnedByType, pin.pinnedById))
+            check("the room names it", a.client.room(token).lastPinnedId == sent.id)
+            a.pins(token).hide(sent.id)
+            check("hidden for A", a.client.room(token).hiddenPinnedId == sent.id)
+            a.pins(token).unpin(sent.id)
+            check("unpinned", a.pins(token).pins.value.none { it.id == sent.id } && a.client.room(token).lastPinnedId != sent.id)
+            check("a past end is refused", (try { a.client.pinMessage(token, sent.id, 1_000L); null } catch (e: TalkError) { e.statusAndCode() }) == (400 to "until"))
+            // And a place (the Brandenburg Gate).
+            check("places are read", parseGeo("geo:52.516275,13.377704") == GeoPoint("52.516275", "13.377704") && parseGeo("geo:-0.000010,-179.5,35;u=10") != null &&
+                parseGeo("geo:99,13") == null && parseGeo("geo:1.0E-5,2") == null && parseGeo("geo:52,5,13,3 ") == null)
+            a.client.shareLocation(token, GeoPoint("52.516275", "13.377704"), "Smoke place $mark")
+            check("a place is posted and read back", a.client.history(token).messages.lastOrNull { it.location?.name == "Smoke place $mark" }?.place == GeoPoint("52.516275", "13.377704"))
+            check("nothing for nonsense", a.client.searchMessages("zq${mark}zq", token).let { it.hits.isEmpty() && it.ended })
+            var all = a.client.searchMessages("e", token)
+            val first = all.hits.size
+            var pages = 1
+            while (!all.ended && pages < 4) { all = all.plus(a.client.searchMessages("e", token, all.cursor)); pages++ }
+            check("pages go on, no hit twice", all.hits.map { it.key }.toSet().size == all.hits.size && (pages == 1 || all.hits.size > first), "$first, then ${all.hits.size} in $pages pages")
+            check("newest first", all.hits.zipWithNext().all { (x, y) -> x.timestamp >= y.timestamp })
+        } finally {
+            a.close()
+        }
+    }
+
+    /** One poll by A: what is seen before and after a vote, who may end it, and what it shows once ended. */
+    private suspend fun pollChecks() {
+        val env = env()
+        val server = env.getValue("TALQ_TEST_SERVER")
+        val token = env.getValue("TALQ_TEST_TOKEN")
+        val a = TalkSession.open(Credentials(server, env.getValue("TALQ_TEST_USERA"), env.getValue("TALQ_TEST_USERA_PASS")))
+        val b = TalkSession.open(Credentials(server, env.getValue("TALQ_TEST_USERB"), env.getValue("TALQ_TEST_USERB_PASS")))
+        suspend fun refusal(call: suspend () -> Unit): Pair<Int, String>? = try { call(); null } catch (e: TalkError) { e.statusAndCode() }
+        try {
+            check("the server has polls", a.capabilities.polls)
+            println("  A is a moderator: ${a.client.room(token).isModerator}, B: ${b.client.room(token).isModerator}, room type ${a.client.room(token).type}")
+            val question = "Smoke poll ${System.currentTimeMillis()}"
+            a.client.createPoll(token, question, listOf("Yes", "No", "Maybe"), hiddenResults = false, maxVotes = 1)
+            val posted = a.client.history(token).messages.lastOrNull { it.poll?.name == question }
+            check("its message carries the poll", posted != null, "message \"${posted?.message}\", system \"${posted?.systemMessage}\"")
+            val id = posted?.poll?.id?.toLongOrNull() ?: return
+            val before = b.client.poll(token, id)
+            check("read back", before.question == question && before.options == listOf("Yes", "No", "Maybe") && before.singleChoice && !before.ended)
+            check("it is A's", a.isMe(before.actorType, before.actorId) && !b.isMe(before.actorType, before.actorId))
+            check("no results before the vote", !before.resultsShown && before.votes.isEmpty() && before.votedSelf.isEmpty())
+            check("two answers where one is allowed: refused", refusal { b.client.votePoll(token, id, listOf(0, 1)) } == (400 to "options"))
+            val voted = b.client.votePoll(token, id, listOf(1))
+            check("B's vote counts and shows the results", voted.resultsShown && voted.votesFor(1) == 1 && voted.votesFor(0) == 0 && voted.share(1) == 1f && voted.votedSelf == setOf(1))
+            val changed = b.client.votePoll(token, id, listOf(2))
+            check("B changes it", changed.votesFor(1) == 0 && changed.votesFor(2) == 1 && changed.numVoters == 1)
+            check("B takes it back", b.client.votePoll(token, id, emptyList()).let { it.votedSelf.isEmpty() && !it.resultsShown })
+            b.client.votePoll(token, id, listOf(0))
+            val both = a.client.votePoll(token, id, listOf(2))
+            check("two voters, half each", both.numVoters == 2 && both.share(0) == 0.5f && both.share(2) == 0.5f)
+            if (!b.client.room(token).isModerator) check("B may not end it", refusal { b.client.endPoll(token, id) }?.first == 403)
+            val ended = a.client.endPoll(token, id)
+            check("A ends it; it says who voted for what", ended.ended && ended.votersFor(0).size == 1 && ended.votersFor(2).size == 1 && ended.votersFor(1).isEmpty())
+            check("no vote after the end", refusal { b.client.votePoll(token, id, listOf(1)) } == (400 to "poll"))
+            check("a poll that is not there", refusal { b.client.poll(token, 999_999_999L) }?.first == 404)
+        } finally {
+            a.close()
+            b.close()
+        }
     }
 
     /** The pure rules of the shift light and of the ERP addresses. Nothing here asks any server. */
@@ -669,6 +766,14 @@ object SmokeMain {
             check("group: A requested B's stream", awaitSent(sessionA, 20_000) {
                 it.type == "requestoffer" && it.to.isNotEmpty() && it.to == sessionB.ownSessionId.value
             })
+            suspend fun sees(s: CallSession, of: CallSession, up: Boolean) = withTimeoutOrNull(10_000) {
+                s.participants.first { list -> list.any { it.sid == of.ownSessionId.value && it.handRaised == up } }
+            } != null
+            sessionA.setHand(true)
+            check("group: B sees A's hand", sees(sessionB, sessionA, true))
+            sessionB.setHand(true)
+            sessionA.setHand(false)
+            check("group: A lowers it, B's stays up", sees(sessionB, sessionA, false) && sees(sessionA, sessionB, true))
             check("group: no hang-up hint is sent", sessionB.sent.replayCache.none { it.type == "hangup" })
             sessionB.hangUp()
             val gone = withTimeoutOrNull(15_000) { sessionA.participants.first { it.isEmpty() } } != null
@@ -683,6 +788,45 @@ object SmokeMain {
         } finally {
             sessionA.hangUp()
             sessionB.hangUp()
+        }
+    }
+
+    /**
+     * For looking at raised hands on a device: waits for a call in the group conversation [token], then both
+     * bots join and raise their hands 15 seconds apart. `--args="--hands <token>"`; 5 minutes at most.
+     */
+    private suspend fun handsShow(token: String) = coroutineScope {
+        val env = env()
+        val server = env.getValue("TALQ_TEST_SERVER")
+        val a = TalkSession.open(Credentials(server, env.getValue("TALQ_TEST_USERA"), env.getValue("TALQ_TEST_USERA_PASS")))
+        val b = TalkSession.open(Credentials(server, env.getValue("TALQ_TEST_USERB"), env.getValue("TALQ_TEST_USERB_PASS")))
+        val http = newHpbHttpClient()
+        println("waiting for a call")
+        val ringing = withTimeoutOrNull(900_000) {
+            while (runCatching { a.client.callPeers(token) }.getOrNull()?.isNotEmpty() != true) delay(3_000)
+        } != null
+        check("a call came", ringing)
+        if (!ringing) return@coroutineScope
+        val clock = { System.currentTimeMillis() }
+        val sessions = listOf(a, b).map { CallSession(it.client, http, token, CallMode.Group, PublishRights.ALL, StubEngine(), this, clock, log = { m -> println("    $m") }) }
+        try {
+            sessions.forEach { launch { it.answer(video = false) } }
+            delay(15_000)
+            sessions[0].setHand(true)
+            println("A's hand is up")
+            delay(15_000)
+            sessions[1].setHand(true)
+            println("B's hand is up")
+            println("states: ${sessions.map { it.state.value }}, in the call: ${runCatching { a.client.callPeers(token) }.getOrNull()?.size}")
+            withTimeoutOrNull(300_000) {
+                while ((runCatching { a.client.callPeers(token) }.getOrNull()?.size ?: 3) > 2) delay(5_000)
+            }
+            println("leaving")
+        } finally {
+            sessions.forEach { it.hangUp() }
+            http.close()
+            a.close()
+            b.close()
         }
     }
 

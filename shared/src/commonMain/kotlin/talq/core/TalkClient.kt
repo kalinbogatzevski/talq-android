@@ -1,5 +1,7 @@
 package talq.core
 
+import talq.core.model.GeoPoint
+import talq.core.model.UpcomingReminder
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.forms.MultiPartFormDataContent
@@ -41,7 +43,11 @@ import talq.core.model.MENTION_FETCH_LIMIT
 import talq.core.model.MentionCandidate
 import talq.core.model.isMentionable
 import talq.core.model.OwnStatus
+import talq.core.model.MESSAGE_SEARCH_PAGE
+import talq.core.model.MessageHit
+import talq.core.model.MessageHits
 import talq.core.model.PersonMatch
+import talq.core.model.Poll
 import talq.core.model.PredefinedStatus
 import talq.core.model.ReactionActor
 import talq.core.model.Room
@@ -938,6 +944,138 @@ class TalkClient(
     /** Take back the user's own [emoji] reaction. */
     suspend fun removeReaction(token: String, messageId: Long, emoji: String) {
         ocs(HttpMethod.Delete, "apps/spreed/api/v1/reaction/${seg(token)}/$messageId", query = mapOf("reaction" to emoji))
+    }
+
+    // ---------------------------------------------------------------- locations (v1, capability `geo-location-sharing`)
+
+    /** Post a place, into the topic [threadId] when above 0. The read marker moves to its message, as with any post. */
+    suspend fun shareLocation(token: String, at: GeoPoint, name: String, threadId: Long = 0) {
+        // A text inside the body, and every value in it a text too: the server refuses numbers.
+        val meta = buildJsonObject {
+            put("name", name)
+            put("latitude", at.lat)
+            put("longitude", at.lon)
+        }
+        ocs(
+            HttpMethod.Post, "apps/spreed/api/v1/chat/${seg(token)}/share",
+            body = buildJsonObject {
+                put("objectType", "geo-location")
+                put("objectId", "geo:${at.lat},${at.lon}")
+                put("metaData", meta.toString())
+                if (threadId > 0) put("threadId", threadId)
+            },
+            // The same request twice is two messages.
+            once = true,
+        )
+    }
+
+    // ---------------------------------------------------------------- pinned messages (v1, capability `pinned-messages`)
+
+    /**
+     * Pin a message for everybody (moderators; both people of a one-to-one are), until [until] (Unix seconds) or, with 0,
+     * until somebody unpins it. One that is pinned already stays as it is, its end too.
+     */
+    suspend fun pinMessage(token: String, messageId: Long, until: Long = 0L) {
+        ocs(HttpMethod.Post, pinPath(token, messageId), body = buildJsonObject { if (until > 0L) put("pinUntil", until) })
+    }
+
+    suspend fun unpinMessage(token: String, messageId: Long) {
+        ocs(HttpMethod.Delete, pinPath(token, messageId))
+    }
+
+    /** Hide a pin for the user alone, on all their devices. The server remembers one message only. */
+    suspend fun hidePin(token: String, messageId: Long) {
+        ocs(HttpMethod.Delete, pinPath(token, messageId) + "/self")
+    }
+
+    private fun pinPath(token: String, messageId: Long) = "apps/spreed/api/v1/chat/${seg(token)}/$messageId/pin"
+
+    // ---------------------------------------------------------------- reminders (v1, capability `remind-me-later`)
+
+    /** Remind the user of a message at [at] (Unix seconds). A message has one reminder: setting it again moves it. A past time is taken too. */
+    suspend fun setReminder(token: String, messageId: Long, at: Long) {
+        ocs(HttpMethod.Post, reminderPath(token, messageId), body = buildJsonObject { put("timestamp", at) })
+    }
+
+    /** When the user is reminded of a message; null when they are not. */
+    suspend fun reminderAt(token: String, messageId: Long): Long? = try {
+        ocs(HttpMethod.Get, reminderPath(token, messageId)).objectData("reminder").long("timestamp").takeIf { it > 0L }
+    } catch (e: TalkError.NotFound) {
+        // `reminder`: none is set; `message`: the message is gone.
+        if (e.detail == "reminder") null else throw e
+    }
+
+    suspend fun deleteReminder(token: String, messageId: Long) {
+        ocs(HttpMethod.Delete, reminderPath(token, messageId))
+    }
+
+    /** The next [talq.core.model.UPCOMING_REMINDERS_MAX] reminders of all conversations, soonest first (capability `upcoming-reminders`). */
+    suspend fun upcomingReminders(): List<UpcomingReminder> =
+        ocs(HttpMethod.Get, "apps/spreed/api/v1/chat/upcoming-reminders").list("reminders").mapNotNull { it.asObject() }
+            .map { UpcomingReminder.fromJson(it) }.filter { it.token.isNotEmpty() && it.messageId > 0L }
+
+    private fun reminderPath(token: String, messageId: Long) = "apps/spreed/api/v1/chat/${seg(token)}/$messageId/reminder"
+
+    // ---------------------------------------------------------------- message search (the server's unified search)
+
+    /**
+     * Messages with [term] in their text (case does not matter; the term as it stands, no wildcards), newest first: in the
+     * conversation [token], or in all of the user's when null. [cursor] from the page before. Conversations on another
+     * server are never found.
+     */
+    suspend fun searchMessages(term: String, token: String? = null, cursor: String? = null): MessageHits {
+        // "-current" looks only where `from` says; the other one leaves that conversation out, so it gets none.
+        val provider = if (token != null) "talk-message-current" else "talk-message"
+        val o = ocs(
+            HttpMethod.Get, "search/providers/$provider/search",
+            query = mapOf("term" to term.trim(), "from" to token?.let { "/call/$it" }, "limit" to MESSAGE_SEARCH_PAGE, "cursor" to cursor),
+        ).objectData("message search")
+        val entries = o.arr("entries")
+        val next = o.str("cursor").ifEmpty { null }
+        return MessageHits(entries.mapNotNull { it.asObject() }.mapNotNull(MessageHit::fromJson), next, entries.isEmpty() || next == null)
+    }
+
+    // ---------------------------------------------------------------- polls (v1, capability `talk-polls`)
+
+    suspend fun poll(token: String, id: Long): Poll =
+        Poll.fromJson(ocs(HttpMethod.Get, "apps/spreed/api/v1/poll/${seg(token)}/$id").objectData("poll"))
+
+    /** Choose [options] (their indexes) in place of what the user chose before; none takes the vote back. */
+    suspend fun votePoll(token: String, id: Long, options: Collection<Int>): Poll = Poll.fromJson(
+        ocs(
+            HttpMethod.Post, "apps/spreed/api/v1/poll/${seg(token)}/$id",
+            body = buildJsonObject { put("optionIds", JsonArray(options.sorted().map { JsonPrimitive(it) })) },
+        ).objectData("poll"),
+    )
+
+    /** End a poll for everyone (its author and moderators; anyone else gets a 403). It cannot be opened again. */
+    suspend fun endPoll(token: String, id: Long): Poll =
+        Poll.fromJson(ocs(HttpMethod.Delete, "apps/spreed/api/v1/poll/${seg(token)}/$id").objectData("poll"))
+
+    /**
+     * Post a poll into a group or public conversation (400 `room` in any other), into the topic [threadId] when above 0.
+     * [maxVotes] 0 = any number of answers. The user's read marker moves to its message, as with any post.
+     */
+    suspend fun createPoll(
+        token: String,
+        question: String,
+        options: List<String>,
+        hiddenResults: Boolean,
+        maxVotes: Int,
+        threadId: Long = 0,
+    ) {
+        ocs(
+            HttpMethod.Post, "apps/spreed/api/v1/poll/${seg(token)}",
+            body = buildJsonObject {
+                put("question", question)
+                put("options", JsonArray(options.map { JsonPrimitive(it) }))
+                put("resultMode", if (hiddenResults) 1 else 0)
+                put("maxVotes", maxVotes)
+                if (threadId > 0) put("threadId", threadId)
+            },
+            // The same request twice is two polls.
+            once = true,
+        )
     }
 
     // ---------------------------------------------------------------- topics (v1, capability `threads`)

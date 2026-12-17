@@ -23,6 +23,7 @@ internal class PeerLink(val sid: String) {
     var audio: Boolean = false
     var video: Boolean = false
     var speaking: Boolean = false
+    var handRaised: Boolean = false
 
     /** They share a screen now (a screen offer came, no `unshareScreen` since). */
     var sharing: Boolean = false
@@ -105,5 +106,6 @@ internal class PeerLink(val sid: String) {
         sharing = sharing,
         screen = state[StreamKind.Screen] ?: MediaConnection.New,
         peer = peer,
+        handRaised = handRaised,
     )
 }

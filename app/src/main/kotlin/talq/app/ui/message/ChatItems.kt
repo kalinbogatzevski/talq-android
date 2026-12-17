@@ -89,7 +89,7 @@ fun buildChatItems(
     today: LocalDate = LocalDate.now(zone),
     albumStarts: MutableSet<Long>? = null,
 ): List<ChatItem> {
-    val shown = messages.filter { !it.isUpdateSignal && !(hideTopicNotices && it.isTopicCreatedNotice) }
+    val shown = messages.filter { !it.isUpdateSignal && !it.isAutoUnpinNotice && !(hideTopicNotices && it.isTopicCreatedNotice) }
     val out = ArrayList<ChatItem>(shown.size + outbox.size + 8)
     var lastDay: LocalDate? = null
     var dividerPlaced = dividerAfter <= 0L

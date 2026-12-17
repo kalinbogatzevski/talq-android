@@ -1,5 +1,8 @@
 package talq.app.ui.chat
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.outlined.LocationOn
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.net.Uri
@@ -19,6 +22,7 @@ import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Poll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -151,25 +155,40 @@ private const val CAMERA_NEEDED = "Allow the camera in Android's settings first.
 private const val MAX_PHOTOS = 20
 
 /**
- * The sheet behind the paperclip and the tray's "+": what to attach. [onPaste]: put in what the clipboard
- * holds; null when it holds no file.
+ * The sheet behind the paperclip and the tray's "+": what to attach. [actions]: null where files can't be sent.
+ * [onPaste]: put in what the clipboard holds; null when it holds no file. [onPoll]: write a poll; null where there
+ * can be none; [onLocation]: share where the phone is, the same.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AttachSheet(actions: AttachActions, onPaste: (() -> Unit)?, onDismiss: () -> Unit) {
+fun AttachSheet(actions: AttachActions?, onPaste: (() -> Unit)?, onPoll: (() -> Unit)?, onLocation: (() -> Unit)?, onDismiss: () -> Unit) {
     ZoomedModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
-            AttachRow(Icons.Outlined.PhotoLibrary, "Photos & videos") {
-                onDismiss()
-                actions.photos()
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
+            if (actions != null) {
+                AttachRow(Icons.Outlined.PhotoLibrary, "Photos & videos") {
+                    onDismiss()
+                    actions.photos()
+                }
+                AttachRow(Icons.Outlined.PhotoCamera, "Camera") {
+                    onDismiss()
+                    actions.camera()
+                }
+                AttachRow(Icons.AutoMirrored.Outlined.InsertDriveFile, "Files") {
+                    onDismiss()
+                    actions.files()
+                }
             }
-            AttachRow(Icons.Outlined.PhotoCamera, "Camera") {
-                onDismiss()
-                actions.camera()
+            if (onPoll != null) {
+                AttachRow(Icons.Outlined.Poll, "Poll") {
+                    onDismiss()
+                    onPoll()
+                }
             }
-            AttachRow(Icons.AutoMirrored.Outlined.InsertDriveFile, "Files") {
-                onDismiss()
-                actions.files()
+            if (onLocation != null) {
+                AttachRow(Icons.Outlined.LocationOn, "Location") {
+                    onDismiss()
+                    onLocation()
+                }
             }
             if (onPaste != null) {
                 AttachRow(Icons.Outlined.ContentPaste, "Paste") {
