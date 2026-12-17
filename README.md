@@ -159,6 +159,11 @@ Transcribe sends the voice message to your Nextcloud server, which passes it to 
 TalQ collects nothing and runs no server of its own. `PRIVACY.md` says what stays on the phone, what
 goes to your server, and what signing out deletes.
 
+## More from us
+
+TalQ is one of the worlds in the [ISPCQ Universe](https://universe.ispcq.com/), a short flight through everything we build:
+the ISPCQ ERP, NasQ, Captain Memo and Captain Fleet.
+
 ## Licence
 
 Apache-2.0, see `LICENSE`. Third-party components and their licenses are listed in
