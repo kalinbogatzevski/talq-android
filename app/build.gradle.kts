@@ -118,6 +118,7 @@ android {
     }
     if (providers.gradleProperty("talq.beside").orNull == "true") {
         for (type in listOf("debug", "release")) sourceSets.getByName(type).res.directories.add("src/beside/res")
+        sourceSets.getByName("debug").manifest.srcFile("src/beside/AndroidManifest.xml")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
