@@ -79,14 +79,14 @@ class UnreadState internal constructor(
      * user's own (Talk counts them after the marker; not those after [unreadFrom]), and those looked at here while
      * something unread before them in another tab holds the server's marker. Empty where what is known here is not
      * what the server counts (a message was deleted, or not seen yet). When more came since, it still holds for the
-     * ones before.
+     * ones before. [ownOnly]: only the user's own posts (a conversation on Never, where nothing else is taken off).
      */
-    internal fun readAhead(room: Room): List<Long> {
+    internal fun readAhead(room: Room, ownOnly: Boolean = false): List<Long> {
         val newest = room.lastMessage?.id ?: 0L
         if (!loaded || !complete || newest <= 0L) return emptyList()
         val counted = entries.filter { it.id > room.lastReadMessage && it.id <= newest }
         val fits = if (knownTo >= newest) counted.size == room.unreadMessages else counted.size < room.unreadMessages
-        return if (fits) counted.filter { takenOff(it) }.map { it.id } else emptyList()
+        return if (fits) counted.filter { takenOff(it) && (!ownOnly || it.own) }.map { it.id } else emptyList()
     }
 
     /** Newest message id the user has looked at in this bucket during this session (0 = none). */

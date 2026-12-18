@@ -39,6 +39,11 @@ import kotlin.concurrent.Volatile
 // marker passes it), and so are the user's own posts past the marker; a room whose row names no newest
 // message (a sensitive conversation, one on another server) is not split, its answer could not be matched
 // with the row.
+// The user's own posts: Talk counts every comment past the read marker, the user's own too (a post from another
+// device whose marker was put back while something earlier is unread). They are never unread, coloured or grey.
+// The walk above sees them anyway; it keeps them ([SilencedFigure.own]) under the figure's rules and [listedRoom]
+// takes them off. A room whose newest message is the user's own is walked for that alone, also without muted
+// topics, also on Never (see [SilencedUnread.recheck]).
 
 /** Where the muted part of one room's unread number stood when it was worked out; see [silencedUnread]. */
 class SilencedFigure internal constructor(
@@ -56,19 +61,54 @@ class SilencedFigure internal constructor(
     internal val at: Long,
     /** False when the server would not say: nothing is split, and it is asked again after a while. */
     internal val known: Boolean,
+    /** The user's own posts past the marker that the walk saw: Talk counts them, they are not unread. */
+    internal val own: List<Long> = emptyList(),
 ) {
     /** The unread number [room] has if nothing happened but reading on; none fits a marker that went back. */
     internal fun expectedUnread(room: Room): Int = when {
         room.lastReadMessage == lastRead -> unread
-        room.lastReadMessage > lastRead -> judged.count { it > room.lastReadMessage }
+        room.lastReadMessage > lastRead -> judged.count { it > room.lastReadMessage } + own.count { it > room.lastReadMessage }
         else -> Int.MAX_VALUE
     }
+
+    /**
+     * The figure still describes [room]'s unread number: no fewer unread than it knows of, not the same number with
+     * another newest message (one went, one came), not a read marker that went back.
+     */
+    internal fun fits(room: Room): Boolean {
+        val expected = expectedUnread(room)
+        if (room.unreadMessages < expected) return false
+        return !(room.unreadMessages == expected && newestOf(room) != newest)
+    }
+
+    /** Exactly one message came since the figure (and nothing else changed but reading on). */
+    private fun oneCameSince(room: Room): Boolean =
+        room.unreadMessages - expectedUnread(room) == 1 && newestOf(room) > newest
 
     /** [room]'s newest message has come since, is one Talk counts and not the user's own, in a [confirmed] topic. */
     internal fun silences(room: Room): Boolean {
         val m = room.lastMessage ?: return false
-        return m.id > newest && m.topicId in confirmed && counts(m) && !(m.actorType == room.actorType && m.actorId == room.actorId)
+        return m.id > newest && m.topicId in confirmed && counts(m) && !isOwnIn(room, m)
     }
+
+    /** [room]'s newest message is the one that came since, Talk counts it, and it is the user's own. */
+    internal fun ownSince(room: Room): Boolean {
+        val m = room.lastMessage ?: return false
+        return oneCameSince(room) && counts(m) && isOwnIn(room, m)
+    }
+}
+
+/**
+ * [m] was written by the user [room] is listed for: a signed-in user's actor (`users`) with the same id. A guest, a
+ * bot, a bridged or federated actor is never the user, whatever name it carries.
+ */
+internal fun isOwnIn(room: Room, m: ChatMessage): Boolean =
+    m.actorType == "users" && room.actorType == "users" && m.actorId.isNotEmpty() && m.actorId == room.actorId
+
+/** [room]'s newest message is the user's own while Talk counts unread: own posts lie past the read marker. */
+internal fun ownNewest(room: Room): Boolean {
+    val m = room.lastMessage ?: return false
+    return room.unreadMessages > 0 && m.id > 0L && counts(m) && isOwnIn(room, m)
 }
 
 /** Talk counts [m] as unread: `comment` rows, shared files too. */
@@ -108,8 +148,41 @@ internal suspend fun readUnreadRows(
     maxPages: Int = SILENCED_MAX_PAGES,
     pageSize: Int = SILENCED_PAGE,
     page: suspend (before: Long, limit: Int) -> ChatPage,
-): List<ChatMessage> {
-    if (wanted <= 0) return emptyList()
+): List<ChatMessage> = walkPastMarker(wanted, lastRead, newest, isMine, maxPages, pageSize, page).unread
+
+/** What one walk back to the read marker found: the unread rows ([unreadRows]) and the user's own posts ([ownRows]). */
+internal class MarkerWalk(val unread: List<ChatMessage>, val own: List<Long>)
+
+/**
+ * The ids of the user's own posts among [messages] that Talk counts in the room's unread number: past [lastRead],
+ * not newer than [newest], rows Talk counts (as [unreadRows]). Newest first.
+ */
+internal fun ownRows(
+    messages: Collection<ChatMessage>,
+    lastRead: Long,
+    newest: Long,
+    isMine: (ChatMessage) -> Boolean,
+): List<Long> = messages
+    .filter { m -> m.id > 0L && m.id > lastRead && m.id <= newest && counts(m) && isMine(m) }
+    .map { it.id }
+    .distinct()
+    .sortedDescending()
+
+/**
+ * [readUnreadRows], and the user's own posts the same requests passed on the way ([ownRows]). Only what was read is
+ * known: own posts older than where the walk stopped are not in it (the coloured number then stays too high, the
+ * safe side).
+ */
+internal suspend fun walkPastMarker(
+    wanted: Int,
+    lastRead: Long,
+    newest: Long,
+    isMine: (ChatMessage) -> Boolean,
+    maxPages: Int = SILENCED_MAX_PAGES,
+    pageSize: Int = SILENCED_PAGE,
+    page: suspend (before: Long, limit: Int) -> ChatPage,
+): MarkerWalk {
+    if (wanted <= 0) return MarkerWalk(emptyList(), emptyList())
     val seen = HashMap<Long, ChatMessage>()
     var cursor = 0L
     var limit = (wanted * 2 + 10).coerceIn(SILENCED_MIN_PAGE, pageSize)
@@ -126,7 +199,8 @@ internal suspend fun readUnreadRows(
         cursor = next
         limit = pageSize
     }
-    return unreadRows(seen.values.toList(), wanted, lastRead, newest, isMine)
+    val rows = seen.values.toList()
+    return MarkerWalk(unreadRows(rows, wanted, lastRead, newest, isMine), ownRows(rows, lastRead, newest, isMine))
 }
 
 /** Rows a history request asks for at most (the server's own cap is 200). */
@@ -143,12 +217,21 @@ internal const val SILENCED_MAX_PAGES = 8
  * the one that came since is muted for sure ([SilencedFigure.silences]), that one is counted too.
  */
 internal fun silencedUnread(room: Room, figure: SilencedFigure?): Int {
-    if (figure == null || room.unreadMessages <= 0) return 0
-    val expected = figure.expectedUnread(room)
-    if (room.unreadMessages < expected) return 0
-    if (room.unreadMessages == expected && newestOf(room) != figure.newest) return 0
-    val since = if (room.unreadMessages - expected == 1 && figure.silences(room)) 1 else 0
+    if (figure == null || room.unreadMessages <= 0 || !figure.fits(room)) return 0
+    val since = if (room.unreadMessages - figure.expectedUnread(room) == 1 && figure.silences(room)) 1 else 0
     return minOf(figure.silenced.count { it > room.lastReadMessage } + since, room.unreadMessages)
+}
+
+/**
+ * The user's own posts that [room]'s unread number counts, by [figure], under the same rules as [silencedUnread]:
+ * none unless the figure still fits. The ones it saw past the marker, and the newest message when it is the one
+ * that came since and is the user's own. Ids, so they can be put together with what the room's tracker knows.
+ */
+internal fun ownUnread(room: Room, figure: SilencedFigure?): List<Long> {
+    if (figure == null || room.unreadMessages <= 0 || !figure.fits(room)) return emptyList()
+    val known = figure.own.filter { it > room.lastReadMessage }
+    val since = room.lastMessage?.takeIf { figure.ownSince(room) }?.id
+    return (if (since != null && since !in known) known + since else known).take(room.unreadMessages)
 }
 
 /** The muted part of [room]'s unread number: all of it in a room on Never, else [silencedUnread]. */
@@ -162,15 +245,25 @@ class ListedRoom internal constructor(val room: Room, val muted: Int)
  * [room] as the list counts it. The server counts everything past its read marker: the user's own posts, and
  * what was read in other tabs while one unread message (in a muted topic, or put back after a post) holds the
  * marker. What the room's unread tracker ([here]) knows to be not unread is taken off, only where it knows
- * exactly what the server counts ([UnreadState.readAhead]); the mention flags go when nothing is left.
+ * exactly what the server counts ([UnreadState.readAhead]), and so are the user's own posts the walk for [figure]
+ * saw ([ownUnread]); the mention flags go when nothing is left. In a conversation on Never (all of it grey) only
+ * the user's own posts are taken off the grey number.
  */
 fun listedRoom(room: Room, figure: SilencedFigure?, here: UnreadState?): ListedRoom {
     val muted = mutedUnread(room, figure)
-    if (here == null || room.notificationLevel == NotificationLevel.NEVER) return ListedRoom(room, muted)
-    val read = here.readAhead(room)
+    val never = room.notificationLevel == NotificationLevel.NEVER
+    // A marker put back on purpose here or elsewhere ("Mark as unread", known to the tracker) keeps the user's own
+    // posts after it in the number, as the tracker does (UnreadState.unreadFrom).
+    val own = ownUnread(room, figure).filter { here == null || it <= here.unreadFrom }
+    val read = (own + here?.readAhead(room, ownOnly = never).orEmpty()).distinct()
     if (read.isEmpty()) return ListedRoom(room, muted)
-    // The user's own posts are never among the muted ones (unreadRows leaves them out).
-    val readMuted = if (figure != null && muted > 0) read.count { it in figure.silenced } else 0
+    // The user's own posts are never among the muted ones of a figure (unreadRows leaves them out); in a
+    // conversation on Never everything is muted.
+    val readMuted = when {
+        never -> minOf(read.size, muted)
+        figure != null && muted > 0 -> read.count { it in figure.silenced }
+        else -> 0
+    }
     val loud = maxOf(0, room.unreadMessages - muted - (read.size - readMuted))
     val grey = maxOf(0, muted - readMuted)
     val left = loud + grey
@@ -203,12 +296,12 @@ class SilencedUnread internal constructor(private val session: TalkSession) {
 
     /** The conversation list was reloaded, or stored topic levels changed: ask about what is not known any more. */
     fun recheck() {
-        if (!session.supportsTopics) return
         val wanted = HashMap<String, Set<Long>>()
         for (room in session.rooms.rooms.value) {
-            if (!splits(room)) continue
-            val topics = silencedTopics(room.token)
-            if (topics.isNotEmpty()) wanted[room.token] = topics
+            if (!walks(room)) continue
+            val topics = topicsOf(room)
+            // Muted topics to split, or the user's own posts past the marker (the walk finds own posts too).
+            if (topics.isNotEmpty() || ownPast(room)) wanted[room.token] = topics
         }
         // Nothing to split any more, or a topic that is not on Never any more: its messages are coloured at once.
         _figures.update { all -> all.filter { (token, figure) -> wanted[token]?.containsAll(figure.topics) == true } }
@@ -219,8 +312,20 @@ class SilencedUnread internal constructor(private val session: TalkSession) {
         }
     }
 
-    private fun splits(room: Room): Boolean =
-        room.unreadMessages > 0 && room.notificationLevel != NotificationLevel.NEVER && newestOf(room) > 0L
+    /** Worth a walk at all: something unread, and a newest message an answer can be matched with. */
+    private fun walks(room: Room): Boolean = room.unreadMessages > 0 && newestOf(room) > 0L
+
+    /**
+     * Whether [room] may hold the user's own posts past its read marker, which Talk counts as unread: any room with
+     * unread may (written on another device while the marker was held back, or before someone else answered), so
+     * every such room is walked, once per change of its unread, marker or newest message. A small page per new
+     * message, against an own post showing in the coloured number.
+     */
+    private fun ownPast(room: Room): Boolean = room.unreadMessages > 0
+
+    /** The topics of [room] whose messages may turn grey: none in a conversation on Never (all of it is grey). */
+    private fun topicsOf(room: Room): Set<Long> =
+        if (!session.supportsTopics || room.notificationLevel == NotificationLevel.NEVER) emptySet() else silencedTopics(room.token)
 
     private fun upToDate(room: Room, topics: Set<Long>): Boolean {
         val figure = _figures.value[room.token] ?: return false
@@ -250,19 +355,22 @@ class SilencedUnread internal constructor(private val session: TalkSession) {
     private suspend fun workOut(token: String) {
         // It may have waited for its turn: the room as the list has it now.
         val room = session.rooms.room(token) ?: return
-        val topics = silencedTopics(token)
-        if (!splits(room) || topics.isEmpty() || upToDate(room, topics) || !mayAsk()) return
+        val topics = topicsOf(room)
+        if (!walks(room) || (topics.isEmpty() && !ownPast(room)) || upToDate(room, topics) || !mayAsk()) return
 
         val wanted = minOf(room.unreadMessages, MAX_JUDGED)
         var rows: List<ChatMessage> = emptyList()
+        var own: List<Long> = emptyList()
         var silenced: Set<Long> = emptySet()
         var stored = topics
         var known = true
         try {
-            rows = readUnreadRows(wanted, room.lastReadMessage, newestOf(room), { session.isMe(it.actorType, it.actorId) }) { before, limit ->
+            val walk = walkPastMarker(wanted, room.lastReadMessage, newestOf(room), { session.isMe(it.actorType, it.actorId) }) { before, limit ->
                 // Stopped meanwhile (in the background, offline): what was read so far is judged.
                 if (before > 0L && !mayAsk()) ChatPage(emptyList(), null, null) else session.client.history(token, before, limit)
             }
+            rows = walk.unread
+            own = walk.own
             if (rows.any { it.topicId in topics }) {
                 // Something would turn grey: the server's word first.
                 if (!mayAsk()) return
@@ -294,6 +402,7 @@ class SilencedUnread internal constructor(private val session: TalkSession) {
             confirmed = silenced,
             at = now(),
             known = known,
+            own = own,
         )
         _figures.update { it + (token to figure) }
     }

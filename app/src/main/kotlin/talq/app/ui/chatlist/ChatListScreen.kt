@@ -96,6 +96,7 @@ import talq.app.folders.folderResultText
 import talq.app.status.OwnStatusUi
 import talq.app.theme.TalqColors
 import talq.app.theme.TalqTheme
+import talq.app.ui.about.ReleaseChip
 import talq.app.ui.adaptive.LocalTwoPane
 import talq.app.ui.common.Avatar
 import talq.app.ui.common.ConnectionLine
@@ -164,6 +165,8 @@ fun ChatListScreen(
     /** Settings, scrolled to its Notifications section (the notice's Fix when push is not set up). */
     onOpenPushSettings: () -> Unit,
     onUnauthorized: () -> Unit,
+    /** The header's codename chip: "About this release". */
+    onOpenAboutRelease: () -> Unit = {},
     selectedToken: String? = null,
 ) {
     val container = LocalContext.current.appContainer
@@ -491,8 +494,8 @@ fun ChatListScreen(
                 // Always visible, as on desktop: one tap to type, and it shows that search exists.
                 // Beside it the Unread button (a shortcut to "Show" > "Unread"), then "Sort by" and "Show", under the
                 // gear; a changed order or view starts at the top, like a search.
-                Row(Modifier.padding(start = 16.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ChatSearchField(query = query, onQueryChange = { query = it }, modifier = Modifier.weight(1f))
+                Row(Modifier.padding(start = 16.dp, end = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ChatSearchField(query = query, onQueryChange = { query = it }, modifier = Modifier.weight(1f), placeholder = "Search…")
                     UnreadButton(
                         on = filter == RoomFilter.Unread,
                         lit = anyUnread,
@@ -511,6 +514,9 @@ fun ChatListScreen(
                         },
                         onFilter = show,
                     )
+                    // The release's codename, as the pill on desktop's home screen: here and not in the bar above,
+                    // where the user's name and an organisation's logo leave a folded or small phone no room for it.
+                    ReleaseChip(onClick = onOpenAboutRelease)
                 }
                 // Also during a search, which looks inside what is shown.
                 if (filter != RoomFilter.All) FilterLine(filter, onShowAll = { show(RoomFilter.All) })

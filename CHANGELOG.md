@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.19.2
+
+- **About this release**: tap the ✦ KOLEDA chip at the top of the conversation list (or Settings > About) for the
+  release's Christmas picture with snow falling, the story behind its codename, and links to the source, what's new,
+  the credits, the licence and the ISPCQ Universe.
+- **Your own messages never count as unread and never notify you**, also those you wrote on another device: no
+  coloured or grey number, no badge and no notification for them.
+
 ## 0.19.1
 
 - **Topics you read on one device count as read on your others**: where the server offers it, TalQ shares how far

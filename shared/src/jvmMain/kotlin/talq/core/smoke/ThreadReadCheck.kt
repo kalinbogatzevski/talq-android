@@ -18,6 +18,7 @@ import talq.core.repo.SilencedFigure
 import talq.core.repo.listedRoom
 import talq.core.repo.mutedUnread
 import talq.core.repo.readUnreadRows
+import talq.core.repo.walkPastMarker
 import talq.core.threadread.MAX_SEEN_BUCKETS
 import talq.core.threadread.cappedForUnread
 import talq.core.threadread.localFloors
@@ -38,6 +39,8 @@ import kotlin.system.exitProcess
  *    judged, the history read back in pages of up to 200 until the marker, at most 1000 unread messages. The case
  *    that was wrong: 96 unread, all in two topics on Never, showed mostly in the coloured number; it must be 0
  *    coloured and 96 grey.
+ *  - The user's own posts past the read marker (written here or on another device): Talk counts them in the room's
+ *    unread number, they are never unread here, coloured or grey.
  *  - The per-topic "seen" positions shared through the server app `talq_thread_read` (threadread/SeenFloors.kt):
  *    parsing the server's maps, merging by max, which buckets must be sent, and the capability.
  *
@@ -51,6 +54,7 @@ object ThreadReadCheck {
     fun main(args: Array<String>) {
         val code = try {
             testMutedSplit()
+            testOwnPosts()
             testSeenFloors()
             testCapability()
             if (failures == 0) 0 else 1
@@ -76,12 +80,18 @@ object ThreadReadCheck {
     private const val TOKEN = "room1"
     private const val ME = "me"
 
-    private fun message(id: Long, topic: Long = 0L, system: Boolean = false, mine: Boolean = false): ChatMessage =
+    private fun message(
+        id: Long,
+        topic: Long = 0L,
+        system: Boolean = false,
+        mine: Boolean = false,
+        actorType: String = "users",
+    ): ChatMessage =
         ChatMessage.fromJson(
             buildJsonObject {
                 put("id", id)
                 put("token", TOKEN)
-                put("actorType", "users")
+                put("actorType", actorType)
                 put("actorId", if (mine) ME else "alice")
                 put("actorDisplayName", if (mine) "Me" else "Alice")
                 put("timestamp", 1_700_000_000L + id)
@@ -93,7 +103,7 @@ object ThreadReadCheck {
             },
         )
 
-    private fun room(unread: Int, lastRead: Long, newest: ChatMessage): Room = Room.fromJson(
+    private fun room(unread: Int, lastRead: Long, newest: ChatMessage, level: Int = NotificationLevel.ALWAYS): Room = Room.fromJson(
         buildJsonObject {
             put("id", 1)
             put("token", TOKEN)
@@ -102,7 +112,7 @@ object ThreadReadCheck {
             put("displayName", "Room")
             put("unreadMessages", unread)
             put("lastReadMessage", lastRead)
-            put("notificationLevel", NotificationLevel.ALWAYS)
+            put("notificationLevel", level)
             put("actorType", "users")
             put("actorId", ME)
             put("lastMessage", newest.raw)
@@ -127,7 +137,7 @@ object ThreadReadCheck {
     private val isMine: (ChatMessage) -> Boolean = { m -> m.actorType == "users" && m.actorId == ME }
 
     /** The figure SilencedUnread makes from [rows] when the server confirms [never] as the topics on Never. */
-    private fun figureOf(room: Room, rows: List<ChatMessage>, never: Set<Long>) = SilencedFigure(
+    private fun figureOf(room: Room, rows: List<ChatMessage>, never: Set<Long>, own: List<Long> = emptyList()) = SilencedFigure(
         unread = room.unreadMessages,
         lastRead = room.lastReadMessage,
         newest = room.lastMessage?.id ?: 0L,
@@ -137,6 +147,7 @@ object ThreadReadCheck {
         confirmed = never,
         at = 0L,
         known = true,
+        own = own,
     )
 
     /**
@@ -241,6 +252,104 @@ object ThreadReadCheck {
             val history = History(rows)
             val judged = runBlocking { readUnreadRows(3, 10L, 13L, isMine) { b, l -> history.page(b, l) } }
             check("own posts and rows past the list's newest are left out", judged.map { it.id } == listOf(13L, 11L), "judged ${judged.map { it.id }}")
+        }
+    }
+
+
+    // ------------------------------------------------------------------ the user's own posts
+
+    /** The list's coloured and grey numbers of [r] with the figure the walk of [rows] makes ([never]: confirmed muted). */
+    private fun listedAfterWalk(rows: List<ChatMessage>, r: Room, never: Set<Long>): Pair<Int, Int> {
+        val history = History(rows)
+        val walk = runBlocking {
+            walkPastMarker(minOf(r.unreadMessages, 1000), r.lastReadMessage, r.lastMessage!!.id, isMine) { b, l -> history.page(b, l) }
+        }
+        val listed = listedRoom(r, figureOf(r, walk.unread, never, walk.own), null)
+        return (listed.room.unreadMessages - listed.muted) to listed.muted
+    }
+
+    private fun testOwnPosts() {
+        println("own posts")
+        val topicA = 9001L
+        val topicB = 9002L
+        run {
+            // Read marker far back, the user's own post from another device after it, nothing else unread.
+            val rows = (1L..10L).map { message(it) } + message(11, mine = true)
+            val r = room(1, 10L, rows.last())
+            val (coloured, grey) = listedAfterWalk(rows, r, emptySet())
+            check("own post after the marker, nothing else unread -> 0 coloured, 0 grey", coloured == 0 && grey == 0, "coloured $coloured, grey $grey")
+            check("no figure: the server's number stands (nothing guessed)", listedRoom(r, null, null).room.unreadMessages == 1)
+        }
+        run {
+            // The user's own post and one other message in no muted topic.
+            val rows = (1L..10L).map { message(it) } + message(11, mine = true) + message(12)
+            val r = room(2, 10L, rows.last())
+            val (coloured, grey) = listedAfterWalk(rows, r, emptySet())
+            check("own post + one other's message -> 1 coloured, 0 grey", coloured == 1 && grey == 0, "coloured $coloured, grey $grey")
+        }
+        run {
+            // The case seen live: 96 unread in two muted topics hold the marker, then the user's own post from another
+            // device: the server counts 97.
+            val (before, marker) = chat(before = 400, unread = 96, topics = listOf(topicA, topicB))
+            val rows = before + message(before.last().id + 1, mine = true)
+            val r = room(97, marker, rows.last())
+            val (coloured, grey) = listedAfterWalk(rows, r, setOf(topicA, topicB))
+            check("own post + 96 in muted topics -> 0 coloured, 96 grey", coloured == 0 && grey == 96, "coloured $coloured, grey $grey")
+        }
+        run {
+            // The own post in the middle of the muted ones, in a muted topic itself.
+            val rows = ArrayList<ChatMessage>()
+            for (id in 1L..10L) rows.add(message(id))
+            for (id in 11L..60L) rows.add(message(id, topic = topicA))
+            rows.add(message(61, topic = topicA, mine = true))
+            for (id in 62L..107L) rows.add(message(id, topic = topicB))
+            val r = room(97, 10L, rows.last())
+            val (coloured, grey) = listedAfterWalk(rows, r, setOf(topicA, topicB))
+            check("own post in a muted topic between 96 muted -> 0 coloured, 96 grey", coloured == 0 && grey == 96, "coloured $coloured, grey $grey")
+        }
+        run {
+            // A guest (or a bridged actor) with the user's id is somebody else.
+            val rows = (1L..10L).map { message(it) } + message(11, mine = true, actorType = "guests")
+            val r = room(1, 10L, rows.last())
+            val (coloured, _) = listedAfterWalk(rows, r, emptySet())
+            check("a guest with the user's id is not the user -> 1 coloured", coloured == 1, "coloured $coloured")
+        }
+        run {
+            // The figure's rules: what came since, and a number that no longer fits.
+            val rows = (1L..10L).map { message(it) } + message(11, mine = true) + message(12, topic = topicA)
+            val r = room(2, 10L, rows.last())
+            val history = History(rows)
+            val walk = runBlocking { walkPastMarker(2, 10L, 12L, isMine) { b, l -> history.page(b, l) } }
+            val figure = figureOf(r, walk.unread, setOf(topicA), walk.own)
+            check("the walk keeps the own post apart", walk.own == listOf(11L) && walk.unread.map { it.id } == listOf(12L), "own ${walk.own}")
+
+            val ownAgain = room(3, 10L, message(13, mine = true))
+            val l1 = listedRoom(ownAgain, figure, null)
+            check(
+                "one more own post since -> still 0 coloured, 1 grey",
+                l1.room.unreadMessages - l1.muted == 0 && l1.muted == 1,
+                "coloured ${l1.room.unreadMessages - l1.muted}, grey ${l1.muted}",
+            )
+            val otherSince = room(3, 10L, message(13))
+            val l2 = listedRoom(otherSince, figure, null)
+            check(
+                "someone else's message since -> 1 coloured, 1 grey",
+                l2.room.unreadMessages - l2.muted == 1 && l2.muted == 1,
+                "coloured ${l2.room.unreadMessages - l2.muted}, grey ${l2.muted}",
+            )
+            val shrank = room(1, 10L, message(12, topic = topicA))
+            val l3 = listedRoom(shrank, figure, null)
+            check("a number that no longer fits takes nothing off", l3.room.unreadMessages == 1 && l3.muted == 0)
+            val readOn = room(1, 11L, message(12, topic = topicA))
+            val l4 = listedRoom(readOn, figure, null)
+            check("read past the own post: it is not taken off twice", l4.room.unreadMessages == 1 && l4.muted == 1)
+        }
+        run {
+            // A conversation on Never: all of it grey, the own post in neither number.
+            val rows = (1L..10L).map { message(it) } + message(11) + message(12) + message(13, mine = true)
+            val r = room(3, 10L, rows.last(), level = NotificationLevel.NEVER)
+            val (coloured, grey) = listedAfterWalk(rows, r, emptySet())
+            check("on Never: 2 others + own post -> 0 coloured, 2 grey", coloured == 0 && grey == 2, "coloured $coloured, grey $grey")
         }
     }
 

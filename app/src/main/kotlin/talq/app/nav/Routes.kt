@@ -15,6 +15,10 @@ data object ChatListRoute
 @Serializable
 data class SettingsRoute(val notifications: Boolean = false)
 
+/** "About this release": the release's picture, codename and story, and the links (the list's chip, Settings > About). */
+@Serializable
+data object AboutReleaseRoute
+
 /** Settings > Diagnostics: connection checks and the report for support. */
 @Serializable
 data object DiagnosticsRoute

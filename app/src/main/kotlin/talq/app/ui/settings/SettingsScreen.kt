@@ -108,6 +108,8 @@ fun SettingsScreen(
     /** Revokes the app password and clears storage. May take a moment. */
     onLogout: () -> Unit,
     onOpenDiagnostics: () -> Unit = {},
+    /** "About this release": the release's picture, codename and story. */
+    onOpenAboutRelease: () -> Unit = {},
     /** Opened by the list's "Notifications aren't working" Fix: scroll to the Notifications section once. */
     showNotifications: Boolean = false,
 ) {
@@ -366,6 +368,24 @@ fun SettingsScreen(
             Divider()
             SectionLabel("About")
             SettingRow("$appName for Android", BuildConfig.VERSION_NAME)
+            // The release's codename opens its own screen (picture and story), as desktop's About does.
+            Row(
+                Modifier.fillMaxWidth()
+                    .clickable(onClickLabel = "Open About this release", onClick = onOpenAboutRelease)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Codename ${BuildConfig.CODENAME}", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "About this release: its picture and its story.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Text("\u2726", style = MaterialTheme.typography.bodyLarge, color = colors.amber)
+            }
             // The store shows only the newest version's notes: the whole list, for an update that skipped some.
             Column(
                 Modifier.fillMaxWidth()

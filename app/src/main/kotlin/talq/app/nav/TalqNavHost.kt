@@ -62,6 +62,7 @@ import talq.app.ui.room.RoomHostScreen
 import talq.app.ui.room.RoomTab
 import talq.app.ui.room.RoomWaitingScreen
 import talq.app.ui.room.TabRequest
+import talq.app.ui.about.AboutReleaseScreen
 import talq.app.ui.settings.DiagnosticsScreen
 import talq.app.ui.settings.SettingsScreen
 import talq.app.ui.status.LocalOwnPicturePicker
@@ -134,7 +135,7 @@ fun TalqRoot(container: AppContainer) {
 }
 
 /**
- * Routes (see Routes.kt): Login, ChatList, Settings, Room(token, tab, messageId?), SharedFiles.
+ * Routes (see Routes.kt): Login, ChatList, Settings, AboutRelease, Room(token, tab, messageId?), SharedFiles.
  * Signing in or out swaps the whole back stack; a pending
  * [DeepLink] is opened on top of the chat list as soon as a session is open.
  *
@@ -258,6 +259,7 @@ fun TalqNavHost(container: AppContainer, session: TalkSession?) {
                         }
                     },
                     onOpenPushSettings = { if (nav.topIsResumed()) nav.navigate(SettingsRoute(notifications = true)) { launchSingleTop = true } },
+                    onOpenAboutRelease = { if (nav.topIsResumed()) nav.navigate(AboutReleaseRoute) { launchSingleTop = true } },
                     onUnauthorized = container::onUnauthorized,
                 )
             }
@@ -337,6 +339,7 @@ private fun TalqGraph(
                     }
                 },
                 onOpenPushSettings = { if (entry.isResumed()) nav.navigate(SettingsRoute(notifications = true)) },
+                onOpenAboutRelease = { if (entry.isResumed()) nav.navigate(AboutReleaseRoute) },
                 onUnauthorized = container::onUnauthorized,
             )
         }
@@ -349,9 +352,14 @@ private fun TalqGraph(
                 showNotifications = entry.toRoute<SettingsRoute>().notifications,
                 onBack = { nav.back(entry) },
                 onOpenDiagnostics = { if (entry.isResumed()) nav.navigate(DiagnosticsRoute) },
+                onOpenAboutRelease = { if (entry.isResumed()) nav.navigate(AboutReleaseRoute) },
                 // On the container's scope: leaving this screen must not cancel the sign-out.
                 onLogout = { container.scope.launch { container.logout() } },
             )
+        }
+
+        composable<AboutReleaseRoute> { entry ->
+            AboutReleaseScreen(onBack = { nav.back(entry) })
         }
 
         composable<DiagnosticsRoute> { entry ->

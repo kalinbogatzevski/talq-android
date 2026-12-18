@@ -1,0 +1,3 @@
+- About this release: tap the KOLEDA chip at the top of the conversation list for the Christmas picture and the story behind the codename.
+- Your own messages never count as unread and never notify you, also those written on another device.
+- Topics you read on one device count as read on your others; unread counts with muted topics add up.

@@ -36,8 +36,9 @@ import talq.core.repo.listedRoom
  *   the room's unread tracker knows exactly what the server counts);
  * - otherwise the conversation's unread messages are read ([talq.core.repo.UnreadTracker],
  *   nothing is marked read) and those in "never" topics are left out, and so is what is not
- *   unread (own posts, read here). Until that has answered, the server's number stands
- *   (showing too much for a moment is safe, hiding a message that is not muted is not).
+ *   unread (own posts, read here). Until that has answered, the list's coloured number stands
+ *   (the server's, less what the server confirmed muted and the user's own posts the list knows of;
+ *   showing too much for a moment is safe, hiding a message that is not muted is not).
  *
  * Recomputed after every conversation list that loads, every change of a stored level,
  * every push, whenever the app leaves the screen, and by [BadgeRefreshWorker] now and then
@@ -150,7 +151,9 @@ class UnreadBadge(
     private suspend fun counted(session: TalkSession, account: String, room: Room, pass: Pass): Int {
         if (room.notificationLevel == NotificationLevel.NEVER || room.unreadMessages <= 0) return 0
         val silenced = levels.silencedTopics(account, room.token)
-        if (silenced.isEmpty()) return listedRoom(room, null, session.unreadHere.value[room.token]).room.unreadMessages
+        // The walk of the grey numbers also finds the user's own posts past the read marker (SilencedUnread).
+        val figure = session.silencedUnread.figures.value[room.token]
+        if (silenced.isEmpty()) return listedRoom(room, figure, session.unreadHere.value[room.token]).room.unreadMessages
 
         val tracker = session.unread(room.token)
         // "newest message / read marker / unread": a reading holds for as long as these do.
@@ -180,7 +183,9 @@ class UnreadBadge(
             val last = scanned[room.token]
             val known = state.loaded && last != null && last.session === session &&
                 last.lastRead == room.lastReadMessage && room.unreadMessages >= last.unread
-            return (room.unreadMessages - if (known) state.notShownIn(silenced, room.lastReadMessage) else 0).coerceAtLeast(0)
+            if (known) return (room.unreadMessages - state.notShownIn(silenced, room.lastReadMessage)).coerceAtLeast(0)
+            // Else what the list shows in colour: without what the server confirmed muted and the user's own posts.
+            return listedRoom(room, figure, null).let { it.room.unreadMessages - it.muted }.coerceAtLeast(0)
         }
         // What the conversation's own tabs show as unread, without the silenced topics.
         val shown = state.byTopic.filterKeys { it !in silenced }.values.sumOf { it.count }

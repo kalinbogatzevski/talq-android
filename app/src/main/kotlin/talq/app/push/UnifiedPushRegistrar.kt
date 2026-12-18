@@ -666,6 +666,13 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
             }
         }
         if (gone(session)) return dropped(push)
+        // The user's own message or reaction (written on another device of the account) never makes a sound or a
+        // card. Talk does not notify an author of their own post; this holds should a server or a bridge ever do.
+        if (detail != null && session != null && byTheUser(detail, session)) {
+            Log.i(TAG, "notification ${push.nid} not shown: it is about the user's own action")
+            withTimeoutOrNull(ROOMS_TIMEOUT_MS) { roomsReload?.join() }
+            return dropped(push)
+        }
         // Named or one-to-one is known now; whether it answers the user, only with the message. What was taken down
         // meanwhile (muted elsewhere, read, swiped off) does not come back for its sound.
         if (detail != null && push.nid in soundPending && TalqNotifications.isUp(appContext, push.nid)) {
@@ -730,6 +737,17 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
             ?: 0
         TalqNotifications.show(appContext, content, roomUnread, container.messageActions.offered(session, content))
         container.badge.request()
+    }
+
+    /**
+     * The chat notification [detail] names the signed-in user as the one who wrote or reacted: its actor object
+     * (`user`) is a user of this server (no `server`: a federated one may share the id) with the session's user id.
+     * Guests, bots and bridged actors are other object types and never match, whatever their name.
+     */
+    private fun byTheUser(detail: TalkNotification, session: TalkSession): Boolean {
+        if (!detail.isTalk || detail.objectType != "chat") return false
+        val actor = detail.subjectRichParameters["user"] ?: return false
+        return actor.type == "user" && actor.raw["server"] == null && session.isMe("users", actor.id)
     }
 
     /** Not shown after all: take the first, undetailed version down too, and count. */
