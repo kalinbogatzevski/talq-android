@@ -60,6 +60,10 @@ import talq.core.model.SpeechTask
 import talq.core.model.SPEECH_TO_TEXT_TYPE
 import talq.core.model.TRANSCRIPT_APP_ID
 import talq.core.model.TalkCapabilities
+import talq.core.threadread.SeenMap
+import talq.core.threadread.parseAllSeen
+import talq.core.threadread.parseRoomSeen
+import talq.core.threadread.seenBody
 import talq.core.model.TalkNotification
 import talq.core.model.TalkThreadInfo
 import talq.core.model.UserInfo
@@ -1078,6 +1082,27 @@ class TalkClient(
         )
     }
 
+    // ---------------------------------------------------------------- per-topic seen positions (capability `talq_thread_read`)
+
+    /**
+     * The user's per-topic "seen" positions in [token] as the server app `talq_thread_read` holds them: bucket (0 =
+     * General, else a topic id) -> newest message id seen there. Empty when nothing is stored. 404: the user is not
+     * a participant of that room.
+     */
+    suspend fun topicSeen(token: String): SeenMap =
+        parseRoomSeen(ocs(HttpMethod.Get, "$THREAD_READ_API/seen/${seg(token)}").data)
+
+    /** Every room's positions that the server app holds (rooms the user left are not among them): token -> map. */
+    suspend fun allTopicSeen(): Map<String, SeenMap> =
+        parseAllSeen(ocs(HttpMethod.Get, "$THREAD_READ_API/seen").data)
+
+    /**
+     * Tell the server app the positions [seen] of [token] (at most 500 buckets). Per bucket it keeps the larger of
+     * what it had and what was sent, and answers the merged map. Sending the same twice changes nothing.
+     */
+    suspend fun postTopicSeen(token: String, seen: SeenMap): SeenMap =
+        parseRoomSeen(ocs(HttpMethod.Post, "$THREAD_READ_API/seen/${seg(token)}", body = seenBody(seen)).data)
+
     // ---------------------------------------------------------------- topics (v1, capability `threads`)
 
     /** Recently active topics of a room, newest activity first. [limit] 1..50. */
@@ -1383,6 +1408,9 @@ class TalkClient(
 
     companion object {
         private const val USER_STATUS = "apps/user_status/api/v1/user_status"
+
+        /** The server app that keeps per-topic seen positions (see [topicSeen]). */
+        private const val THREAD_READ_API = "apps/talq_thread_read/api/v1"
 
         /** "cloud.example.com/index.php/apps/..." -> "https://cloud.example.com" */
         fun normalizeServerUrl(input: String): String {

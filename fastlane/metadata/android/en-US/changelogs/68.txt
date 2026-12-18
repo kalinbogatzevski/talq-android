@@ -1,0 +1,2 @@
+- Topics you read on one device count as read on your others (where the server offers it).
+- Unread counts of a conversation with muted topics add up: older unread messages in muted topics no longer show in the coloured number.

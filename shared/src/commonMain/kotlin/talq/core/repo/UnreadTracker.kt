@@ -11,6 +11,8 @@ import talq.core.TalkError
 import talq.core.model.ChatMessage
 import talq.core.model.Room
 import talq.core.model.mentionsByName
+import talq.core.threadread.cappedForUnread
+import talq.core.threadread.mergeSeenMax
 
 /**
  * Unread messages of one bucket (a topic, or General = 0). [mentioned]: the user or everyone is
@@ -110,7 +112,8 @@ class UnreadState internal constructor(
  * server's marker is only moved as far as it can go WITHOUT skipping an unread message in
  * another topic. Reading topic A therefore never turns topic B "read". The local memory is
  * per session: after a restart, a topic read out of order shows as unread again (the safe
- * direction) until the marker has passed it.
+ * direction) until the marker has passed it. Where the server has the `talq_thread_read` app, what was looked at is
+ * also shared with the user's other devices and taken back from them ([ThreadReadSync], [mergeSeen]).
  */
 class UnreadTracker internal constructor(
     private val session: TalkSession,
@@ -844,12 +847,29 @@ class UnreadTracker internal constructor(
     private fun nothingFoundBeforeTheMarker(): Boolean = _state.value.let { s -> !s.complete && s.entries.none { s.isLive(it) } }
 
     private fun remember(scope: ChatScope, upTo: Long) {
+        var rose = false
         _state.update { s ->
-            when (scope) {
+            val next = when (scope) {
                 ChatScope.All -> s.copy(seenAll = maxOf(s.seenAll, upTo))
                 ChatScope.General -> s.copy(seen = s.seen + (0L to maxOf(s.seen[0L] ?: 0L, upTo)))
                 is ChatScope.Topic -> s.copy(seen = s.seen + (scope.id to maxOf(s.seen[scope.id] ?: 0L, upTo)))
             }
+            rose = next.seenAll != s.seenAll || next.seen != s.seen
+            next
+        }
+        // The user's other devices learn of it (when the server has the app for it).
+        if (rose) session.threadRead.localRose(token)
+    }
+
+    /**
+     * Floors the user's other devices reported ([ThreadReadSync]): each bucket is raised to the larger of the two,
+     * never lowered. While the marker is put back on purpose ([UnreadState.unreadFrom]) nothing above that point is
+     * taken: the server never moves a floor back, and it would hide again what was marked unread.
+     */
+    internal fun mergeSeen(server: Map<Long, Long>) {
+        _state.update { s ->
+            val merged = mergeSeenMax(s.seen, cappedForUnread(server, s.unreadFrom))
+            if (merged === s.seen) s else s.copy(seen = merged)
         }
     }
 

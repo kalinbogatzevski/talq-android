@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.19.1
+
+- **Topics you read on one device count as read on your others**: where the server offers it, TalQ shares how far
+  you have read in each topic between your devices, so a topic read on the computer no longer shows unread on the
+  phone.
+- **Unread counts of a conversation with muted topics add up**: with many unread messages, the older ones in muted
+  topics stayed in the coloured number. Every unread message is now sorted, so such a conversation shows only its
+  grey number.
+
 ## 0.19.0
 
 - **Polls**: ask a question from the paperclip menu, tap a poll to vote, and see the results as bars with the number

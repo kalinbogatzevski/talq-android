@@ -158,6 +158,17 @@ data class TalkCapabilities(
      */
     val voiceMessages: Boolean get() = has("voice-message-sharing")
 
+    private val threadReadCaps: JsonObject? get() = raw.obj("capabilities")?.obj("talq_thread_read")
+
+    /**
+     * The server app `talq_thread_read` (version 1 or later) keeps the user's per-topic "seen" positions, so they
+     * can be shared between the user's devices (`TalkClient.topicSeen` and the others). Absent: they stay per device.
+     */
+    val threadRead: Boolean get() = (threadReadCaps?.long("version") ?: 0L) >= 1L
+
+    /** `talq_thread_read.push`: the app pushes `talq_thread_read {"token":...}` over notify_push when a position changes. */
+    val threadReadPush: Boolean get() = threadRead && (threadReadCaps?.bool("push") ?: false)
+
     private val userStatusCaps: JsonObject? get() = raw.obj("capabilities")?.obj("user_status")
 
     /**

@@ -272,6 +272,9 @@ class TalkSession private constructor(
     /** How much of each conversation's unread number sits in topics on Never (the grey badge). */
     val silencedUnread = SilencedUnread(this)
 
+    /** Per-topic "seen" positions shared with the user's other devices (server app `talq_thread_read`). */
+    val threadRead = ThreadReadSync(this)
+
     private val _unreadHere = MutableStateFlow<Map<String, UnreadState>>(emptyMap())
 
     /** What the unread trackers know, by room: the rooms opened (or looked through) in this session. */
@@ -312,6 +315,9 @@ class TalkSession private constructor(
 
     /** The room's unread tracker if something already made one; never creates it. */
     fun unreadIfCreated(token: String): UnreadTracker? = unreadTrackers.value[token]
+
+    /** The rooms that have an unread tracker. */
+    internal fun unreadTrackerTokens(): Set<String> = unreadTrackers.value.keys
 
     /**
      * A post is about to go into [token] while no screen shows it (a notification's Reply, the share sheet, a text
@@ -646,6 +652,7 @@ class RoomsRepository internal constructor(private val session: TalkSession) {
             if (newest) {
                 noteTopics(list)
                 session.dropUnsentOfGoneRooms(list)
+                session.threadRead.listShown()
             }
             // The server answers again: what could not be sent may go.
             if (failing) session.tryUnsent()

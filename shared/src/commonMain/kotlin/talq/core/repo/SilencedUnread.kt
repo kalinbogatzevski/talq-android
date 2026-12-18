@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import talq.core.TalkError
 import talq.core.model.ChatMessage
+import talq.core.model.ChatPage
 import talq.core.model.NotificationLevel
 import talq.core.model.Room
 import kotlin.concurrent.Volatile
@@ -18,8 +19,9 @@ import kotlin.concurrent.Volatile
 // Never is read off the chat's newest messages. The rules are TalQ for desktop's (ConversationListModel
 // `silencedUnreadOf`, `reclassifySilenced`; ToastGatePolicy `silencedUnreadCount`):
 //  - only rooms with unread messages, not on Never themselves, with a topic known to be on Never;
-//  - one read of the newest messages (it marks nothing as read), 20 to 100 rows, at most 50 of them
-//    judged: what is older stays in the coloured number;
+//  - every unread message is judged: the history is read back from the newest message to the read marker
+//    (it marks nothing as read), up to 200 rows a request, at most 1000 unread messages and 8
+//    requests ([readUnreadRows]); what is older than that stays in the coloured number;
 //  - asked again only when the room's unread number, read marker, newest message or silenced topics
 //    changed; a figure above zero also after 3 minutes;
 //  - before anything turns grey the server's own topic list must say Never: a level stored here may
@@ -90,6 +92,49 @@ internal fun unreadRows(
     .filter { m -> m.id > 0L && m.id > lastRead && m.id <= newest && counts(m) && !isMine(m) }
     .sortedByDescending { it.id }
     .take(maxOf(0, unread))
+
+/**
+ * The unread messages of a room, newest first, as [unreadRows] counts them, read through the history with
+ * [page] (older than the given id, 0 = the newest; at most the given number of rows) until the newest
+ * [wanted] are found, the read marker [lastRead] or the beginning of the chat is reached, or [maxPages]
+ * requests were made. The first request asks only a little more than [wanted] rows: a room with a few unread
+ * messages costs one small request. Throws what [page] throws.
+ */
+internal suspend fun readUnreadRows(
+    wanted: Int,
+    lastRead: Long,
+    newest: Long,
+    isMine: (ChatMessage) -> Boolean,
+    maxPages: Int = SILENCED_MAX_PAGES,
+    pageSize: Int = SILENCED_PAGE,
+    page: suspend (before: Long, limit: Int) -> ChatPage,
+): List<ChatMessage> {
+    if (wanted <= 0) return emptyList()
+    val seen = HashMap<Long, ChatMessage>()
+    var cursor = 0L
+    var limit = (wanted * 2 + 10).coerceIn(SILENCED_MIN_PAGE, pageSize)
+    var pages = 0
+    while (pages < maxPages) {
+        val got = page(cursor, limit)
+        pages++
+        for (m in got.messages) seen[m.id] = m
+        if (unreadRows(seen.values.toList(), wanted, lastRead, newest, isMine).size >= wanted) break
+        // A short page is not the end (the server drops rows the user may not see after cutting its window):
+        // only no next cursor, or one that does not move, is.
+        val next = got.lastGiven ?: got.messages.minOfOrNull { it.id }
+        if (next == null || next == cursor || next <= lastRead) break
+        cursor = next
+        limit = pageSize
+    }
+    return unreadRows(seen.values.toList(), wanted, lastRead, newest, isMine)
+}
+
+/** Rows a history request asks for at most (the server's own cap is 200). */
+internal const val SILENCED_PAGE = 200
+internal const val SILENCED_MIN_PAGE = 20
+
+/** History requests for one room's figure: 1000 unread messages and the own posts and notices between them. */
+internal const val SILENCED_MAX_PAGES = 8
 
 /**
  * How many of [room]'s unread messages sit in silenced topics, by [figure]: 0 unless it still fits. Fewer
@@ -214,8 +259,10 @@ class SilencedUnread internal constructor(private val session: TalkSession) {
         var stored = topics
         var known = true
         try {
-            val page = session.client.history(token, limit = (wanted * 2 + 10).coerceIn(MIN_PAGE, MAX_PAGE))
-            rows = unreadRows(page.messages, wanted, room.lastReadMessage, newestOf(room)) { session.isMe(it.actorType, it.actorId) }
+            rows = readUnreadRows(wanted, room.lastReadMessage, newestOf(room), { session.isMe(it.actorType, it.actorId) }) { before, limit ->
+                // Stopped meanwhile (in the background, offline): what was read so far is judged.
+                if (before > 0L && !mayAsk()) ChatPage(emptyList(), null, null) else session.client.history(token, before, limit)
+            }
             if (rows.any { it.topicId in topics }) {
                 // Something would turn grey: the server's word first.
                 if (!mayAsk()) return
@@ -258,9 +305,8 @@ class SilencedUnread internal constructor(private val session: TalkSession) {
         /** Request chains at once, over all rooms. */
         const val MAX_ASKING = 2
 
-        const val MAX_JUDGED = 50
-        const val MIN_PAGE = 20
-        const val MAX_PAGE = 100
+        /** Unread messages judged at most; older ones stay in the coloured number. */
+        const val MAX_JUDGED = 1000
 
         /** How long a figure above zero (or a refusal) stands unasked. */
         const val VERIFIED_MILLIS = 3L * 60 * 1000

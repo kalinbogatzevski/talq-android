@@ -99,6 +99,19 @@ tasks.register<JavaExec>("soundCheck") {
     mainClass.set("talq.core.smoke.SoundCheck")
 }
 
+// Offline checks of the muted part of a room's unread number (every message after the read marker judged, up to
+// 1000) and of the per-topic seen positions shared through the server app talq_thread_read (see ThreadReadCheck.kt):
+// no network, nothing written. Exits non-zero on any failed check.
+//   ./gradlew :shared:threadReadCheck
+tasks.register<JavaExec>("threadReadCheck") {
+    group = "verification"
+    description = "Check the muted unread split and the shared topic seen positions (offline)."
+    val main = kotlin.jvm().compilations.getByName("main")
+    dependsOn(main.compileTaskProvider)
+    classpath = files(main.output.allOutputs, main.runtimeDependencyFiles)
+    mainClass.set("talq.core.smoke.ThreadReadCheck")
+}
+
 // Organisation mode's security core: invite codes, key derivation, brand files, signatures, payload
 // rules, colour rules and the issuing tool, with throwaway keys (offline, nothing kept).
 //   ./gradlew :shared:orgCheck
