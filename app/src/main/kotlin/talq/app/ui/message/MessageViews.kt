@@ -299,7 +299,7 @@ private fun BubbleBody(
         }
     }
     val poll = m.poll
-    if (poll != null) PollCard(poll, onClick = { onOpenPoll(poll) }, onLongPress = onLongPress)
+    if (poll != null) PollCard(poll, m.token, session, onClick = { onOpenPoll(poll) }, onLongPress = onLongPress)
     val place = remember(m) { m.place }
     if (place != null) LocationCard(m.location?.name.orEmpty(), place, onLongPress)
     // The card says what the placeholder stands for.

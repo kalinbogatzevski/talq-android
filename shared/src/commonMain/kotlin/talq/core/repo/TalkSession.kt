@@ -240,6 +240,7 @@ class TalkSession private constructor(
     private val chats = MutableStateFlow<Map<Pair<String, ChatScope>, ChatRepository>>(emptyMap())
     private val topicRepos = MutableStateFlow<Map<String, TopicsRepository>>(emptyMap())
     private val pinRepos = MutableStateFlow<Map<String, PinsRepository>>(emptyMap())
+    private val pollRepos = MutableStateFlow<Map<String, PollsRepository>>(emptyMap())
     private val unreadTrackers = MutableStateFlow<Map<String, UnreadTracker>>(emptyMap())
 
     private val _roomsWithTopics = MutableStateFlow<Set<String>>(emptySet())
@@ -309,6 +310,11 @@ class TalkSession private constructor(
     fun pins(token: String): PinsRepository = getOrCreate(pinRepos, token) { PinsRepository(this, token) }
 
     internal fun pinsIfCreated(token: String): PinsRepository? = pinRepos.value[token]
+
+    /** The polls of one room, as their cards show them. */
+    fun polls(token: String): PollsRepository = getOrCreate(pollRepos, token) { PollsRepository(this, token) }
+
+    internal fun pollsIfCreated(token: String): PollsRepository? = pollRepos.value[token]
 
     /** Per-topic unread counts of one room (the server only counts per room). */
     fun unread(token: String): UnreadTracker = getOrCreate(unreadTrackers, token) { UnreadTracker(this, token) }

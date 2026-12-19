@@ -2,16 +2,14 @@ package talq.app.ui.chat
 
 import android.content.Context
 import androidx.activity.compose.LocalActivity
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -49,7 +48,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +67,8 @@ import talq.app.appContainer
 import talq.app.theme.TalqTheme
 import talq.app.theme.ZoomedAlertDialog
 import talq.app.theme.ZoomedModalBottomSheet
+import talq.app.ui.message.ChosenMark
+import talq.app.ui.message.shareFill
 import talq.core.TalkError
 import talq.core.model.Poll
 import talq.core.model.PollRequest
@@ -79,6 +79,9 @@ import talq.core.repo.TalkSession
 /** How often an open poll is asked for again, so the others' votes show. */
 private const val POLL_REFRESH_MILLIS = 8_000L
 private const val MIN_ANSWERS = 2
+
+/** Lines shown at least: two answers and the empty one after them. */
+private const val MIN_LINES = 3
 private const val MAX_ANSWERS = 20
 
 private val TextsSaver = listSaver<List<String>, String>(save = { it }, restore = { it })
@@ -147,7 +150,7 @@ class PollModel(
             if (!busy) {
                 try {
                     val now = session.client.poll(token, pollId)
-                    if (!busy && before == changes) poll = now
+                    if (!busy && before == changes) show(now)
                     loadProblem = null
                 } catch (e: TalkError) {
                     // Once it is shown, a missed refresh is not worth a word.
@@ -157,6 +160,12 @@ class PollModel(
             }
             delay(POLL_REFRESH_MILLIS)
         }
+    }
+
+    /** Here, and on the poll's card in the chat. */
+    private fun show(now: Poll) {
+        poll = now
+        session.polls(token).put(now)
     }
 
     private fun refusal(request: PollRequest, e: TalkError): String {
@@ -188,7 +197,7 @@ class PollModel(
             withContext(Dispatchers.Main) {
                 busy = false
                 now?.let {
-                    poll = it
+                    show(it)
                     choosing = null
                 }
                 val e = failure
@@ -236,12 +245,12 @@ fun PollSheet(session: TalkSession, token: String, pollId: Long, moderator: Bool
                 }
                 return@Column
             }
-            Text(p.question, style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
+            Text(askedLine(p), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
             Text(
-                pollLine(p),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary,
-                modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
+                p.question,
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.textPrimary,
+                modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
             )
             val open = !p.ended && !vm.gone && canVote
             val chosen = if (p.ended) p.votedSelf else vm.choosing ?: p.votedSelf
@@ -264,6 +273,12 @@ fun PollSheet(session: TalkSession, token: String, pollId: Long, moderator: Bool
                     },
                 )
             }
+            Text(
+                pollLine(p),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+                modifier = Modifier.padding(top = 6.dp),
+            )
             problem?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.danger, modifier = Modifier.padding(top = 8.dp))
             }
@@ -281,7 +296,8 @@ fun PollSheet(session: TalkSession, token: String, pollId: Long, moderator: Bool
                     TextButton(onClick = { confirmEnd = true }, enabled = !busy) { Text("End poll", color = colors.danger) }
                 }
                 Spacer(Modifier.weight(1f))
-                if (open) {
+                // Once voted, the button is there only for another choice.
+                if (open && (p.votedSelf.isEmpty() || chosen != p.votedSelf)) {
                     Button(
                         onClick = { vm.vote(chosen) },
                         enabled = !busy && !tooMany && chosen != p.votedSelf,
@@ -316,59 +332,92 @@ fun PollSheet(session: TalkSession, token: String, pollId: Long, moderator: Bool
     }
 }
 
-/** What there is to know about the poll besides its answers, in one line. */
+/** Who asks, and how many answers may be given. */
+private fun askedLine(p: Poll): String = listOfNotNull(
+    p.actorDisplayName.ifBlank { null }?.let { "$it asks" },
+    when {
+        p.ended -> "ended"
+        p.singleChoice -> "choose one answer"
+        p.maxVotes > 1 -> "choose up to ${p.maxVotes}"
+        else -> "choose as many as you like"
+    },
+).joinToString(" · ").replaceFirstChar(Char::uppercase)
+
+/** Who voted, and when the results are to be seen. */
 private fun pollLine(p: Poll): String {
-    val voted = if (p.numVoters == 1) "1 person voted" else "${p.numVoters} people voted"
-    return when {
-        p.ended -> if (p.numVoters == 0) "Ended · nobody voted" else "Ended · $voted"
-        p.hiddenResults -> listOfNotNull(voted.takeIf { p.numVoters > 0 }, "results show when the poll ends").joinToString(" · ").replaceFirstChar(Char::uppercase)
-        p.resultsShown -> voted
-        else -> (if (p.singleChoice) "Choose one answer" else "Choose one or more answers") + " · you see the results once you vote"
+    val voted = when (p.numVoters) {
+        // Of an open poll the server says 0 also when it only keeps the number to itself.
+        0 -> if (p.ended) "Nobody voted" else null
+        1 -> "1 person voted"
+        else -> "${p.numVoters} people voted"
     }
+    return when {
+        p.ended -> listOf(voted)
+        p.hiddenResults -> listOf(voted, "results show when the poll ends")
+        p.votedSelf.isEmpty() -> listOf(voted, "you see the results once you vote")
+        else -> listOf(voted, "you can change your answer")
+    }.filterNotNull().joinToString(" · ").replaceFirstChar(Char::uppercase)
 }
 
-/** One answer: its mark, and with the results known its share of the voters as a bar (and by whom, when the server tells). */
+/**
+ * One answer as a wide row, the whole of it the button: its result fills it from the left once the results are known
+ * (and who chose it, when the server tells), and the user's own choice carries the accent.
+ */
 @Composable
 private fun PollAnswer(poll: Poll, index: Int, answer: String, chosen: Boolean, enabled: Boolean, onChoose: () -> Unit) {
     val colors = TalqTheme.colors
+    val mine = index in poll.votedSelf
+    val votes = poll.votesFor(index)
+    val leads = poll.resultsShown && votes > 0 && votes == poll.votes.values.maxOrNull()
     val choose =
         if (poll.singleChoice) Modifier.selectable(selected = chosen, enabled = enabled, role = Role.RadioButton, onClick = onChoose)
         else Modifier.toggleable(value = chosen, enabled = enabled, role = Role.Checkbox, onValueChange = { onChoose() })
-    Row(Modifier.fillMaxWidth().then(choose).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        // The row is the target; an ended poll keeps the mark of one's own answer.
-        if (poll.singleChoice) RadioButton(selected = chosen, onClick = null, enabled = enabled)
-        else Checkbox(checked = chosen, onCheckedChange = null, enabled = enabled)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(answer, style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary, modifier = Modifier.weight(1f))
-                if (poll.resultsShown) {
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        "${poll.votesFor(index)} · ${(poll.share(index) * 100).roundToInt()}%",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.textSecondary,
-                    )
-                }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .heightIn(min = 56.dp)
+            .shareFill(if (poll.resultsShown) poll.share(index) else 0f, mine, colors.bgSecondary, 12.dp)
+            .border(if (chosen) 1.5.dp else 1.dp, if (chosen) colors.accent else colors.divider, RoundedCornerShape(12.dp))
+            .then(choose)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // An ended poll keeps the mark of one's own answer only, with every answer's words after it.
+        if (!poll.ended || poll.votedSelf.isNotEmpty()) {
+            when {
+                chosen -> ChosenMark(22.dp)
+                poll.ended -> Spacer(Modifier.size(22.dp))
+                else -> Box(Modifier.size(22.dp).border(1.8.dp, colors.textSecondary, if (poll.singleChoice) CircleShape else RoundedCornerShape(6.dp)))
             }
-            if (poll.resultsShown) {
-                val share by animateFloatAsState(poll.share(index), label = "share")
-                val leads = poll.votesFor(index) > 0 && poll.votesFor(index) == poll.votes.values.maxOrNull()
-                Box(Modifier.fillMaxWidth().padding(top = 5.dp).height(8.dp).clip(CircleShape).background(colors.bgHover)) {
-                    Box(
-                        Modifier.fillMaxWidth(share).fillMaxHeight().clip(CircleShape)
-                            .background(if (leads) colors.accent else colors.accent.copy(alpha = 0.55f)),
-                    )
-                }
-                val names = poll.votersFor(index)
-                if (names.isNotEmpty()) {
-                    Text(
-                        names.joinToString(", "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textMuted,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                answer,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (poll.ended && leads) FontWeight.SemiBold else null,
+                color = colors.textPrimary,
+            )
+            val names = if (poll.resultsShown) poll.votersFor(index) else emptyList()
+            if (names.isNotEmpty()) {
+                Text(
+                    names.joinToString(", "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
+        if (poll.resultsShown) {
+            Column(Modifier.padding(start = 12.dp), horizontalAlignment = Alignment.End) {
+                Text(
+                    "${(poll.share(index) * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (leads) FontWeight.Bold else FontWeight.SemiBold,
+                    color = if (votes > 0) colors.textPrimary else colors.textSecondary,
+                )
+                Text(if (votes == 1) "1 vote" else "$votes votes", style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
             }
         }
     }
@@ -443,7 +492,7 @@ fun NewPollSheet(session: TalkSession, token: String, topicId: Long, onDismiss: 
     val colors = TalqTheme.colors
     val appContext = LocalContext.current.applicationContext
     var question by rememberSaveable { mutableStateOf("") }
-    var answers by rememberSaveable(stateSaver = TextsSaver) { mutableStateOf(List(MIN_ANSWERS) { "" }) }
+    var answers by rememberSaveable(stateSaver = TextsSaver) { mutableStateOf(List(MIN_LINES) { "" }) }
     var several by rememberSaveable { mutableStateOf(false) }
     var hidden by rememberSaveable { mutableStateOf(false) }
     val vm: NewPollModel = viewModel(key = "new-poll-$token") { NewPollModel(session, token, appContext) }
@@ -458,6 +507,13 @@ fun NewPollSheet(session: TalkSession, token: String, topicId: Long, onDismiss: 
     val written = answers.map { it.trim() }.filter { it.isNotEmpty() }
     val complete = question.isNotBlank() && written.size >= MIN_ANSWERS
 
+    // There is always an empty line after the last answer, so nothing has to be tapped to add one.
+    fun lines(of: List<String>): List<String> {
+        var next = of
+        while (next.size < MIN_LINES || (next.last().isNotBlank() && next.size < MAX_ANSWERS)) next = next + ""
+        return next
+    }
+
     ZoomedModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp),
@@ -468,6 +524,8 @@ fun NewPollSheet(session: TalkSession, token: String, topicId: Long, onDismiss: 
                 value = question,
                 onValueChange = { question = it },
                 label = { Text("Question") },
+                textStyle = MaterialTheme.typography.titleMedium,
+                shape = RoundedCornerShape(12.dp),
                 enabled = !busy,
                 maxLines = 4,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
@@ -476,25 +534,19 @@ fun NewPollSheet(session: TalkSession, token: String, topicId: Long, onDismiss: 
             answers.forEachIndexed { index, answer ->
                 OutlinedTextField(
                     value = answer,
-                    onValueChange = { text -> answers = answers.toMutableList().also { it[index] = text } },
-                    label = { Text("Answer ${index + 1}") },
+                    onValueChange = { text -> answers = lines(answers.toMutableList().also { it[index] = text }) },
+                    label = { Text(if (index >= MIN_ANSWERS && index == answers.lastIndex && answer.isEmpty()) "Add another answer" else "Answer ${index + 1}") },
                     enabled = !busy,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
-                    trailingIcon = if (answers.size > MIN_ANSWERS) ({
-                        IconButton(onClick = { answers = answers.filterIndexed { i, _ -> i != index } }, enabled = !busy) {
+                    shape = RoundedCornerShape(12.dp),
+                    trailingIcon = if (answers.size > MIN_LINES && (index < answers.lastIndex || answer.isNotEmpty())) ({
+                        IconButton(onClick = { answers = lines(answers.filterIndexed { i, _ -> i != index }) }, enabled = !busy) {
                             Icon(Icons.Filled.Close, contentDescription = "Remove answer ${index + 1}")
                         }
                     }) else null,
                     modifier = Modifier.fillMaxWidth(),
                 )
-            }
-            if (answers.size < MAX_ANSWERS) {
-                TextButton(onClick = { answers = answers + "" }, enabled = !busy) {
-                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Add an answer")
-                }
             }
             PollSwitch("Allow more than one answer", several, !busy) { several = it }
             PollSwitch("Hide results until the poll ends", hidden, !busy) { hidden = it }

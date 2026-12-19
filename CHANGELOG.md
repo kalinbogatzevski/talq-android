@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.20.1
+
+- **A poll shows how it stands right in the chat**: until you vote its card has a Vote button; after that it shows the
+  answer that leads with its share, and at the end the one that won. Your own choice is ticked, and the card follows by
+  itself when somebody votes or the poll ends.
+- **A new look for voting**: each answer is one wide row to tap, and its result fills the row.
+- **Writing a poll is quicker**: a new empty line appears after your last answer.
+
 ## 0.20.0
 
 - **Videos play inside the chat**: tap a video and it plays right in its message, without downloading it first, with
