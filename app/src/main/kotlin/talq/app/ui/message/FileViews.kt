@@ -30,7 +30,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +52,8 @@ import kotlinx.coroutines.flow.map
 import talq.app.appContainer
 import talq.app.theme.TalqTheme
 import talq.app.ui.common.rememberPicture
+import talq.app.ui.files.InlineVideo
+import talq.app.ui.files.LocalInlineVideos
 import talq.core.model.RichObject
 import talq.core.repo.TalkSession
 
@@ -159,11 +164,19 @@ fun PlayMark(modifier: Modifier = Modifier, size: Int = 46) {
     }
 }
 
-/** A video in a bubble: its thumbnail (when the server has one) under a play mark. */
+/**
+ * A video in a bubble: its thumbnail (when the server has one) under a play mark. A tap plays it right there, where the
+ * screen has a place for that ([LocalInlineVideos]); else [onClick].
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun VideoAttachment(file: RichObject, session: TalkSession, onClick: () -> Unit, onLongPress: () -> Unit) {
-    val ratio = if (file.width > 0 && file.height > 0) (file.width.toFloat() / file.height).coerceIn(0.6f, 2.2f) else 16f / 9f
+fun VideoAttachment(file: RichObject, messageId: Long, session: TalkSession, onClick: () -> Unit, onLongPress: () -> Unit) {
+    val videos = LocalInlineVideos.current?.takeIf { file.path.isNotEmpty() }
+    val here = videos?.takeIf { it.model.inMessage == messageId && it.model.video?.id == file.id && !it.model.fullScreen }
+    // The message does not say a video's shape; playing it does.
+    var played by rememberSaveable(file.id) { mutableFloatStateOf(0f) }
+    val said = if (file.width > 0 && file.height > 0) file.width.toFloat() / file.height else 16f / 9f
+    val ratio = if (played > 0f) played.coerceIn(0.5f, 2.4f) else said.coerceIn(0.6f, 2.2f)
     Box(
         modifier = Modifier
             .padding(vertical = 3.dp)
@@ -171,7 +184,7 @@ fun VideoAttachment(file: RichObject, session: TalkSession, onClick: () -> Unit,
             .aspectRatio(ratio)
             .clip(RoundedCornerShape(10.dp))
             .background(Color.Black)
-            .combinedClickable(onClick = onClick, onLongClick = onLongPress),
+            .combinedClickable(onClick = { videos?.playInline(file, messageId) ?: onClick() }, onLongClick = onLongPress),
         contentAlignment = Alignment.Center,
     ) {
         if (file.previewAvailable) {
@@ -179,8 +192,12 @@ fun VideoAttachment(file: RichObject, session: TalkSession, onClick: () -> Unit,
             val request = rememberPicture(url, session.client.authorizationHeader)
             AsyncImage(model = request, contentDescription = file.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
-        val fetching = downloadProgress(file.id)
-        if (fetching != null) DownloadRing(file.id, fetching) else PlayMark()
+        if (here != null) {
+            InlineVideo(file, here, session, onRatio = { played = it }, onLongPress = onLongPress)
+        } else {
+            val fetching = downloadProgress(file.id)
+            if (fetching != null) DownloadRing(file.id, fetching) else PlayMark()
+        }
     }
 }
 

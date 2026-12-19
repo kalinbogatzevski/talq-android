@@ -42,6 +42,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -74,14 +76,14 @@ class FileUi internal constructor(
         }
     internal var video: RichObject?
         get() = open.video
-        set(value) {
-            open.video = value
-            open.videoPositionMs = 0
-        }
+        set(value) = open.show(value)
     internal val model: FileOverlayModel get() = open
 
     /** Messages shown over the viewer and the player, which cover the screen's own snackbar. */
     internal val overlaySnackbar = SnackbarHostState()
+
+    /** Plays a video in its own message ([InlineVideo]); its corner button makes it full screen. */
+    fun playInline(file: RichObject, messageId: Long) = open.show(file, messageId)
 
     /** Tap on a file that is not a picture and not audio. */
     fun open(file: RichObject) {
@@ -112,14 +114,51 @@ class FileUi internal constructor(
 
 /**
  * What is open over the screen. In a ViewModel (of the screen's back-stack entry), so turning
- * the phone does not close the video or the picture; the video goes on where it was.
+ * the phone does not close the video or the picture; the video plays on without loading again.
  */
 internal class FileOverlayModel : ViewModel() {
     var viewer by mutableStateOf<Pair<List<RichObject>, Int>?>(null)
     var video by mutableStateOf<RichObject?>(null)
+        private set
+
+    /** The message the video plays in; 0 = in none (an album's tile, the shared files): full screen only. */
+    var inMessage by mutableStateOf(0L)
+        private set
+    var fullScreen by mutableStateOf(false)
+        private set
+
+    private var player: ExoPlayer? = null
 
     /** Where the video was when its player was last taken down. */
-    var videoPositionMs = 0L
+    private var positionMs = 0L
+
+    fun show(file: RichObject?, messageId: Long = 0L) {
+        releasePlayer()
+        positionMs = 0
+        video = file
+        inMessage = if (file == null) 0L else messageId
+        fullScreen = file != null && messageId == 0L
+    }
+
+    fun makeFullScreen() {
+        fullScreen = video != null
+    }
+
+    /** Back into its message, or over. */
+    fun closeFullScreen() = if (inMessage != 0L) fullScreen = false else show(null)
+
+    /** The open video's player: the one already playing (the phone was turned), or one from [make], given where to start. */
+    fun player(make: (startAtMs: Long) -> ExoPlayer): ExoPlayer = player ?: make(positionMs).also { player = it }
+
+    /** Takes the player down and remembers where it was: the next one goes on from there. */
+    fun releasePlayer() {
+        val old = player ?: return
+        player = null
+        positionMs = if (old.playbackState == Player.STATE_ENDED) 0L else old.currentPosition.coerceAtLeast(0)
+        old.release()
+    }
+
+    override fun onCleared() = releasePlayer()
 }
 
 @Composable
@@ -165,7 +204,7 @@ fun rememberFileUi(snackbar: SnackbarHostState): FileUi {
         scope.launch {
             val toSave = shown.offerSave
             // The viewer and the player are windows of their own, above the screen's snackbar.
-            val host = if (ui.viewer != null || ui.video != null) ui.overlaySnackbar else snackbar
+            val host = if (ui.viewer != null || ui.model.fullScreen) ui.overlaySnackbar else snackbar
             val result = host.showSnackbar(
                 message = shown.text,
                 actionLabel = if (toSave != null) "Save" else null,
@@ -175,6 +214,13 @@ fun rememberFileUi(snackbar: SnackbarHostState): FileUi {
         }
     }
     return ui
+}
+
+/** Streaming did not work (codec, server, connection): the whole file instead. */
+internal fun FileUi.videoFailed(file: RichObject, received: ReceivedFiles) {
+    video = null
+    received.notice.value = FileNotice("Couldn't play ${file.name.ifBlank { "the video" }} here. Downloading it to open in another app.")
+    received.open(file)
 }
 
 /** The viewer and the player, over the screen. */
@@ -192,20 +238,14 @@ fun FileOverlays(ui: FileUi, session: TalkSession) {
             onPage = { page -> ui.model.viewer?.let { if (it.second != page) ui.model.viewer = it.first to page } },
         )
     }
-    ui.video?.let { file ->
+    ui.video?.takeIf { ui.model.fullScreen }?.let { file ->
         VideoPlayer(
             file = file,
             session = session,
-            startAtMs = ui.model.videoPositionMs,
-            onPosition = { ui.model.videoPositionMs = it },
+            model = ui.model,
             snackbar = ui.overlaySnackbar,
-            onClose = { ui.video = null },
-            onFailed = {
-                // Streaming did not work (codec, server, connection): the whole file instead.
-                ui.video = null
-                received.notice.value = FileNotice("Couldn't play ${file.name.ifBlank { "the video" }} here. Downloading it to open in another app.")
-                received.open(file)
-            },
+            onClose = ui.model::closeFullScreen,
+            onFailed = { ui.videoFailed(file, received) },
         )
     }
 }

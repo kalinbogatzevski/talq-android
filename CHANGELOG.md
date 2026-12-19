@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.20.0
+
+- **Videos play inside the chat**: tap a video and it plays right in its message, without downloading it first, with
+  play, a line to drag, the sound and the time. The corner button (or a double tap) makes it full screen, and Back
+  brings it back into the message. Scroll it away and it pauses.
+- **The screen stays on while a video plays**, instead of going dark in the middle of it. Paused or finished, it goes
+  off as usual.
+- **Turning the phone no longer interrupts a video**: it plays on without loading again.
+
 ## 0.19.2
 
 - **About this release**: tap the ✦ KOLEDA chip at the top of the conversation list (or Settings > About) for the

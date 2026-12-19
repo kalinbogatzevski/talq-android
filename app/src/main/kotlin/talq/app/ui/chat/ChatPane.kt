@@ -69,6 +69,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -129,6 +130,7 @@ import talq.app.ui.common.onSecondaryClick
 import talq.app.ui.common.savedState
 import talq.app.ui.common.userMessage
 import talq.app.ui.files.FileOverlays
+import talq.app.ui.files.LocalInlineVideos
 import talq.app.ui.files.rememberFileUi
 import talq.app.ui.message.AlbumRow
 import talq.app.ui.message.ChatItem
@@ -1037,38 +1039,40 @@ fun ChatPane(
                                         replies = if (m.isTopicRoot) known?.thread?.numReplies ?: m.threadReplies else null,
                                     )
                                 } else null
-                                MessageRow(
-                                    item = item,
-                                    session = session,
-                                    readMark = when {
-                                        !item.mine -> null
-                                        showRead && commonRead > 0 && m.id <= commonRead -> ReadMark.Read
-                                        else -> ReadMark.Delivered
-                                    },
-                                    showSender = !oneToOne,
-                                    topicChip = chip,
-                                    highlighted = highlight == m.id,
-                                    // Not while an edit is open: its bar takes the reply bar's place.
-                                    canReply = !readOnly && m.isReplyable && editing == null,
-                                    onReply = { startReply(m) },
-                                    onLongPress = { if (!selecting) actionsFor = m },
-                                    selecting = selecting,
-                                    selected = selection?.isSelected(m.id) == true,
-                                    onToggleSelect = { selection?.toggle(m) },
-                                    onQuoteClick = { id ->
-                                        // A private answer quotes a message of another conversation (its copy
-                                        // here is never shown).
-                                        val there = m.quoted?.token.orEmpty()
-                                        if (there.isNotEmpty() && there != m.token) vm.notice = "That message is in another conversation."
-                                        else vm.seek(id, from = m.id)
-                                    },
-                                    quoteLoading = vm.seeking?.from == m.id,
-                                    onOpenTopic = onOpenTopic,
-                                    onOpenImage = { fileUi.openImage(it, m.id, images) },
-                                    onOpenFile = fileUi::open,
-                                    onReaction = { emoji -> vm.toggleReaction(m.id, emoji) },
-                                    onOpenPoll = { openPoll = it.id.toLongOrNull() ?: 0L },
-                                )
+                                CompositionLocalProvider(LocalInlineVideos provides fileUi) {
+                                    MessageRow(
+                                        item = item,
+                                        session = session,
+                                        readMark = when {
+                                            !item.mine -> null
+                                            showRead && commonRead > 0 && m.id <= commonRead -> ReadMark.Read
+                                            else -> ReadMark.Delivered
+                                        },
+                                        showSender = !oneToOne,
+                                        topicChip = chip,
+                                        highlighted = highlight == m.id,
+                                        // Not while an edit is open: its bar takes the reply bar's place.
+                                        canReply = !readOnly && m.isReplyable && editing == null,
+                                        onReply = { startReply(m) },
+                                        onLongPress = { if (!selecting) actionsFor = m },
+                                        selecting = selecting,
+                                        selected = selection?.isSelected(m.id) == true,
+                                        onToggleSelect = { selection?.toggle(m) },
+                                        onQuoteClick = { id ->
+                                            // A private answer quotes a message of another conversation (its copy
+                                            // here is never shown).
+                                            val there = m.quoted?.token.orEmpty()
+                                            if (there.isNotEmpty() && there != m.token) vm.notice = "That message is in another conversation."
+                                            else vm.seek(id, from = m.id)
+                                        },
+                                        quoteLoading = vm.seeking?.from == m.id,
+                                        onOpenTopic = onOpenTopic,
+                                        onOpenImage = { fileUi.openImage(it, m.id, images) },
+                                        onOpenFile = fileUi::open,
+                                        onReaction = { emoji -> vm.toggleReaction(m.id, emoji) },
+                                        onOpenPoll = { openPoll = it.id.toLongOrNull() ?: 0L },
+                                    )
+                                }
                             }
                             is ChatItem.Album -> {
                                 val first = item.messages.first()
