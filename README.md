@@ -66,8 +66,12 @@ Some features show only where your server has them.
 - **Files** you pick, photograph, drop or paste wait above the message box until you send them; other
   apps can share into TalQ. Photos (JPEG, HEIC) and videos (MP4, MOV, 3GP, Matroska, WebM) lose their
   location and are made smaller where that helps, unless you send the original (`PRIVACY.md` says what
-  goes as it is). Uploads carry on in the background; open, save and share received files; videos and
-  voice messages play inside the app; a "Shared files" view per conversation.
+  goes as it is). Uploads carry on in the background; open, save and share received files; a "Shared
+  files" view per conversation.
+- **Videos play inside the chat**, right in their message and without downloading first, with a button
+  for full screen. The screen stays on while one plays.
+- **Polls**: ask a question and vote; the card in the chat shows how the poll stands, and who won when
+  it ends.
 - **Notifications** through your server's web push: on phones with Google Play services
   straight through them, with nothing else to install, or through a
   [UnifiedPush](https://unifiedpush.org/) app such as ntfy (Settings can switch; the F-Droid

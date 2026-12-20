@@ -8,6 +8,7 @@ TalQ is a native client for Nextcloud Talk. It is the Android sibling of TalQ fo
 <li>Type @ to mention someone, and see who is typing.</li>
 <li>Send silently, or later. Scheduled messages can be changed until they go.</li>
 <li>Voice messages: touch and hold the microphone to record.</li>
+<li>Polls: ask, vote, and see the result in the chat.</li>
 <li>Drafts wait in their chat; unsent messages are tried again when you are back online.</li>
 <li>A faint pattern behind the chat: Festive, Doodles, Nature, Shapes, or none.</li>
 </ul>
@@ -32,7 +33,7 @@ TalQ is a native client for Nextcloud Talk. It is the Android sibling of TalQ fo
 <b>Files and notifications</b>
 <ul>
 <li>Photos, videos and files wait above the message box until you send them: picked, photographed, dropped or pasted. Other apps can share into TalQ.</li>
-<li>Photos and videos lose their location and are made smaller where that helps, unless you send the original. Uploads carry on in the background. Open, save and share what you receive; a Shared files view per conversation.</li>
+<li>Photos and videos lose their location and are made smaller where that helps, unless you send the original. Uploads carry on in the background. Videos play in the chat. Open, save and share what you receive; a Shared files view per conversation.</li>
 <li>Notifications through your server's web push, by way of UnifiedPush (for example ntfy) or, in the standard build, Google Play services. Direct messages and mentions have an alert of their own. Reply or mark as read in the notification.</li>
 </ul>
 
