@@ -97,6 +97,7 @@ fun TopicColumn(
     onMenu: (RoomTab) -> Unit,
     onNew: (() -> Unit)?,
     onUnpin: () -> Unit,
+    onToList: () -> Unit,
     draft: DraftChipState?,
     onPickDraft: () -> Unit,
     onDiscardDraft: (() -> Unit)?,
@@ -171,6 +172,7 @@ fun TopicColumn(
                 IconButton(onClick = { more = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More", tint = colors.textSecondary) }
                 DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
                     DropdownMenuItem(text = { Text("Show as tabs above the messages") }, onClick = { more = false; onUnpin() })
+                    DropdownMenuItem(text = { Text("Show under the conversation in the list") }, onClick = { more = false; onToList() })
                 }
             }
         }

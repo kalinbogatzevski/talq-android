@@ -113,7 +113,7 @@ val SETTINGS_KEYS: List<SettingKeyDef> = listOf(
         setOf("off", "blur", "office", "home", "abstract", "beach", "park", "theater", "library", "space_station", WIRE_CUSTOM),
     ),
     SettingKeyDef(SETTING_CHAT_LIST, SettingType.Token, setOf("full", "topics", "icons")),
-    SettingKeyDef(SETTING_TOPIC_VIEW, SettingType.Token, setOf("bar", "column")),
+    SettingKeyDef(SETTING_TOPIC_VIEW, SettingType.Token, setOf("bar", "column", "list")),
 )
 
 fun settingKeyDef(name: String): SettingKeyDef? = SETTINGS_KEYS.firstOrNull { it.name == name }

@@ -1,5 +1,9 @@
 package talq.app.ui.room
 
+import talq.app.ui.adaptive.LocalListIsIcons
+import androidx.compose.runtime.SideEffect
+import talq.app.ui.adaptive.ListTopics
+import talq.app.ui.adaptive.LocalListTopics
 import talq.core.model.canPin
 import talq.core.model.PinRequest
 import talq.core.model.ChatMessage
@@ -375,7 +379,11 @@ fun RoomHostScreen(
     val topicView by appearance.topicView.collectAsStateWithLifecycle()
     val ownViews by appearance.topicViews.collectAsStateWithLifecycle()
     val columnOut by remember(place?.share) { derivedStateOf { (place?.share?.value ?: 0f) > 0f } }
-    val inColumn = hasTopics && place != null && (place.on || columnOut) && (ownViews[token] ?: topicView) == TopicView.Column
+    val view = ownViews[token] ?: topicView
+    val inColumn = hasTopics && place != null && (place.on || columnOut) && (view == TopicView.Column || (view == TopicView.List && place.on))
+    // Under this conversation in the list beside it, where there is one and it is not icons (then in the column).
+    // Not on the icons: where the column has no room beside them, the strip.
+    val inList = hasTopics && place != null && view == TopicView.List && !inColumn && !LocalListIsIcons.current
     val roomTopics = LocalRoomTopics.current
     LaunchedEffect(roomTopics, token, hasTopics, topicsKnown) { if (topicsKnown || hasTopics) roomTopics[token] = hasTopics }
 
@@ -541,6 +549,16 @@ fun RoomHostScreen(
     // Back ends the selection first (not while a forward or a delete runs with it).
     BackHandler(enabled = selection.active && !vm.forwarding && !vm.deleting) { selection.clear() }
 
+    val listTopics = LocalListTopics.current
+    val forList = if (!inList) null else ListTopics(
+        token, chips, shown.takeIf { !onDraft }, vm::select, { tab -> menuFor = tab }, if (canStartTopic) ({ startTopic() }) else null,
+    )
+    SideEffect {
+        if (forList != null) listTopics.value = forList
+        else if (listTopics.value?.token == token) listTopics.value = null
+    }
+    DisposableEffect(token) { onDispose { if (listTopics.value?.token == token) listTopics.value = null } }
+
     Row(Modifier.fillMaxSize()) {
     if (inColumn && place != null) {
         TopicColumn(
@@ -558,6 +576,7 @@ fun RoomHostScreen(
             onMenu = { tab -> menuFor = tab },
             onNew = if (canStartTopic) ({ startTopic() }) else null,
             onUnpin = { appearance.setTopicViewFor(token, TopicView.Bar) },
+            onToList = { appearance.setTopicViewFor(token, TopicView.List) },
             draft = draft?.let { DraftChipState(it.title, onDraft, sending = draftSending || draftBusy, failed = draftFailed) },
             onPickDraft = vm::showDraft,
             onDiscardDraft = (vm::discardDraft).takeIf { !draftSending && !draftBusy },
@@ -605,7 +624,7 @@ fun RoomHostScreen(
                 // not exist yet.
                 val subtitle = when {
                     draft != null && onDraft -> "New topic: ${draft.title}"
-                    stripTab != null && !inColumn && chips.any { it.tab == stripTab } -> ""
+                    stripTab != null && !inColumn && !inList && chips.any { it.tab == stripTab } -> ""
                     else -> tabName
                 }
                 val statusShown = direct != null && hasStatusLine(direct, shift)
@@ -854,7 +873,8 @@ fun RoomHostScreen(
                     onHide = { session.pin(appContext, token, PinRequest.Hide) { hide(pin.id) } },
                 )
             }
-            if (stripTab != null && !inColumn) {
+            // In the list a topic being started has no row: the strip shows it.
+            if (stripTab != null && !inColumn && (!inList || draft != null)) {
                 TopicStrip(
                     // A room that has no topics yet shows the one being started, and General, the way back to the chat.
                     chips = if (hasTopics) chips else chips.take(1),

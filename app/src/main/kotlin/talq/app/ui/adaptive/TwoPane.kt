@@ -94,6 +94,21 @@ const val TWO_PANE_MIN_HEIGHT_DP = 480
 val LocalTwoPane = compositionLocalOf { false }
 
 /** Which open conversations have topics, as their screens know it (token -> yes or no). */
+/**
+ * The open conversation's topics as its screen has them, for the conversation list to show under its row ([TopicView.List]);
+ * null while they are shown elsewhere.
+ */
+class ListTopics(
+    val token: String,
+    val chips: List<talq.app.ui.room.StripChip>,
+    val selected: talq.app.ui.room.RoomTab?,
+    val onPick: (talq.app.ui.room.RoomTab) -> Unit,
+    val onMenu: (talq.app.ui.room.RoomTab) -> Unit,
+    val onNew: (() -> Unit)?,
+)
+
+val LocalListTopics = staticCompositionLocalOf<androidx.compose.runtime.MutableState<ListTopics?>> { mutableStateOf(null) }
+
 val LocalRoomTopics = staticCompositionLocalOf<SnapshotStateMap<String, Boolean>> { mutableStateMapOf() }
 
 /**
@@ -172,6 +187,8 @@ fun TwoPane(
     store: AppearanceStore,
     openToken: String?,
     wantsColumn: Boolean,
+    /** The open conversation's topics go under it in the list: beside it only while the list is icons by choice. */
+    topicsInList: Boolean = false,
     searching: Boolean,
     noRows: Boolean,
     folders: Boolean,
@@ -257,6 +274,8 @@ fun TwoPane(
 
         val keep = searchingWhole || noRows || hingeStart != null
         val strip = folders && PaneWidths.stripFits(total.value)
+        // In the list beside a whole list; the column only beside the icons.
+        val wantsColumn = wantsColumn || (topicsInList && !keep && (byHand ?: (mode == ListMode.Icons)))
         val railWidth = if (strip) RailWidth + FolderStripWidth else RailWidth
         fun layoutWith(column: Boolean) =
             paneLayout(total.value, (listWidth + gap).value, mode, byHand, column, keep, railWidth.value)

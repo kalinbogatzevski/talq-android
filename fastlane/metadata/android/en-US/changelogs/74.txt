@@ -1,0 +1,4 @@
+Topics where you want them
+• Tablets: a new choice puts a conversation's topics under it, right in the conversation list, with their unread numbers
+• Tap to open one, touch and hold for its menu
+• Settings > Appearance > Topics, or the menu above the topics

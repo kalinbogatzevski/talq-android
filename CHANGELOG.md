@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.23.0
+
+- **Topics under their conversation, in the list** on a tablet: a third choice in Settings > Appearance > Topics, or in
+  the ⋮ menu above the topics. The open conversation's topics stand under it with their unread numbers; tap one to open
+  it, touch and hold for its menu. While the list is icons they stand beside it. The same choice as in TalQ for desktop,
+  and with "Keep my settings in sync" on it follows you.
+
 ## 0.22.0
 
 - **Your folders beside the icons** on a tablet, each with its own icon and unread number, your picture above them and

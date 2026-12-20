@@ -3,10 +3,14 @@ package talq.core.model
 // Where a conversation's topics are shown and how the conversation list makes room for them, the same rules as TalQ for
 // desktop's (core/TopicView.h, core/TopicTitle.h, core/TopicOrder.h). Pure; checked by :shared:topicCheck.
 
-/** A conversation's topics: in a column beside the messages (the default; where it fits), or in the bar above them. */
+/**
+ * A conversation's topics: in a column beside the messages (the default; where it fits), in the bar above them, or under
+ * the open conversation in the conversation list (as icons, the list has no room: then in the column).
+ */
 enum class TopicView(val id: String) {
     Column("column"),
     Bar("bar"),
+    List("list"),
     ;
 
     companion object {

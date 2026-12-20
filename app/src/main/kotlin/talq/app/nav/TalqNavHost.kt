@@ -226,9 +226,11 @@ fun TalqNavHost(container: AppContainer, session: TalkSession?) {
     val savedList by container.saved.collectAsStateWithLifecycle()
     val noRows = savedList?.rooms.isNullOrEmpty() && session?.rooms?.rooms?.collectAsStateWithLifecycle()?.value.isNullOrEmpty()
     val folderUi by container.folders.ui.collectAsStateWithLifecycle()
-    val wantsColumn = besideToken != null && (topicViews[besideToken] ?: topicView) == TopicView.Column &&
-        (roomTopics[besideToken] ?: (besideToken in withTopics))
-    CompositionLocalProvider(LocalRoomTopics provides roomTopics) {
+    val besideHasTopics = besideToken != null && (roomTopics[besideToken] ?: (besideToken in withTopics))
+    val besideView = besideToken?.let { topicViews[it] ?: topicView }
+    val wantsColumn = besideHasTopics && besideView == TopicView.Column
+    val listTopics = remember { mutableStateOf<talq.app.ui.adaptive.ListTopics?>(null) }
+    CompositionLocalProvider(LocalRoomTopics provides roomTopics, talq.app.ui.adaptive.LocalListTopics provides listTopics) {
     TwoPane(
         // Not while the login screen is the one in front (signed in, the stack is switched to the
         // list at once; without a fade, so the list opens straight into two panes).
@@ -236,6 +238,7 @@ fun TalqNavHost(container: AppContainer, session: TalkSession?) {
         store = container.appearance,
         openToken = besideToken,
         wantsColumn = wantsColumn,
+        topicsInList = besideHasTopics && besideView == TopicView.List,
         searching = listSearch.value.isNotEmpty(),
         noRows = noRows,
         folders = folderUi.grouped,

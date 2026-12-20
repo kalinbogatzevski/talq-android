@@ -1,5 +1,6 @@
 package talq.app.ui.chatlist
 
+import talq.app.ui.adaptive.LocalListTopics
 import talq.app.ui.adaptive.TWO_PANE_MIN_HEIGHT_DP
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material.icons.outlined.Archive
@@ -214,6 +215,7 @@ fun ChatListScreen(
 ) {
     // Icons and counters only. What has no room there (search, notices) waits for the whole list.
     val rail = pane?.rail == true
+    val listTopics = LocalListTopics.current
     val colors = TalqTheme.colors
     // The folders stand before the list: it shows the conversations of the one that is lit there, without headers.
     val inStrip = pane?.strip != null && (rail || pane.over)
@@ -783,6 +785,8 @@ fun ChatListScreen(
                     // the list on a wide window).
                     val roomItem: @Composable (Room) -> Unit = { room ->
                         val failed = unsent[room.token]
+                        val under = listTopics.value?.takeIf { it.token == room.token && room.token == selectedToken && !rail }
+                        Column {
                         RoomRow(
                             session, room, now,
                             hasTopics = room.token in withTopics || (!live && room.lastMessageTopicId != 0L),
@@ -811,6 +815,9 @@ fun ChatListScreen(
                             // All of it is the server's to do.
                             onLongClick = { if (live) roomMenu.menuFor = room.token else say(WAITING_FOR_SERVER) },
                         )
+                        // Picked in a list opened over the icons: it goes, as for a conversation.
+                        if (under != null) ListTopicRows(under, onPicked = { pane?.onClose?.invoke() })
+                        }
                     }
                     if (sections == null) {
                         items(shown, key = { it.token }) { room ->

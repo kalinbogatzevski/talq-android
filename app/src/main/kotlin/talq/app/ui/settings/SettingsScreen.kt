@@ -655,6 +655,7 @@ private fun AppearanceSection() {
             choices = listOf(
                 Choice(TopicView.Column, "Beside the messages", "A column with the last message and the unread number of each"),
                 Choice(TopicView.Bar, "Above the messages", "A bar with a button for the whole list"),
+                Choice(TopicView.List, "Under the conversation", "In the conversation list, under the open one; beside it while the list is icons"),
             ),
             onPick = appearance::setTopicView,
         )
