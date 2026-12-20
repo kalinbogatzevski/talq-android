@@ -153,7 +153,7 @@ class MessageActions(context: Context, private val container: AppContainer) {
             val line = when (state) {
                 is SessionState.SignedOut -> "Not sent"
                 is SessionState.Unreachable if state.error !is TalkError.Network -> "Not sent. Trying again soon."
-                else -> "Not sent. Waiting for network."
+                else -> "Not sent. Waiting for a connection."
             }
             TalqNotifications.replyLine(appContext, nid, ref, line)
             // Signed out: nothing of the account is unsent any more (or its storage could not be read: the next start tries).

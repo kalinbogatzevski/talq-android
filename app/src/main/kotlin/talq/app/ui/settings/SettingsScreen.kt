@@ -664,7 +664,7 @@ private fun AppearanceSection() {
             choices = listOf(
                 Choice(ListMode.WithTopics, "Icons beside topics", "Whole, and only icons and counters while a conversation's topics are open"),
                 Choice(ListMode.Full, "Always whole", "Names and last messages"),
-                Choice(ListMode.Icons, "Always icons", "Pictures and unread numbers; the button on top brings the whole list"),
+                Choice(ListMode.Icons, "Always icons", "Pictures and unread numbers; \"Chats\" on top opens the whole list"),
             ),
             onPick = appearance::setListMode,
         )

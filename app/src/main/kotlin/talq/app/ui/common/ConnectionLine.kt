@@ -1,5 +1,10 @@
 package talq.app.ui.common
 
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.expandVertically
@@ -65,8 +70,17 @@ fun connectionState(link: NetLink, failing: Boolean): ConnectionState? = when {
  */
 @Composable
 fun ConnectionLine(state: ConnectionState, modifier: Modifier = Modifier) {
-    StateLine(state.text, TalqTheme.colors.amber, spoken = true, modifier)
+    // A short break is "Connecting…"; one that lasts is said as what it is, so nobody looks for it in the phone.
+    var long by remember(state) { mutableStateOf(false) }
+    LaunchedEffect(state) {
+        delay(LONG_BREAK_MILLIS)
+        long = true
+    }
+    val text = if (long && state == ConnectionState.Connecting) "Can't reach the server. Trying again…" else state.text
+    StateLine(text, TalqTheme.colors.amber, spoken = true, modifier)
 }
+
+private const val LONG_BREAK_MILLIS = 10_000L
 
 /** What cannot be done, or is not known, before the server has answered says this. */
 const val WAITING_FOR_SERVER = "Waiting for the server"

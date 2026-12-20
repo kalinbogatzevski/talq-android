@@ -1,5 +1,6 @@
 package talq.app.ui.chat
 
+import talq.app.ui.adaptive.LocalListIsIcons
 import talq.core.model.copiedText
 import talq.core.model.canPin
 import talq.core.model.PinRequest
@@ -946,7 +947,7 @@ fun ChatPane(
 
     Column(Modifier.fillMaxSize().then(drop.modifier).then(pasteMenu)) {
         SavedLine(savedLine, messages = true)
-        if (connection != null && items.isNotEmpty() && !twoPane && !state.saved) ConnectionLine(connection)
+        if (connection != null && items.isNotEmpty() && (!twoPane || LocalListIsIcons.current) && !state.saved) ConnectionLine(connection)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             ChatBackground(Modifier.matchParentSize())
             val error = state.error ?: state.olderError

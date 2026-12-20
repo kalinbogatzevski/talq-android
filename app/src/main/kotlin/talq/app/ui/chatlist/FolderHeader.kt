@@ -1,16 +1,21 @@
 package talq.app.ui.chatlist
 
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -68,10 +73,18 @@ fun FolderHeader(
     closed: Boolean,
     onToggle: (() -> Unit)?,
     onLongPress: (() -> Unit)?,
-    /** In the strip of icons: its name small, with its number under it while it is closed. */
+    /** Among the icons, where the folders have no strip of their own: no words over the pictures. Open, a short line
+     *  says that another group begins; closed, this icon stands for its conversations, with their number. */
     rail: Boolean = false,
+    /** A message in it was not sent: said while it is closed and its rows cannot. */
+    failed: Boolean = false,
+    icon: ImageVector = Icons.Outlined.Folder,
 ) {
     val colors = TalqTheme.colors
+    if (rail) {
+        RailHeader(name, rollup, closed, onToggle, onLongPress, icon, failed)
+        return
+    }
     val showBadge = rollupShowsBadge(rollup)
     val fill: Color = colors.unreadFill(rollup.mention, rollup.directMention)
     // The closed chevron points along the reading direction.
@@ -105,27 +118,9 @@ fun FolderHeader(
                     )
                 },
             )
-            .padding(start = if (rail) 6.dp else 14.dp, end = if (rail) 6.dp else 16.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 14.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (rail) {
-            Column(
-                Modifier.fillMaxWidth().clearAndSetSemantics {
-                    contentDescription = listOf(name, unreadWords(rollup.unread, rollup.mention, rollup.directMention, muted = rollup.muted))
-                        .filter { it.isNotEmpty() }.joinToString(", ")
-                },
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(name, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                // Open, its chats show their own.
-                if (closed && showBadge) {
-                    Badge(countText(rollup.unread), muted = false, fill = fill)
-                } else if (closed && rollup.muted > 0) {
-                    Badge(countText(rollup.muted), muted = true)
-                }
-            }
-            return@Row
-        }
         Icon(
             Icons.Filled.KeyboardArrowDown,
             contentDescription = null,
@@ -144,6 +139,10 @@ fun FolderHeader(
             // Read as typed: a screen reader may spell out a word in capitals.
             modifier = Modifier.weight(1f).semantics { contentDescription = name },
         )
+        if (failed && closed) {
+            Spacer(Modifier.width(8.dp))
+            FailedMark(Color.Transparent, Modifier.semantics { contentDescription = "Not sent" })
+        }
         if (showBadge || rollup.muted > 0) {
             val words = unreadWords(rollup.unread, rollup.mention, rollup.directMention, muted = rollup.muted)
             Spacer(Modifier.width(2.dp))
@@ -165,5 +164,34 @@ fun FolderHeader(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RailHeader(name: String, rollup: FolderRollup, closed: Boolean, onToggle: (() -> Unit)?, onLongPress: (() -> Unit)?, icon: ImageVector, failed: Boolean) {
+    val colors = TalqTheme.colors
+    if (!closed) {
+        Box(Modifier.fillMaxWidth().height(17.dp).semantics { contentDescription = name; heading() }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(width = 24.dp, height = 1.dp).background(colors.divider))
+        }
+        return
+    }
+    Box(
+        Modifier.fillMaxWidth().height(56.dp)
+            .onSecondaryClick(onLongPress)
+            .combinedClickable(
+                role = Role.Button, onClickLabel = "Expand", onClick = onToggle ?: {},
+                onLongClickLabel = if (onLongPress != null) "Folder menu" else null, onLongClick = onLongPress,
+            )
+            .semantics {
+                contentDescription = listOf(name, if (failed) "Not sent" else "", unreadWords(rollup.unread, rollup.mention, rollup.directMention, muted = rollup.muted))
+                    .filter { it.isNotEmpty() }.joinToString(", ")
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(26.dp))
+        Box(Modifier.align(Alignment.TopStart).padding(top = 4.dp)) { GlyphBadge(rollup, MaterialTheme.colorScheme.background) }
+        if (failed) FailedMark(MaterialTheme.colorScheme.background, Modifier.align(Alignment.TopCenter).offset(x = (-17).dp, y = 4.dp))
     }
 }

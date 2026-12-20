@@ -1,5 +1,6 @@
 package talq.app.ui.topics
 
+import talq.app.ui.chatlist.searchFold
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -81,6 +82,7 @@ fun TopicsSheet(
     val context = LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
     val needle = query.trim()
+    val folded = remember(needle) { searchFold(needle) }
     // The order is taken when the sheet opens: rows must not jump while the list is being read.
     val ordered = remember(topics.map { it.id }) {
         topics.sortedWith(
@@ -90,8 +92,8 @@ fun TopicsSheet(
         ).map { it.id }
     }
     val byId = topics.associateBy { it.id }
-    val shownTopics = ordered.mapNotNull { byId[it] }.filter { needle.isEmpty() || it.title.contains(needle, ignoreCase = true) }
-    val showGeneral = needle.isEmpty() || MAIN_CHAT.contains(needle, ignoreCase = true)
+    val shownTopics = ordered.mapNotNull { byId[it] }.filter { needle.isEmpty() || searchFold(it.title).contains(folded) }
+    val showGeneral = needle.isEmpty() || searchFold(MAIN_CHAT).contains(folded)
     val now = System.currentTimeMillis()
 
     ZoomedModalBottomSheet(onDismissRequest = onDismiss) {

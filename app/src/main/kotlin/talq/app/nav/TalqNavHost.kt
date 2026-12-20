@@ -225,6 +225,7 @@ fun TalqNavHost(container: AppContainer, session: TalkSession?) {
     val withTopics = session?.roomsWithTopics?.collectAsStateWithLifecycle()?.value.orEmpty()
     val savedList by container.saved.collectAsStateWithLifecycle()
     val noRows = savedList?.rooms.isNullOrEmpty() && session?.rooms?.rooms?.collectAsStateWithLifecycle()?.value.isNullOrEmpty()
+    val folderUi by container.folders.ui.collectAsStateWithLifecycle()
     val wantsColumn = besideToken != null && (topicViews[besideToken] ?: topicView) == TopicView.Column &&
         (roomTopics[besideToken] ?: (besideToken in withTopics))
     CompositionLocalProvider(LocalRoomTopics provides roomTopics) {
@@ -237,6 +238,11 @@ fun TalqNavHost(container: AppContainer, session: TalkSession?) {
         wantsColumn = wantsColumn,
         searching = listSearch.value.isNotEmpty(),
         noRows = noRows,
+        folders = folderUi.grouped,
+        screen = current?.id,
+        request = tabRequest.value,
+        // What was searched there is done with: left in the field, it would keep the list whole.
+        onListClosed = { listSearch.value = "" },
         list = { pane ->
             if (session != null) {
                 ChatListScreen(

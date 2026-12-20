@@ -247,6 +247,8 @@ private fun act(context: Context, session: TalkSession, token: String, action: R
         withContext(Dispatchers.Main) {
             when {
                 failure != null -> sayAnywhere(app, refusalLine(action, failure))
+                // Its row is gone at once: say where it went.
+                action is RoomAction.Archive && action.on -> sayAnywhere(app, "Archived. Find it under Archived, at the end of the list.")
                 // Its notifications on the phone are dealt with too (the server takes them back as well): all of them, or
                 // what was marked. A message that came meanwhile is unread, and so is its notification.
                 action == RoomAction.Leave || (action == RoomAction.MarkRead && session.rooms.room(token)?.isFederated != false) ->

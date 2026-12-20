@@ -55,7 +55,7 @@ import talq.core.repo.listedRoom
 internal fun filterLabel(filter: RoomFilter): String = when (filter) {
     RoomFilter.All -> "All conversations"
     RoomFilter.Unread -> "Unread"
-    RoomFilter.Favorites -> "Favorites"
+    RoomFilter.Favorites -> "Favourites"
     RoomFilter.Direct -> "Direct messages"
     RoomFilter.Groups -> "Groups"
     RoomFilter.Archived -> "Archived"
@@ -65,7 +65,7 @@ internal fun filterLabel(filter: RoomFilter): String = when (filter) {
 internal fun emptyLine(filter: RoomFilter): String = when (filter) {
     RoomFilter.All -> "No conversations yet"
     RoomFilter.Unread -> "No unread conversations"
-    RoomFilter.Favorites -> "No favorites yet"
+    RoomFilter.Favorites -> "No favourites yet"
     RoomFilter.Direct -> "No direct messages"
     RoomFilter.Groups -> "No groups"
     RoomFilter.Archived -> "No archived conversations"

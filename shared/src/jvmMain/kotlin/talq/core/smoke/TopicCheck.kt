@@ -4,7 +4,9 @@ import kotlin.system.exitProcess
 import talq.core.model.ListMode
 import talq.core.model.PaneLayout
 import talq.core.model.heldOrder
+import talq.core.model.PaneWidths
 import talq.core.model.paneLayout
+import talq.core.folders.FolderIcon
 import talq.core.model.splitTopicTitle
 
 /** The topic views' rules (model/TopicLayout.kt), offline. */
@@ -46,6 +48,16 @@ object TopicCheck {
         same("icons", PaneLayout(true, false), at(777f, ListMode.Icons, null, false))
         same("icons, by hand", PaneLayout(false, false), at(777f, ListMode.Icons, false, true))
         same("searching", PaneLayout(false, false), at(777f, ListMode.Icons, null, true, keep = true))
+
+        val railWithFolders = PaneWidths.RAIL + PaneWidths.STRIP
+        same("folders and topics, upright tablet", true to PaneLayout(true, true),
+            PaneWidths.stripFits(777f) to paneLayout(777f, 360f, ListMode.WithTopics, null, true, railWidth = railWithFolders))
+        same("no room for the folders", false, PaneWidths.stripFits(700f))
+
+        same("folder icon", FolderIcon.Support, FolderIcon.guess("Customers"))
+        same("folder icon, Bulgarian", FolderIcon.Work, FolderIcon.guess("Офис Пловдив"))
+        same("folder icon, whole short word", FolderIcon.Folder, FolderIcon.guess("Italy"))
+        same("folder icon, short word", FolderIcon.Code, FolderIcon.guess("The IT"))
 
         same("held", listOf(1, 3, 4), heldOrder(listOf(1, 2, 3), listOf(4, 3, 1), true))
         same("not held", listOf(4, 3, 1), heldOrder(listOf(1, 2, 3), listOf(4, 3, 1), false))

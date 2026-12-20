@@ -1,5 +1,32 @@
 package talq.app.ui.chatlist
 
+import talq.app.ui.adaptive.TWO_PANE_MIN_HEIGHT_DP
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.mutableIntStateOf
+import talq.core.folders.folderOf
+import talq.core.folders.FolderIcon
+import talq.app.ui.adaptive.FolderStripWidth
+import talq.app.data.AppearanceStore.Companion.ALL_FOLDERS
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -146,6 +173,12 @@ import talq.core.repo.listedRoom
 /** How often the list is reloaded while it is on screen. */
 private const val REFRESH_MILLIS = 12_000L
 
+/** A search row at least this wide has room for the release's name beside the field. */
+private val NameOfReleaseMin = 480.dp
+
+/** In a narrower one the field needs all of it. */
+private val ReleaseMin = 320.dp
+
 /** On a phone the list has made way for the conversation that was tapped by then. */
 private const val LEAVING_MILLIS = 1_000L
 
@@ -181,6 +214,12 @@ fun ChatListScreen(
 ) {
     // Icons and counters only. What has no room there (search, notices) waits for the whole list.
     val rail = pane?.rail == true
+    val colors = TalqTheme.colors
+    // The folders stand before the list: it shows the conversations of the one that is lit there, without headers.
+    val inStrip = pane?.strip != null && (rail || pane.over)
+    // It is drawn for a moment longer, while it slides away.
+    val stripShare = pane?.strip
+    val stripDrawn by remember(stripShare) { derivedStateOf { (stripShare?.value ?: 0f) > 0f } }
     val container = LocalContext.current.appContainer
     val serverRooms by session.rooms.rooms.collectAsStateWithLifecycle()
     val load by session.rooms.state.collectAsStateWithLifecycle()
@@ -277,10 +316,10 @@ fun ChatListScreen(
     val searching = needle.isNotEmpty()
     val slide = rememberRowsSlide(sort, filter, searching)
     val foldedNames = remember(rooms) { rooms.associate { it.token to searchFold(it.displayName) } }
-    val shown = remember(sorted, foldedNames, needle) {
+    val found = remember(sorted, foldedNames, needle) {
         if (needle.isEmpty()) sorted else sorted.filter { foldedNames[it.token]?.contains(needle) == true }
     }
-    val shownArchived = remember(archived, foldedNames, needle) {
+    val foundArchived = remember(archived, foldedNames, needle) {
         if (needle.isEmpty()) archived else archived.filter { foldedNames[it.token]?.contains(needle) == true }
     }
     val focusManager = LocalFocusManager.current
@@ -299,6 +338,7 @@ fun ChatListScreen(
         if (chatFromSearch && !startingChat) query = ""
         chatFromSearch = false
         focusManager.clearFocus()
+        pane?.onClose?.invoke()
         onOpenRoom(newChatDone.token, null)
         newChatDone.notice?.let { sayAnywhere(context, it) }
     }
@@ -339,8 +379,25 @@ fun ChatListScreen(
     // the launcher number: what was muted adds nothing to its folder's coloured badge; it has a grey
     // one. A search shows every folder open; it and "Show" leave out the ones without a match.
     val filtering = searching || filter != RoomFilter.All
-    val sections = remember(shown, folderUi.state, folderUi.grouped, searching, filtering, mutedShown) {
-        if (folderUi.grouped) {
+    val withStrip = inStrip || stripDrawn
+    val stripSections = remember(withStrip, counted, live, folderUi.state, mutedShown) {
+        // Their numbers are of all conversations, whatever a search or "Show" leaves in the list.
+        if (!withStrip) emptyList() else buildRoomSections(
+            counted.filter { !it.isArchived }.let { all -> if (live) all else all.map { it.withoutUnread() } },
+            folderUi.state, countMuted = false,
+        ) { mutedShown[it.token] ?: 0 }
+    }
+    val storedFolder by container.appearance.shownFolder.collectAsStateWithLifecycle()
+    val litFolder = storedFolder.takeIf { id -> stripSections.any { it.section.stripId == id } } ?: ALL_FOLDERS
+    // "Archived" is of all folders, as its row under "All".
+    val everyFolder = searching || filter == RoomFilter.Archived
+    val shownFolder = if (inStrip && filter != RoomFilter.Archived) litFolder else ALL_FOLDERS
+    val shown = remember(found, shownFolder, searching, folderUi.state) {
+        if (shownFolder == ALL_FOLDERS || searching) found
+        else found.filter { folderOf(folderUi.state, it.token) == shownFolder }
+    }
+    val sections = remember(shown, folderUi.state, folderUi.grouped, searching, filtering, mutedShown, inStrip) {
+        if (folderUi.grouped && !inStrip) {
             buildRoomSections(shown, folderUi.state, countMuted = false, searching = searching, filterActive = filtering) {
                 mutedShown[it.token] ?: 0
             }
@@ -348,11 +405,14 @@ fun ChatListScreen(
             null
         }
     }
+    // In the strip they belong to "All".
+    val shownArchived = if (shownFolder == ALL_FOLDERS || searching) foundArchived else emptyList()
     // The one line in place of the rows: a search that found nothing, or nothing in what is shown.
     val nothing: String? = when {
         shown.isNotEmpty() || shownArchived.isNotEmpty() -> null
         searching -> "No conversations match \"${query.trim()}\""
-        filter != RoomFilter.All -> emptyLine(filter)
+        filter != RoomFilter.All -> emptyLine(filter) + if (shownFolder != ALL_FOLDERS && found.isNotEmpty()) " in this folder" else ""
+        shownFolder != ALL_FOLDERS -> "No conversations in this folder"
         else -> null
     }
     // The "Archived" header counts like a folder's.
@@ -458,6 +518,29 @@ fun ChatListScreen(
         // is not in the list ("Show" hides it, or it is archived): it would show nothing.
         if (!searching && listShows(session, filter, token)) folders.reveal(token)
     }
+    // In the strip its folder is lit, unless all are shown: once for a conversation that is opened, or that is open when
+    // the strip comes. What is picked there afterwards holds.
+    var litFor by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(session, selectedToken, inStrip, folderUi.attached, serverRooms.isEmpty()) {
+        val token = selectedToken
+        if (token == null) litFor = null
+        if (token == null || !inStrip || token == litFor || !folderUi.attached || session.rooms.room(token) == null) return@LaunchedEffect
+        litFor = token
+        val its = folderOf(folderUi.state, token)
+        if (litFolder == ALL_FOLDERS || litFolder == its) return@LaunchedEffect
+        container.appearance.setShownFolder(its)
+        listState.requestScrollToItem(0)
+    }
+    // "Chats" or the magnifier opened it: the second one is there to type.
+    var typeNext by remember { mutableStateOf(false) }
+    val searchFocus = remember { FocusRequester() }
+    LaunchedEffect(typeNext, rail) {
+        if (typeNext && !rail) {
+            typeNext = false
+            runCatching { searchFocus.requestFocus() }
+        }
+    }
+    val folderIcons by container.appearance.folderIcons.collectAsStateWithLifecycle()
     // Unsent text waiting in a conversation: its row says "Draft:" instead of the last message.
     // Not for the one open beside the list (its box is on screen): typing there changes nothing here.
     val drafts = LocalContext.current.appContainer.drafts
@@ -481,19 +564,83 @@ fun ChatListScreen(
         if (!statusUi.loaded || statusUi.predefined.isEmpty()) ownStatus.refresh()
         editingStatus = true
     })
+    val newConversation = {
+        newChat.reset()
+        chatFromSearch = false
+        startingChat = true
+    }
+    Row(Modifier.fillMaxSize()) {
+    if (stripShare != null && stripDrawn) {
+        Box(
+            Modifier.fillMaxHeight().clipToBounds().layout { measurable, constraints ->
+                val full = FolderStripWidth.roundToPx()
+                val placed = measurable.measure(constraints.copy(minWidth = full, maxWidth = full))
+                layout((full * stripShare.value).roundToInt(), placed.height) { placed.placeRelative(0, 0) }
+            },
+        ) {
+            FolderStrip(
+                session = session, status = statusUi, onSetStatus = setStatus,
+                folders = listOf(
+                    StripFolder(ALL_FOLDERS, "All", AllFoldersIcon, failed = false, rollup = stripSections.fold(FolderRollup()) { r, s -> addToRollup(r, s.rollup.unread, s.rollup.mention, s.rollup.directMention, s.rollup.muted) }),
+                ) + stripSections.map { rows ->
+                    when (val s = rows.section) {
+                        is FolderSection.InFolder -> StripFolder(s.folder.id, s.folder.name, (folderIcons[s.folder.id] ?: FolderIcon.guess(s.folder.name)).image(), rows.rollup, rows.members.any { it.token in unsent })
+                        FolderSection.Other -> StripFolder("", OTHER_SECTION_NAME, OtherFolderIcon, rows.rollup, rows.members.any { it.token in unsent })
+                    }
+                },
+                shown = if (everyFolder) ALL_FOLDERS else litFolder,
+                openIn = selectedToken?.let { folderOf(folderUi.state, it) },
+                onPick = { id ->
+                    // Its conversations open with their names; the same folder again puts them away.
+                    val again = pane.over && id == litFolder && !searching
+                    container.appearance.setShownFolder(id)
+                    query = ""
+                    listState.requestScrollToItem(0)
+                    if (again) pane.onClose() else pane.onOpen()
+                },
+                onMenu = { id -> if (live) overlays.menuFor = id else say(WAITING_FOR_SERVER) },
+                onOpenSettings = onOpenSettings,
+            )
+        }
+    }
     Scaffold(
+        modifier = Modifier.weight(1f),
         topBar = {
             if (rail) {
                 RailTop(
                     session = session,
                     status = statusUi,
                     onSetStatus = setStatus,
-                    onExpand = { pane?.onExpand?.invoke() },
+                    strip = inStrip,
+                    onOpen = { pane?.onOpen?.invoke() },
+                    onSearch = {
+                        typeNext = true
+                        pane?.onOpen?.invoke()
+                    },
                     filter = filter,
                     waiting = savedLine?.list ?: connection?.text ?: load.error?.takeIf { live }?.userMessage(),
+                    offline = connection == ConnectionState.Offline,
+                    silent = notifyShown,
                 )
             } else Column {
-                ProfileBar(
+                // A phone held sideways: one row for all of it, the conversations need the height.
+                val short = pane == null && LocalConfiguration.current.screenHeightDp < TWO_PANE_MIN_HEIGHT_DP
+                if (inStrip) {
+                    // Whose conversations these are. The user's own picture and the settings are on the strip.
+                    Row(
+                        Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                            .height(64.dp).padding(start = 18.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stripSections.firstOrNull { !everyFolder && it.section.stripId == litFolder }?.section?.let { if (it is FolderSection.InFolder) it.folder.name else OTHER_SECTION_NAME } ?: "All chats",
+                            style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(enabled = session.checked, onClick = newConversation) { Icon(Icons.Outlined.Edit, contentDescription = "New conversation", tint = colors.textSecondary) }
+                        IconButton(onClick = { pane?.onPin?.invoke() }) { Icon(Icons.Outlined.PushPin, contentDescription = "Keep the list open", tint = colors.textSecondary) }
+                    }
+                } else if (!short) ProfileBar(
                     session = session,
                     // Before the status is asked for: "…" where it will be, and nothing to tap.
                     status = if (statusUi.available) statusUi else OwnStatusUi(available = session.capabilities.userStatus),
@@ -502,25 +649,26 @@ fun ChatListScreen(
                     pane?.onShrink?.let { shrink ->
                         IconButton(onClick = shrink) { Icon(Icons.AutoMirrored.Outlined.MenuOpen, contentDescription = "Show icons only") }
                     }
-                    IconButton(
-                        enabled = session.checked,
-                        onClick = {
-                            newChat.reset()
-                            chatFromSearch = false
-                            startingChat = true
-                        },
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = "New conversation")
+                    // A pencil: the plus is for topics, which can stand right beside this.
+                    IconButton(enabled = session.checked, onClick = newConversation) {
+                        Icon(Icons.Outlined.Edit, contentDescription = "New conversation")
                     }
                     IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                        Icon(Icons.Outlined.Settings, contentDescription = "Settings")
+                    }
+                    if (pane?.over == true) {
+                        IconButton(onClick = pane.onPin) { Icon(Icons.Outlined.PushPin, contentDescription = "Keep the list open") }
                     }
                 }
                 // Always visible, as on desktop: one tap to type, and it shows that search exists.
                 // Beside it the Unread button (a shortcut to "Show" > "Unread"), then "Sort by" and "Show", under the
                 // gear; a changed order or view starts at the top, like a search.
-                Row(Modifier.padding(start = 16.dp, end = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ChatSearchField(query = query, onQueryChange = { query = it }, modifier = Modifier.weight(1f), placeholder = "Search…")
+                var rowWidth by remember { mutableIntStateOf(0) }
+                val across = with(LocalDensity.current) { rowWidth.toDp() }
+                val rowPlace = if (short) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).height(56.dp) else Modifier
+                Row(rowPlace.fillMaxWidth().onSizeChanged { rowWidth = it.width }.padding(start = if (short) 8.dp else 16.dp, end = 12.dp, bottom = if (short) 0.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (short) OwnPicture(session, statusUi, setStatus, MaterialTheme.colorScheme.background)
+                    ChatSearchField(query = query, onQueryChange = { query = it }, modifier = Modifier.weight(1f).focusRequester(searchFocus), placeholder = "Search chats")
                     UnreadButton(
                         on = filter == RoomFilter.Unread,
                         lit = anyUnread,
@@ -541,7 +689,11 @@ fun ChatListScreen(
                     )
                     // The release's codename, as the pill on desktop's home screen: here and not in the bar above,
                     // where the user's name and an organisation's logo leave a folded or small phone no room for it.
-                    ReleaseChip(onClick = onOpenAboutRelease)
+                    if (!inStrip && across >= ReleaseMin) ReleaseChip(onClick = onOpenAboutRelease, small = across < NameOfReleaseMin)
+                    if (short) {
+                        IconButton(enabled = session.checked, onClick = newConversation) { Icon(Icons.Outlined.Edit, contentDescription = "New conversation", tint = colors.textSecondary) }
+                        IconButton(onClick = onOpenSettings) { Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = colors.textSecondary) }
+                    }
                 }
                 // Also during a search, which looks inside what is shown.
                 if (filter != RoomFilter.All) FilterLine(filter, onShowAll = { show(RoomFilter.All) })
@@ -620,7 +772,11 @@ fun ChatListScreen(
                         // "x:" cannot meet a room token ([a-z0-9] only). At the top: the keyboard
                         // covers the middle of the list.
                         item(key = "x:nomatch") {
-                            if (!rail) NothingShown(nothing, onShowAll = if (filter == RoomFilter.All) null else ({ show(RoomFilter.All) }))
+                            if (!rail) NothingShown(nothing, onShowAll = if (filter == RoomFilter.All) null else ({
+                                // What "Show" looks for is in another folder: all of them, with it.
+                                if (shownFolder != ALL_FOLDERS && found.isNotEmpty() && !searching) container.appearance.setShownFolder(ALL_FOLDERS)
+                                else show(RoomFilter.All)
+                            }))
                         }
                     }
                     // Opening a conversation puts the keyboard away (it would cover the room beside
@@ -638,6 +794,7 @@ fun ChatListScreen(
                             notSent = failed?.let { drafts.preview(it.text) },
                             onClick = {
                                 focusManager.clearFocus()
+                                pane?.onClose?.invoke()
                                 if (!beside) leavingFor = room.token
                                 // A row that says "Not sent:" or "Draft:" opens where that text waits.
                                 onOpenRoom(
@@ -647,6 +804,7 @@ fun ChatListScreen(
                             },
                             onOpenTopic = { id ->
                                 focusManager.clearFocus()
+                                pane?.onClose?.invoke()
                                 if (!beside) leavingFor = room.token
                                 onOpenTopic(room.token, id)
                             },
@@ -675,6 +833,8 @@ fun ChatListScreen(
                                     is FolderSection.InFolder -> FolderHeader(
                                         rail = rail,
                                         name = section.folder.name,
+                                        icon = (folderIcons[section.folder.id] ?: FolderIcon.guess(section.folder.name)).image(),
+                                        failed = rows.closed && rows.members.any { it.token in unsent },
                                         rollup = rows.rollup,
                                         closed = rows.closed,
                                         onToggle = if (searching) null else ({
@@ -685,6 +845,8 @@ fun ChatListScreen(
                                     FolderSection.Other -> FolderHeader(
                                         rail = rail,
                                         name = OTHER_SECTION_NAME,
+                                        icon = OtherFolderIcon,
+                                        failed = rows.closed && rows.members.any { it.token in unsent },
                                         rollup = rows.rollup,
                                         closed = rows.closed,
                                         onToggle = if (searching) null else ({
@@ -707,6 +869,7 @@ fun ChatListScreen(
                             FolderHeader(
                                 rail = rail,
                                 name = "Archived",
+                                icon = Icons.Outlined.Archive,
                                 rollup = archivedRollup,
                                 closed = !showArchived,
                                 onToggle = { showArchived = !showArchived },
@@ -738,6 +901,7 @@ fun ChatListScreen(
                         items(messages.found?.hits.orEmpty(), key = { "m:" + it.key }) { hit ->
                             MessageHitRow(session, hit, messages.term) {
                                 focusManager.clearFocus()
+                                pane?.onClose?.invoke()
                                 onOpenMessage(hit)
                             }
                         }
@@ -746,6 +910,7 @@ fun ChatListScreen(
                 }
             }
         }
+    }
     }
 
     // What was open over the list when the app was ended is back with the server's list.
@@ -781,6 +946,9 @@ private class TopRow(var key: String? = null, var room: String? = null) {
         val Saver = listSaver<TopRow, String?>(save = { listOf(it.key, it.room) }, restore = { TopRow(it[0], it[1]) })
     }
 }
+
+/** A folder section in the strip ([StripFolder.id]). */
+private val FolderSection.stripId: String get() = if (this is FolderSection.InFolder) folder.id else ""
 
 /** A folder section's header key. "folder:" keys cannot meet a room token ([a-z0-9] only). */
 internal fun sectionKey(section: FolderSection): String = when (section) {
@@ -877,7 +1045,9 @@ private fun RoomRow(
     onOpenTopic: (topicId: Long) -> Unit,
     onLongClick: () -> Unit,
 ) {
-    val colors = TalqTheme.colors
+    val themed = TalqTheme.colors
+    // On the open one's ground the quietest inks would be hard to read.
+    val colors = remember(themed, selected) { if (selected) themed.copy(textMuted = themed.textSecondary, accentText = themed.accentSoftInk) else themed }
     val context = LocalContext.current
     val dark = !TalqTheme.colors.isLight
     val muted = room.notificationLevel == NotificationLevel.NEVER
@@ -896,7 +1066,7 @@ private fun RoomRow(
     }
     val preview = remember(room.lastMessage, colors, unreadTopic != null, draft, notSent) {
         when {
-            notSent != null -> labelled("Not sent:", colors.danger, notSent)
+            notSent != null -> labelled("Not sent:", if (selected && colors.isLight) colors.textPrimary else colors.danger, notSent)
             draft != null -> labelled("Draft:", colors.accentText, draft)
             else -> previewLine(session, room, colors, withTopic = unreadTopic == null)
         }
@@ -908,7 +1078,7 @@ private fun RoomRow(
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     val ground = when {
-        selected -> colors.bgSelected
+        selected -> colors.accentSoft
         hovered -> colors.bgHover
         else -> MaterialTheme.colorScheme.background
     }
@@ -920,6 +1090,13 @@ private fun RoomRow(
         modifier = Modifier
             .fillMaxWidth()
             .background(ground)
+            // The open one: a quiet ground and a short line at its start, as on desktop.
+            .drawBehind {
+                if (!selected) return@drawBehind
+                val w = 3.dp.toPx()
+                val h = 32.dp.toPx()
+                drawRoundRect(colors.accent, Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - w else 0f, (size.height - h) / 2), Size(w, h), CornerRadius(w / 2))
+            }
             // Not `selected`: TalkBack would read every other row as an unchecked toggle.
             .then(if (selected) Modifier.semantics { stateDescription = "Open" } else Modifier)
             .then(
@@ -978,7 +1155,8 @@ private fun RoomRow(
                     .clip(CircleShape).background(ground).padding(2.dp),
             ) {
                 Badge(
-                    if (count > 0) countText(count) else "@", muted = grey,
+                    // "@" too: a colour alone does not say it to everyone.
+                    (if (room.unreadMention && !grey) "@" else "") + if (count > 0) countText(count) else if (grey) "@" else "", muted = grey,
                     fill = colors.unreadFill(room.unreadMention, room.unreadMentionDirect),
                 )
             }

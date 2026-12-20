@@ -46,7 +46,8 @@ Some features show only where your server has them.
 - **Topics** as a line of tabs: "+", Main chat, then the topics, those with unread messages first when you
   open the chat; a "Next: topic" button when another one has something new; notification level, rename
   and mark as read per topic. A button opens the list of all of them, with search. On a tablet they stand in a
-  column beside the messages, and the conversation list shrinks to icons to make room (your choice in Settings).
+  column beside the messages, and the conversation list shrinks to icons to make room (your choice in Settings),
+  with your folders beside them: a tap opens a folder's conversations, the pin keeps the list open.
   An emoji at the start of a topic's name is its icon.
 - **Messages**: formatted text, replies, reactions, image previews, and a read mark on your own
   messages (delivered ○, read by everyone ◉); edit and delete; select several to copy, forward or

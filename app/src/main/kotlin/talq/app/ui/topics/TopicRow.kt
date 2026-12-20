@@ -1,5 +1,10 @@
 package talq.app.ui.topics
 
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -67,7 +72,7 @@ internal data class TopicMark(val text: String, val topic: Long?, val emoji: Boo
 
 /**
  * One row of a topic list: disc, title, preview, time and unread marks. Used by the topics sheet and the column ([compact]). A
- * muted topic is dimmed, its unread marks are grey (except a mention of the user by name). [onMenu]
+ * muted topic is quiet (its disc dimmed, its words in the softer inks), its unread marks are grey (except a mention of the user by name). [onMenu]
  * (touch and hold, a right-click): the topic's chip menu.
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -85,8 +90,12 @@ internal fun TopicRow(
     compact: Boolean = false,
     /** The tab on screen. */
     open: Boolean = false,
+    /** A text of it that was not sent, in place of the last message: it waits for the user. */
+    notSent: String? = null,
 ) {
-    val colors = TalqTheme.colors
+    val themed = TalqTheme.colors
+    // On the open one's ground the quietest inks would be hard to read.
+    val colors = remember(themed, open) { if (open) themed.copy(textMuted = themed.textSecondary, accentText = themed.accentSoftInk) else themed }
     val bold = unread.count > 0 || unread.dot
     val dim = if (muted) Modifier.alpha(0.6f) else Modifier
     Row(
@@ -110,14 +119,14 @@ internal fun TopicRow(
         }
         Spacer(Modifier.width(if (compact) 10.dp else 12.dp))
         Column(Modifier.weight(1f)) {
-            Row(dim, verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         // The icon is in the disc already.
                         text = if (mark.emoji) splitTopicTitle(title).name else title,
                         style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
-                        fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
-                        color = colors.textPrimary,
+                        fontWeight = if (muted) FontWeight.Normal else if (bold) FontWeight.Bold else FontWeight.Medium,
+                        color = if (muted) colors.textSecondary else colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
@@ -139,12 +148,15 @@ internal fun TopicRow(
             // As tall with a number as without.
             Row(Modifier.heightIn(min = 22.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = preview,
+                    text = if (notSent == null) AnnotatedString(preview) else buildAnnotatedString {
+                        withStyle(SpanStyle(color = if (open && colors.isLight) colors.textPrimary else colors.danger, fontWeight = FontWeight.Medium)) { append("Not sent: ") }
+                        append(notSent)
+                    },
                     style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
-                    color = colors.textSecondary,
+                    color = if (muted) colors.textMuted else colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = dim.weight(1f),
+                    modifier = Modifier.weight(1f),
                 )
                 // The conversation list's marks and colours (its row's `unreadFill`).
                 if (unread.mentioned || unread.count > 0) {

@@ -545,9 +545,14 @@ fun RoomHostScreen(
     if (inColumn && place != null) {
         TopicColumn(
             session = session,
+            chatName = roomName,
             chips = chips,
             topics = topicsById,
             generalLast = whole.messages.lastOrNull { it.topicId == 0L && !it.isUpdateSignal },
+            notSent = remember(whole.outbox) {
+                whole.outbox.filter { it.status == OutboxStatus.FAILED && (it.threadId != 0L || it.threadTitle.isEmpty()) }
+                    .associate { it.threadId to it.text.replace('\n', ' ').take(80) }
+            },
             selected = shown.takeIf { !onDraft },
             onPick = vm::select,
             onMenu = { tab -> menuFor = tab },

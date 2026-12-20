@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.22.0
+
+- **Your folders beside the icons** on a tablet, each with its own icon and unread number, your picture above them and
+  the settings below.
+- **Tap a folder to open its conversations.** Pick one, tap beside the list or go Back to close it. The pin keeps it open.
+- **Choose a folder's icon**: touch and hold the folder.
+- **Every list says what it is**: "Topics" with the name of their chat, or the name of the folder.
+- **A pencil starts a new conversation**, the plus a new topic.
+- **A message that was not sent** is marked on its folder and its topic too, and a mention has an "@" in its counter.
+- **Deleting a folder asks first.**
+- **More room** on phones: for the search, and for the conversations when the phone is held sideways.
+
 ## 0.21.0
 
 - **Topics beside the messages** on a tablet or an unfolded phone: a column with each topic's last message, time and

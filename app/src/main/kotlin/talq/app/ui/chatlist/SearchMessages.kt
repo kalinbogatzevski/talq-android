@@ -135,10 +135,10 @@ internal fun MessageSearchEnd(search: MessageSearch, more: Boolean) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         when {
             search.loading -> CircularProgressIndicator(Modifier.padding(8.dp).size(22.dp), strokeWidth = 2.dp)
-            search.error != null -> TextButton(onClick = search::retry) { Text("Couldn't search messages. Try again") }
+            search.error != null -> TextButton(onClick = search::retry) { Text("Couldn't search messages. Try again", color = TalqTheme.colors.accentText) }
             found == null -> Unit
             found.hits.isEmpty() && found.ended -> Text("No messages match", style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
-            more && !found.ended -> TextButton(onClick = search::more) { Text("More messages") }
+            more && !found.ended -> TextButton(onClick = search::more) { Text("More messages", color = TalqTheme.colors.accentText) }
         }
     }
 }

@@ -1,5 +1,17 @@
 package talq.app.ui.chatlist
 
+import talq.core.folders.FolderIcon
+import talq.app.ui.adaptive.LocalTwoPane
+import talq.app.appContainer
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -87,6 +99,8 @@ class FolderOverlays internal constructor(
     menuState: MutableState<String?>,
     newState: MutableState<String?>,
     renameState: MutableState<String?>,
+    iconState: MutableState<String?>,
+    deleteState: MutableState<String?>,
 ) {
     /** The chat whose "Move to folder" sheet is open (its token). */
     var moveFor: String? by moveState
@@ -99,6 +113,12 @@ class FolderOverlays internal constructor(
 
     /** The folder being renamed (its id). */
     var renameId: String? by renameState
+
+    /** The folder whose icon is being chosen (its id). */
+    var iconFor: String? by iconState
+
+    /** The folder that is to be deleted, once that is confirmed (its id). */
+    var deleteId: String? by deleteState
 }
 
 @Composable
@@ -107,7 +127,9 @@ fun rememberFolderOverlays(): FolderOverlays {
     val menuState = rememberSaveable { mutableStateOf<String?>(null) }
     val newState = rememberSaveable { mutableStateOf<String?>(null) }
     val renameState = rememberSaveable { mutableStateOf<String?>(null) }
-    return remember { FolderOverlays(moveState, menuState, newState, renameState) }
+    val iconState = rememberSaveable { mutableStateOf<String?>(null) }
+    val deleteState = rememberSaveable { mutableStateOf<String?>(null) }
+    return remember { FolderOverlays(moveState, menuState, newState, renameState, iconState, deleteState) }
 }
 
 /**
@@ -176,6 +198,11 @@ fun FolderOverlayHost(
                     overlays.menuFor = null
                     overlays.renameId = id
                 },
+                // Only the strip shows them (a wide window).
+                onIcon = if (LocalTwoPane.current) ({
+                    overlays.menuFor = null
+                    overlays.iconFor = id
+                }) else null,
                 onMoveUp = {
                     overlays.menuFor = null
                     textFor(folders.moveUp(id))?.let(say)
@@ -189,11 +216,50 @@ fun FolderOverlayHost(
                     textFor(folders.sortAZ())?.let(say)
                 },
                 onDelete = {
-                    // No confirmation, as on desktop: its chats go back to Other.
                     overlays.menuFor = null
-                    textFor(folders.delete(id))?.let(say)
+                    overlays.deleteId = id
                 },
                 onDismiss = { overlays.menuFor = null },
+            )
+        }
+    }
+
+    overlays.deleteId?.let { id ->
+        val folder = state.folders.getOrNull(folderIndexOf(state, id))
+        if (folder == null) {
+            LaunchedEffect(id) { overlays.deleteId = null }
+        } else {
+            // What is in it would have to be sorted again by hand, with sync on every device.
+            ZoomedAlertDialog(
+                onDismissRequest = { overlays.deleteId = null },
+                title = { Text("Delete \"${folder.name}\"?") },
+                text = { Text("Its conversations stay. They go to Other.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        overlays.deleteId = null
+                        textFor(folders.delete(id))?.let(say)
+                    }) { Text("Delete folder", color = TalqTheme.colors.danger) }
+                },
+                dismissButton = { TextButton(onClick = { overlays.deleteId = null }) { Text("Cancel", color = TalqTheme.colors.textSecondary) } },
+            )
+        }
+    }
+
+    overlays.iconFor?.let { id ->
+        val folder = state.folders.getOrNull(folderIndexOf(state, id))
+        if (folder == null) {
+            LaunchedEffect(id) { overlays.iconFor = null }
+        } else {
+            val appearance = LocalContext.current.appContainer.appearance
+            val chosen by appearance.folderIcons.collectAsStateWithLifecycle()
+            FolderIconSheet(
+                name = folder.name,
+                picked = chosen[id] ?: FolderIcon.guess(folder.name),
+                onPick = {
+                    overlays.iconFor = null
+                    appearance.setFolderIcon(id, it)
+                },
+                onDismiss = { overlays.iconFor = null },
             )
         }
     }
@@ -322,6 +388,7 @@ fun FolderMenuSheet(
     canMoveDown: Boolean,
     canSort: Boolean,
     onRename: () -> Unit,
+    onIcon: (() -> Unit)?,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onSort: () -> Unit,
@@ -330,20 +397,51 @@ fun FolderMenuSheet(
 ) {
     val colors = TalqTheme.colors
     ZoomedModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
             Text(
                 name,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium, color = colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp),
             )
             FolderActionRow("Rename…", Icons.Outlined.Edit, onClick = onRename)
+            if (onIcon != null) FolderActionRow("Icon…", Icons.Outlined.Category, onClick = onIcon)
             FolderActionRow("Move up", Icons.Outlined.ArrowUpward, enabled = canMoveUp, onClick = onMoveUp)
             FolderActionRow("Move down", Icons.Outlined.ArrowDownward, enabled = canMoveDown, onClick = onMoveDown)
             FolderActionRow("Sort folders A to Z", Icons.Outlined.SortByAlpha, enabled = canSort, onClick = onSort)
             HorizontalDivider(Modifier.padding(vertical = 6.dp), color = colors.divider)
-            FolderActionRow("Delete folder", Icons.Outlined.Delete, tint = colors.danger, onClick = onDelete)
+            FolderActionRow("Delete folder…", Icons.Outlined.Delete, tint = colors.danger, onClick = onDelete)
+        }
+    }
+}
+
+/** The icons a folder can have in the strip beside the conversations' pictures. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun FolderIconSheet(name: String, picked: FolderIcon, onPick: (FolderIcon) -> Unit, onDismiss: () -> Unit) {
+    val colors = TalqTheme.colors
+    ZoomedModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+            Text(
+                "Icon of $name", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 4.dp).padding(bottom = 12.dp),
+            )
+            FlowRow {
+                for (icon in FolderIcon.entries) {
+                    val on = icon == picked
+                    Column(
+                        Modifier.width(80.dp).clip(RoundedCornerShape(12.dp))
+                            .background(if (on) colors.accentSoft else Color.Transparent)
+                            .selectable(selected = on, role = Role.RadioButton) { onPick(icon) }
+                            .padding(vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(icon.image(), contentDescription = null, tint = if (on) colors.accentSoftInk else colors.textSecondary)
+                        Text(icon.label, style = MaterialTheme.typography.labelSmall, color = if (on) colors.accentSoftInk else colors.textSecondary, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
+            }
         }
     }
 }

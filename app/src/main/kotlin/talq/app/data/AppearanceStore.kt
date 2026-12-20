@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import talq.core.folders.FolderIcon
 import talq.core.model.ListMode
 import talq.core.model.TopicView
 
@@ -186,8 +187,41 @@ class AppearanceStore(context: Context) {
 
     // These store first, then show: settings sync reads what is stored from inside the collector.
     fun setListMode(mode: ListMode) {
-        prefs.edit().putString(KEY_LIST_MODE, mode.id).apply()
+        prefs.edit().putString(KEY_LIST_MODE, mode.id).remove(KEY_PINNED_FROM_TOPICS).apply()
         _listMode.value = mode
+    }
+
+    /** The pin: the list stays whole beside every conversation until it is made icons again. */
+    fun pinList() {
+        val followed = _listMode.value == ListMode.WithTopics
+        setListMode(ListMode.Full)
+        if (followed) prefs.edit().putBoolean(KEY_PINNED_FROM_TOPICS, true).apply()
+    }
+
+    /** The end of that: the list goes on as before the pin. */
+    fun unpinList() = setListMode(if (prefs.getBoolean(KEY_PINNED_FROM_TOPICS, false)) ListMode.WithTopics else ListMode.Icons)
+
+    private val _shownFolder = MutableStateFlow(prefs.getString(KEY_SHOWN_FOLDER, null) ?: ALL_FOLDERS)
+
+    /** Whose conversations stand beside the folders' strip: a folder's id, empty for "Other", or [ALL_FOLDERS]. */
+    val shownFolder: StateFlow<String> = _shownFolder.asStateFlow()
+
+    fun setShownFolder(id: String) {
+        prefs.edit().putString(KEY_SHOWN_FOLDER, id).apply()
+        _shownFolder.value = id
+    }
+
+    private val _folderIcons = MutableStateFlow(
+        prefs.all.entries.filter { it.key.startsWith(KEY_FOLDER_ICON) }
+            .mapNotNull { e -> FolderIcon.fromId(e.value as? String)?.let { e.key.removePrefix(KEY_FOLDER_ICON) to it } }.toMap(),
+    )
+
+    /** Folder id -> the icon chosen for it; without one it is guessed from the name. On this device only. */
+    val folderIcons: StateFlow<Map<String, FolderIcon>> = _folderIcons.asStateFlow()
+
+    fun setFolderIcon(id: String, icon: FolderIcon) {
+        prefs.edit().putString(KEY_FOLDER_ICON + id, icon.id).apply()
+        _folderIcons.value += id to icon
     }
 
     private val _topicView = MutableStateFlow(storedTopicView ?: TopicView.Column)
@@ -215,15 +249,20 @@ class AppearanceStore(context: Context) {
         _topicViews.value = if (own) _topicViews.value + (token to view) else _topicViews.value - token
     }
 
-    private companion object {
-        const val KEY_LIST_MODE = "list_mode"
-        const val KEY_TOPIC_VIEW = "topic_view"
-        const val KEY_TOPIC_VIEW_FOR = "topic_view_for_"
-        const val KEY_THEME = "theme"
-        const val KEY_INTERFACE_SCALE = "interface_scale"
-        const val KEY_CHAT_PATTERN = "chat_pattern"
-        const val KEY_SHOW_FOLDERS = "show_folders"
-        const val KEY_LIST_WIDTH = "list_pane_width_dp"
-        const val DEFAULT_LIST_WIDTH_DP = 360f
+    companion object {
+        /** No folder's id: those are letters and digits. */
+        const val ALL_FOLDERS = "*"
+        private const val KEY_PINNED_FROM_TOPICS = "list_pinned_from_topics"
+        private const val KEY_SHOWN_FOLDER = "shown_folder"
+        private const val KEY_FOLDER_ICON = "folder_icon_"
+        private const val KEY_LIST_MODE = "list_mode"
+        private const val KEY_TOPIC_VIEW = "topic_view"
+        private const val KEY_TOPIC_VIEW_FOR = "topic_view_for_"
+        private const val KEY_THEME = "theme"
+        private const val KEY_INTERFACE_SCALE = "interface_scale"
+        private const val KEY_CHAT_PATTERN = "chat_pattern"
+        private const val KEY_SHOW_FOLDERS = "show_folders"
+        private const val KEY_LIST_WIDTH = "list_pane_width_dp"
+        private const val DEFAULT_LIST_WIDTH_DP = 360f
     }
 }

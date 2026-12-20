@@ -1,5 +1,6 @@
 package talq.app.ui.about
 
+import androidx.compose.foundation.layout.defaultMinSize
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -420,14 +421,15 @@ private fun Snowfall(time: MutableFloatState, modifier: Modifier = Modifier) {
  * the star shows, so the header keeps room for the name.
  */
 @Composable
-fun ReleaseChip(onClick: () -> Unit) {
+fun ReleaseChip(onClick: () -> Unit, /** Only its star, where the name would leave the search no room. */ small: Boolean = false) {
     val amber = TalqTheme.colors.amber
-    val label = "\u2726 ${BuildConfig.CODENAME.uppercase()}"
+    val label = if (small) "\u2726" else "\u2726 ${BuildConfig.CODENAME.uppercase()}"
     Box(
         Modifier
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
             .clickable(role = Role.Button, onClick = onClick)
+            .defaultMinSize(minWidth = 48.dp)
             .semantics { contentDescription = "About this release, codename ${BuildConfig.CODENAME}" }
             .padding(horizontal = 4.dp),
         contentAlignment = Alignment.Center,

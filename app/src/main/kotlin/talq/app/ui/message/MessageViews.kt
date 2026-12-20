@@ -639,7 +639,7 @@ fun PendingRow(
 
 /** One line about a text that is not sent: whether it goes by itself, or why it does not. */
 internal fun notSentLine(outbox: OutboxMessage): String = when {
-    outbox.waiting && outbox.error is TalkError.Network -> "Not sent. Waiting for network."
+    outbox.waiting && outbox.error is TalkError.Network -> "Not sent. Waiting for a connection."
     outbox.waiting -> "Not sent. Trying again soon."
     outbox.stop == OutboxStop.UNCLEAR -> "Not sure it was sent. Retry sends it again."
     outbox.stop == OutboxStop.SPENT -> "Not sent after several tries."

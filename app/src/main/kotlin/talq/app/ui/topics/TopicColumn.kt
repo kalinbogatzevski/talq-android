@@ -1,5 +1,8 @@
 package talq.app.ui.topics
 
+import talq.app.ui.chatlist.searchFold
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -31,7 +34,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -74,15 +79,19 @@ import talq.core.repo.TalkSession
  * keep their places while a finger is on them. On a ground of its own, so the two lists are easy to tell apart.
  *
  * @param chips every tab the strip would show, [topics] the same topics' last messages
+ * @param chatName whose topics these are: under the title, so the column is not taken for a list of conversations
  * @param onUnpin this conversation's topics go to the bar above the messages
  * @param onNew "+"; null hides it (the user may not start a topic here)
  */
 @Composable
 fun TopicColumn(
     session: TalkSession,
+    chatName: String,
     chips: List<StripChip>,
     topics: Map<Long, TalkThreadInfo>,
     generalLast: ChatMessage?,
+    /** Topic id (0 = the main chat) to its text that was not sent, if one waits. */
+    notSent: Map<Long, String>,
     selected: RoomTab?,
     onPick: (RoomTab) -> Unit,
     onMenu: (RoomTab) -> Unit,
@@ -97,6 +106,13 @@ fun TopicColumn(
     val context = LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
     val needle = query.trim()
+    val folded = remember(needle) { searchFold(needle) }
+    val focus = LocalFocusManager.current
+    // Back empties the field first, as in the conversations' search.
+    BackHandler(enabled = query.isNotEmpty()) {
+        query = ""
+        focus.clearFocus()
+    }
     val list = rememberLazyListState()
     var touched by remember { mutableStateOf(false) }
     val wanted = remember(chips, topics) {
@@ -116,7 +132,7 @@ fun TopicColumn(
         last.addAll(order)
     }
     val byTab = chips.associateBy { it.tab }
-    val shown = order.mapNotNull { byTab[it] }.filter { needle.isEmpty() || it.title.contains(needle, ignoreCase = true) }
+    val shown = order.mapNotNull { byTab[it] }.filter { needle.isEmpty() || searchFold(it.title).contains(folded) }
     val general = byTab[RoomTab.General]
     // What is open is in view, however it was opened (a notification, the "Next" button, "+").
     val openAt = when {
@@ -143,10 +159,19 @@ fun TopicColumn(
                 .height(64.dp).padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Topics", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, maxLines = 1, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text("Topics", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, maxLines = 1)
+                if (chatName.isNotEmpty()) {
+                    Text(chatName, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
             if (onNew != null) IconButton(onClick = onNew) { Icon(Icons.Filled.Add, contentDescription = "New topic", tint = colors.textSecondary) }
-            IconButton(onClick = onUnpin) {
-                Icon(Icons.Filled.PushPin, contentDescription = "Show the topics above the messages", tint = colors.accentText, modifier = Modifier.size(20.dp))
+            Box {
+                var more by remember { mutableStateOf(false) }
+                IconButton(onClick = { more = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More", tint = colors.textSecondary) }
+                DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                    DropdownMenuItem(text = { Text("Show as tabs above the messages") }, onClick = { more = false; onUnpin() })
+                }
             }
         }
         ChatSearchField(
@@ -168,7 +193,7 @@ fun TopicColumn(
             state = list,
             contentPadding = PaddingValues(bottom = 16.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()),
         ) {
-            if (general != null && (needle.isEmpty() || MAIN_CHAT.contains(needle, ignoreCase = true))) {
+            if (general != null && (needle.isEmpty() || searchFold(MAIN_CHAT).contains(folded))) {
                 item(key = "general") {
                     TopicRow(
                         mark = TopicMark.Main,
@@ -181,6 +206,7 @@ fun TopicColumn(
                         onClick = { onPick(RoomTab.General) },
                         onMenu = { onMenu(RoomTab.General) },
                         open = selected == RoomTab.General,
+                        notSent = notSent[0L],
                     )
                 }
             }
@@ -200,6 +226,7 @@ fun TopicColumn(
                     onClick = { onPick(chip.tab) },
                     onMenu = { onMenu(chip.tab) },
                     open = selected == chip.tab,
+                    notSent = notSent[chip.tab.id],
                 )
             }
             if (needle.isNotEmpty() && shown.isEmpty()) {

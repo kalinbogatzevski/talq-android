@@ -1,9 +1,11 @@
 package talq.app.ui.adaptive
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -12,6 +14,7 @@ import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -44,12 +47,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -98,13 +105,32 @@ class TopicColumnPlace(val fits: Boolean, val on: Boolean, val width: Dp, val sh
 
 val LocalTopicColumn = compositionLocalOf<TopicColumnPlace?> { null }
 
-/** The conversation list as it is to be drawn: [rail] = icons and counters only. [onShrink] null: no button for it. */
-class ListPane(val rail: Boolean, val onExpand: () -> Unit, val onShrink: (() -> Unit)?)
+/** The list beside the conversation is icons just now: what it would say in words has to be said beside it. */
+val LocalListIsIcons = compositionLocalOf { false }
+
+/**
+ * The conversation list as it is to be drawn. [rail]: icons and counters only. [strip]: how much of the folders' strip
+ * before it is out, 0 to 1 (null: it has none). [over]: whole for the moment, over what stands beside the icons, until
+ * [onClose] or, to stay, [onPin]. [onShrink]: makes it icons; null without a button for it.
+ */
+class ListPane(
+    val rail: Boolean,
+    val strip: State<Float>?,
+    val over: Boolean,
+    val onOpen: () -> Unit,
+    val onClose: () -> Unit,
+    val onPin: () -> Unit,
+    val onShrink: (() -> Unit)?,
+)
 
 /** The two lists slide past each other in this time (at once where the phone has animations off). */
 const val PANE_MILLIS = 260
 
 private val RailWidth = PaneWidths.RAIL.dp
+val FolderStripWidth = PaneWidths.STRIP.dp
+
+/** What of the conversation stays in sight beside a list that lies over it: a place to tap it away. */
+private val BesideOpenList = 56.dp
 
 /** A list at least this wide has a button that makes it icons. */
 private val ShrinkButtonMin = 340.dp
@@ -132,8 +158,11 @@ private val Step = 40.dp
  * the divider sits on the hinge instead and does not move.
  *
  * The list can be a strip of icons and counters ([ListMode], [paneLayout]): by default while the topics of the open
- * conversation ([openToken]) stand beside its messages ([wantsColumn]). What the user does with the list by hand holds
- * until another conversation is opened. [searching]: a search is typed in the list, which stays whole then, and also
+ * conversation ([openToken]) stand beside its messages ([wantsColumn]). Made icons by hand, it is so until another
+ * conversation is opened; pinned, it is whole beside every one ([AppearanceStore.pinList]). From the icons it opens over
+ * the panes beside them, which keep their places; [onListClosed] tells when that ends. With [folders] their strip stands
+ * before the icons, where there is room. [screen] (what is on top in [detail]) and [request] (it is to show something in
+ * the open conversation): a new one of either closes the opened list, which would lie over it. [searching]: a search is typed in the list, which stays whole then, and also
  * once the search is emptied, so its field does not go away under the fingers. [noRows]: the list has only a line to
  * say, which needs the room.
  */
@@ -145,6 +174,10 @@ fun TwoPane(
     wantsColumn: Boolean,
     searching: Boolean,
     noRows: Boolean,
+    folders: Boolean,
+    screen: String?,
+    request: Any?,
+    onListClosed: () -> Unit,
     list: @Composable (ListPane) -> Unit,
     detail: @Composable () -> Unit,
 ) {
@@ -169,7 +202,23 @@ fun TwoPane(
         if (handed?.drop(1) != here) handed = null
         if (searchedIn != here) searchedIn = null
     }
-    SideEffect { if (searching && searchedIn != here) searchedIn = here }
+    // The conversation it was opened over the icons for: another one, however it was opened, has it closed again.
+    var openedFor by rememberSaveable { mutableStateOf<String?>(null) }
+    val opened = openedFor == here
+    val listClosed by rememberUpdatedState(onListClosed)
+    fun close() {
+        if (openedFor == null) return
+        openedFor = null
+        listClosed()
+    }
+    // The screen it was opened beside, saved like it: right after a turn of the device [screen] is not known yet.
+    var openedBeside by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(here, screen) {
+        if (openedFor != null && (openedFor != here || (screen != null && openedBeside != null && screen != openedBeside))) close()
+    }
+    LaunchedEffect(request) { if (request != null) close() }
+    val searchingWhole = searching && openedFor == null
+    SideEffect { if (searchingWhole && searchedIn != here) searchedIn = here }
     val byHand = handed?.takeIf { it.drop(1) == here }?.startsWith("1") ?: if (searchedIn == here) false else null
     fun byHand(icons: Boolean) {
         handed = (if (icons) "1" else "0") + here
@@ -206,37 +255,36 @@ fun TwoPane(
         val currentLower by rememberUpdatedState(lower)
         val currentUpper by rememberUpdatedState(upper)
 
-        val keep = searching || noRows || hingeStart != null
-        fun layoutWith(column: Boolean) = paneLayout(total.value, (listWidth + gap).value, mode, byHand, column, keep)
+        val keep = searchingWhole || noRows || hingeStart != null
+        val strip = folders && PaneWidths.stripFits(total.value)
+        val railWidth = if (strip) RailWidth + FolderStripWidth else RailWidth
+        fun layoutWith(column: Boolean) =
+            paneLayout(total.value, (listWidth + gap).value, mode, byHand, column, keep, railWidth.value)
         val panes = if (wide) layoutWith(wantsColumn) else PaneLayout(rail = false, column = false)
         val railed by animateFloatAsState(if (panes.rail) 1f else 0f, tween(PANE_MILLIS), label = "list")
+        val stripShare = animateFloatAsState(if (panes.rail && strip) 1f else 0f, tween(PANE_MILLIS), label = "folders")
+        val over = wide && panes.rail && opened
+        val overShare by animateFloatAsState(if (over) 1f else 0f, tween(PANE_MILLIS), label = "over")
+        // No icons any more (pinned, another width): it is whole by itself now, with what is searched in it.
+        LaunchedEffect(wide, panes.rail) { if (!wide || !panes.rail) openedFor = null }
+        fun shrink() {
+            if (mode == ListMode.Full) store.unpinList()
+            byHand(icons = true)
+        }
         val columnShare = animateFloatAsState(if (panes.column) 1f else 0f, tween(PANE_MILLIS), label = "topics")
         val place = if (!wide) null else TopicColumnPlace(
             fits = layoutWith(true).column,
             on = panes.column,
-            width = PaneWidths.column(total.value, if (panes.rail) RailWidth.value else (listWidth + gap).value).dp,
+            width = PaneWidths.column(total.value, if (panes.rail) railWidth.value else (listWidth + gap).value).dp,
             share = columnShare,
         )
 
-        CompositionLocalProvider(LocalTwoPane provides wide, LocalTopicColumn provides place) {
+        CompositionLocalProvider(LocalTwoPane provides wide, LocalTopicColumn provides place, LocalListIsIcons provides panes.rail) {
+            // The list is drawn after the conversation, over the place kept for it here: opened from the icons it covers more.
+            val listPlace = lerp(listWidth, railWidth, railed)
             Row(Modifier.fillMaxSize()) {
                 if (wide) {
-                    Box(
-                        Modifier
-                            .width(lerp(listWidth, RailWidth, railed))
-                            .fillMaxHeight()
-                            .clipToBounds()
-                            // The system bars at the far edge belong to the other pane.
-                            .consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.End)),
-                    ) {
-                        list(
-                            ListPane(
-                                rail = panes.rail,
-                                onExpand = { byHand(icons = false) },
-                                onShrink = if (!keep && !panes.rail && (listWidth >= ShrinkButtonMin || byHand == false)) ({ byHand(icons = true) }) else null,
-                            ),
-                        )
-                    }
+                    Spacer(Modifier.width(listPlace))
                     PaneDivider(
                         width = lerp(gap, 1.dp, railed),
                         canDrag = canDrag && !panes.rail,
@@ -261,7 +309,7 @@ fun TwoPane(
                             if (to != null && to < currentLower - DragToRail && !keep) {
                                 // The width from before is what the list comes back to.
                                 preferred = store.listPaneWidthDp.dp
-                                byHand(icons = true)
+                                shrink()
                             } else {
                                 store.setListPaneWidthDp(preferred.value)
                             }
@@ -278,6 +326,48 @@ fun TwoPane(
                             else Modifier,
                         ),
                 ) { detail() }
+            }
+            if (wide) {
+                // What stands beside it waits: dimmed, so it is plain that a tap there only closes the list.
+                if (overShare > 0f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = overShare }.background(Color.Black.copy(alpha = 0.32f)))
+                if (over) {
+                    Box(
+                        Modifier.fillMaxSize().semantics { contentDescription = "Close the list" }
+                            .clickable(interactionSource = null, indication = null, role = Role.Button) { close() },
+                    )
+                    BackHandler { close() }
+                }
+                val column = place?.width?.takeIf { panes.column } ?: 0.dp
+                // Over the topics it covers exactly them, and the line before them.
+                val openWidth = min(max(listWidth + (if (strip) FolderStripWidth else 0.dp), railWidth + 1.dp + column), total - BesideOpenList)
+                Box(
+                    Modifier
+                        .width(lerp(listPlace, openWidth, overShare))
+                        .fillMaxHeight()
+                        .then(if (overShare > 0f) Modifier.shadow(8.dp) else Modifier)
+                        .clipToBounds()
+                        .background(MaterialTheme.colorScheme.background)
+                        // The system bars at the far edge belong to the other pane.
+                        .consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.End)),
+                ) {
+                    list(
+                        ListPane(
+                            rail = panes.rail && !over,
+                            strip = stripShare.takeIf { strip },
+                            over = over,
+                            onOpen = {
+                                openedFor = here
+                                openedBeside = screen
+                            },
+                            onClose = ::close,
+                            onPin = {
+                                handed = null
+                                store.pinList()
+                            },
+                            onShrink = if (!keep && !panes.rail && (listWidth >= ShrinkButtonMin || mode == ListMode.Full)) ::shrink else null,
+                        ),
+                    )
+                }
             }
         }
     }

@@ -29,11 +29,17 @@ enum class ListMode(val id: String) {
 /** Widths in dp. */
 object PaneWidths {
     const val RAIL = 84f
+
+    /** The folders, before the icons. */
+    const val STRIP = 76f
     const val COLUMN_MIN = 220f
     const val COLUMN = 290f
 
     /** The messages never get less than this because of the column. */
     const val CHAT_MIN = 340f
+
+    /** Room for the folders, the icons, the topics and the messages side by side; else the folders are lines between the icons. */
+    fun stripFits(total: Float): Boolean = columnFits(total, RAIL + STRIP)
 
     fun columnFits(total: Float, list: Float): Boolean = total - list - COLUMN_MIN >= CHAT_MIN
 
@@ -55,8 +61,10 @@ fun paneLayout(
     byHand: Boolean?,
     wantsColumn: Boolean,
     keepList: Boolean = false,
+    /** The icons, with the folders before them where they stand there. */
+    railWidth: Float = PaneWidths.RAIL,
 ): PaneLayout {
-    fun fits(rail: Boolean) = PaneWidths.columnFits(total, if (rail) PaneWidths.RAIL else fullList)
+    fun fits(rail: Boolean) = PaneWidths.columnFits(total, if (rail) railWidth else fullList)
     if (keepList) return PaneLayout(rail = false, column = wantsColumn && fits(false))
     if (mode == ListMode.WithTopics && byHand == null) {
         val column = wantsColumn && fits(true)
