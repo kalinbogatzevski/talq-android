@@ -15,11 +15,15 @@ import talq.app.data.ThemeChoice
 import talq.app.sound.Sound
 import talq.app.sound.SoundStore
 import talq.app.sound.SyncedSound
+import talq.core.model.ListMode
 import talq.core.model.RoomFilter
 import talq.core.model.RoomSort
+import talq.core.model.TopicView
 import talq.core.settingssync.ANDROID_OWNED_KEYS
 import talq.core.settingssync.SETTING_CALL_BACKGROUND
 import talq.core.settingssync.SETTING_CHAT_BACKGROUND
+import talq.core.settingssync.SETTING_CHAT_LIST
+import talq.core.settingssync.SETTING_TOPIC_VIEW
 import talq.core.settingssync.SETTING_LIST_FILTER
 import talq.core.settingssync.SETTING_LIST_SORT
 import talq.core.settingssync.SETTING_MESSAGE_SOUND
@@ -64,6 +68,8 @@ class SettingsNative(
         if (sounds.messageStored) out[SETTING_MESSAGE_SOUND] = SettingValue.Token(messageWire(sounds.message.value))
         if (sounds.ringStored) out[SETTING_RINGTONE] = SettingValue.Token(ringWire(sounds.ring.value))
         callBackgrounds.storedChoice?.let { out[SETTING_CALL_BACKGROUND] = SettingValue.Token(backgroundWire(it)) }
+        appearance.storedListMode?.let { out[SETTING_CHAT_LIST] = SettingValue.Token(it.id) }
+        appearance.storedTopicView?.let { out[SETTING_TOPIC_VIEW] = SettingValue.Token(it.id) }
         return out
     }
 
@@ -91,6 +97,8 @@ class SettingsNative(
             SETTING_RINGTONE -> ringFromWire(id)?.let { soundApplied(sounds.storeRing(it)) } ?: NativeApply.NotNow
             // No hold during a call: the call already changes its background live when it is picked.
             SETTING_CALL_BACKGROUND -> stored(backgroundFromWire(id)?.let { callBackgrounds.storeSynced(it.first, it.second) } ?: false)
+            SETTING_CHAT_LIST -> stored(ListMode.fromId(id)?.let { appearance.setListMode(it); true } ?: false)
+            SETTING_TOPIC_VIEW -> stored(TopicView.fromId(id)?.let { appearance.setTopicView(it); true } ?: false)
             else -> NativeApply.NotNow
         }
     }
@@ -138,6 +146,8 @@ class SettingsNative(
         scope.launch { sounds.message.drop(1).collect { changed(SETTING_MESSAGE_SOUND) } }
         scope.launch { sounds.ring.drop(1).collect { changed(SETTING_RINGTONE) } }
         scope.launch { callBackgrounds.choice.drop(1).collect { changed(SETTING_CALL_BACKGROUND) } }
+        scope.launch { appearance.listMode.drop(1).collect { changed(SETTING_CHAT_LIST) } }
+        scope.launch { appearance.topicView.drop(1).collect { changed(SETTING_TOPIC_VIEW) } }
     }
 }
 

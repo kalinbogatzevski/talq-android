@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import talq.core.model.ListMode
+import talq.core.model.TopicView
 
 /** The themes, as on desktop TalQ, plus following the phone's own light/dark setting. */
 enum class ThemeChoice(val id: String, val label: String, val description: String) {
@@ -173,7 +175,50 @@ class AppearanceStore(context: Context) {
     /** Back to 100 % (Ctrl+0). */
     fun zoomReset() = setInterfaceScale(InterfaceScale.DEFAULT)
 
+    /** As stored, or null while never picked (settings sync sends no default). */
+    val storedListMode: ListMode? get() = ListMode.fromId(prefs.getString(KEY_LIST_MODE, null))
+    val storedTopicView: TopicView? get() = TopicView.fromId(prefs.getString(KEY_TOPIC_VIEW, null))
+
+    private val _listMode = MutableStateFlow(storedListMode ?: ListMode.WithTopics)
+
+    /** The conversation list beside an open conversation: whole, or icons and counters (tablets, wide windows). */
+    val listMode: StateFlow<ListMode> = _listMode.asStateFlow()
+
+    // These store first, then show: settings sync reads what is stored from inside the collector.
+    fun setListMode(mode: ListMode) {
+        prefs.edit().putString(KEY_LIST_MODE, mode.id).apply()
+        _listMode.value = mode
+    }
+
+    private val _topicView = MutableStateFlow(storedTopicView ?: TopicView.Column)
+
+    /** Where topics are shown, for every conversation without a choice of its own ([topicViews]). */
+    val topicView: StateFlow<TopicView> = _topicView.asStateFlow()
+
+    fun setTopicView(view: TopicView) {
+        prefs.edit().putString(KEY_TOPIC_VIEW, view.id).apply()
+        _topicView.value = view
+    }
+
+    private val _topicViews = MutableStateFlow(
+        prefs.all.entries.filter { it.key.startsWith(KEY_TOPIC_VIEW_FOR) }
+            .mapNotNull { e -> TopicView.fromId(e.value as? String)?.let { e.key.removePrefix(KEY_TOPIC_VIEW_FOR) to it } }.toMap(),
+    )
+
+    /** Conversation token -> its own choice. On this device only, never synced. */
+    val topicViews: StateFlow<Map<String, TopicView>> = _topicViews.asStateFlow()
+
+    /** The same as the choice for all is no choice of its own: the conversation then follows when that one changes. */
+    fun setTopicViewFor(token: String, view: TopicView) {
+        val own = view != _topicView.value
+        prefs.edit().apply { if (own) putString(KEY_TOPIC_VIEW_FOR + token, view.id) else remove(KEY_TOPIC_VIEW_FOR + token) }.apply()
+        _topicViews.value = if (own) _topicViews.value + (token to view) else _topicViews.value - token
+    }
+
     private companion object {
+        const val KEY_LIST_MODE = "list_mode"
+        const val KEY_TOPIC_VIEW = "topic_view"
+        const val KEY_TOPIC_VIEW_FOR = "topic_view_for_"
         const val KEY_THEME = "theme"
         const val KEY_INTERFACE_SCALE = "interface_scale"
         const val KEY_CHAT_PATTERN = "chat_pattern"

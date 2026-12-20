@@ -43,9 +43,11 @@ Some features show only where your server has them.
   small file in your own Nextcloud Files, is off until you turn it on.
 - **Opens at once, also offline**: the list as you last saw it and the newest messages of the chats
   you used last are kept encrypted on the phone, to read until the server answers.
-- **Topics** as a line of tabs: "+", General, then the topics, those with unread messages first when you
+- **Topics** as a line of tabs: "+", Main chat, then the topics, those with unread messages first when you
   open the chat; a "Next: topic" button when another one has something new; notification level, rename
-  and mark as read per topic.
+  and mark as read per topic. A button opens the list of all of them, with search. On a tablet they stand in a
+  column beside the messages, and the conversation list shrinks to icons to make room (your choice in Settings).
+  An emoji at the start of a topic's name is its icon.
 - **Messages**: formatted text, replies, reactions, image previews, and a read mark on your own
   messages (delivered ○, read by everyone ◉); edit and delete; select several to copy, forward or
   delete; jump to a quoted message, however far back. A line with the day where a new day starts, and

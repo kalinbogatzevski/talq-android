@@ -402,7 +402,7 @@ class RoomHostViewModel(
             for (id in held.distinct()) {
                 if (topics.topic(id) != null || !topicGone(id)) continue
                 val moved = moveToRoom(id)
-                val where = if (topics.topics.value.isEmpty()) "this chat" else "General"
+                val where = if (topics.topics.value.isEmpty()) "this chat" else MAIN_CHAT
                 val open = tab == RoomTab.Topic(id)
                 if (moved) notice = "That topic is gone; its draft is in $where." else if (open) notice = "That topic is gone."
                 if (open) {

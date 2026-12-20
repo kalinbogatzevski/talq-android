@@ -39,7 +39,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.automirrored.outlined.ListAlt
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Groups
@@ -75,6 +74,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -110,16 +111,21 @@ import talq.app.ui.common.Avatar
 import talq.app.ui.common.StatusAvatar
 import talq.app.ui.common.StatusLine
 import talq.app.ui.common.hasStatusLine
+import talq.app.ui.adaptive.LocalRoomTopics
+import talq.app.ui.adaptive.LocalTopicColumn
+import talq.app.ui.topics.TopicColumn
 import talq.app.ui.topics.TopicsSheet
 import talq.app.ui.topics.generalUnread
 import talq.app.ui.topics.scannedUnread
 import talq.app.ui.topics.topicUnread
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import talq.core.TalkError
 import talq.core.model.NotificationLevel
 import talq.core.model.TalkThreadInfo
+import talq.core.model.TopicView
 import talq.core.model.VoicePlace
 import talq.core.model.canReadMembers
 import talq.core.model.copiedMessages
@@ -136,8 +142,8 @@ private const val TOPICS_RETRY_MILLIS = 10_000L
 private const val TOPICS_RETRY_MAX_MILLIS = 60_000L
 
 /**
- * A top bar narrower than this keeps only Call and More as buttons and puts Video call, Mute
- * topic and All topics in More, so the name keeps its room. Five buttons take 240 dp, avatar and
+ * A top bar narrower than this keeps only Call and More as buttons and puts Video call and Mute
+ * topic in More, so the name keeps its room. Four buttons take 240 dp, avatar and
  * insets about 60 dp more, a back arrow 48 dp: at 600 dp a typical 16-letter name still fits
  * beside all of them at a large font setting. Every phone held upright is below it, and so is
  * a tablet's conversation beside the list when the tablet is upright.
@@ -362,6 +368,17 @@ fun RoomHostScreen(
         else if (!hasTopics && topicsLoad.loaded) vm.forget()
     }
 
+    // The topics in a column beside the messages, where the window has room for it, else in the strip above them.
+    // While it slides away (another conversation, a narrower window) it is still drawn.
+    val place = LocalTopicColumn.current
+    val appearance = context.appContainer.appearance
+    val topicView by appearance.topicView.collectAsStateWithLifecycle()
+    val ownViews by appearance.topicViews.collectAsStateWithLifecycle()
+    val columnOut by remember(place?.share) { derivedStateOf { (place?.share?.value ?: 0f) > 0f } }
+    val inColumn = hasTopics && place != null && (place.on || columnOut) && (ownViews[token] ?: topicView) == TopicView.Column
+    val roomTopics = LocalRoomTopics.current
+    LaunchedEffect(roomTopics, token, hasTopics, topicsKnown) { if (topicsKnown || hasTopics) roomTopics[token] = hasTopics }
+
     val topicsById = remember(topicList) { topicList.associateBy { it.id } }
     // Offline there is no list: the topics the phone has messages of.
     val keptTopics = remember(topicsLoad) {
@@ -382,7 +399,7 @@ fun RoomHostScreen(
     }
     val chips = remember(vm.order, topicList, keptTopics, unread, lastRead, shown, whole.messages.size, storedSilenced) {
         buildList {
-            add(StripChip(RoomTab.General, "General", generalUnread(unread)))
+            add(StripChip(RoomTab.General, MAIN_CHAT, generalUnread(unread)))
             // Topics that are not in the list (the server lists 50): the open one, and those with something
             // unread, so that there is a tab to read it in.
             val unlisted = (listOfNotNull((shown as? RoomTab.Topic)?.id) + unread.byTopic.keys + keptTopics.keys).distinct()
@@ -421,7 +438,7 @@ fun RoomHostScreen(
     val tabName = when (shown) {
         // The whole chat has no name beside the room's.
         null, RoomTab.All -> ""
-        RoomTab.General -> "General"
+        RoomTab.General -> MAIN_CHAT
         is RoomTab.Topic -> topicTitle(shown.id)
     }
     // The tab the strip shows as selected; null while there is no strip (a room without topics
@@ -524,6 +541,31 @@ fun RoomHostScreen(
     // Back ends the selection first (not while a forward or a delete runs with it).
     BackHandler(enabled = selection.active && !vm.forwarding && !vm.deleting) { selection.clear() }
 
+    Row(Modifier.fillMaxSize()) {
+    if (inColumn && place != null) {
+        TopicColumn(
+            session = session,
+            chips = chips,
+            topics = topicsById,
+            generalLast = whole.messages.lastOrNull { it.topicId == 0L && !it.isUpdateSignal },
+            selected = shown.takeIf { !onDraft },
+            onPick = vm::select,
+            onMenu = { tab -> menuFor = tab },
+            onNew = if (canStartTopic) ({ startTopic() }) else null,
+            onUnpin = { appearance.setTopicViewFor(token, TopicView.Bar) },
+            draft = draft?.let { DraftChipState(it.title, onDraft, sending = draftSending || draftBusy, failed = draftFailed) },
+            onPickDraft = vm::showDraft,
+            onDiscardDraft = (vm::discardDraft).takeIf { !draftSending && !draftBusy },
+            // Laid out at its full width whatever of it is out, so nothing in it moves while it slides.
+            modifier = Modifier.clipToBounds().layout { measurable, constraints ->
+                val full = place.width.roundToPx()
+                val column = measurable.measure(constraints.copy(minWidth = full, maxWidth = full))
+                val out = (full * place.share.value).roundToInt()
+                layout(out, column.height) { column.place(out - full, 0) }
+            },
+        )
+    }
+    Box(Modifier.weight(1f)) {
     Scaffold(
         // Above the keyboard: some of its lines can only come while that is up.
         snackbarHost = { SnackbarHost(snackbar, Modifier.windowInsetsPadding(WindowInsets.ime.exclude(ScaffoldDefaults.contentWindowInsets))) },
@@ -558,7 +600,7 @@ fun RoomHostScreen(
                 // not exist yet.
                 val subtitle = when {
                     draft != null && onDraft -> "New topic: ${draft.title}"
-                    stripTab != null && chips.any { it.tab == stripTab } -> ""
+                    stripTab != null && !inColumn && chips.any { it.tab == stripTab } -> ""
                     else -> tabName
                 }
                 val statusShown = direct != null && hasStatusLine(direct, shift)
@@ -646,7 +688,7 @@ fun RoomHostScreen(
                                 }
                             }
                             val muted = openTopic?.attendee?.notificationLevel == NotificationLevel.NEVER
-                            // On a narrow bar Video call, Mute topic and All topics are the first
+                            // On a narrow bar Video call and Mute topic are the first
                             // items of More instead: the name gets the room.
                             if (canCall) {
                                 IconButton(onClick = { call(video = false) }) {
@@ -665,11 +707,6 @@ fun RoomHostScreen(
                                         contentDescription = if (muted) "Unmute topic" else "Mute topic",
                                         tint = if (muted) colors.textMuted else LocalContentColor.current,
                                     )
-                                }
-                            }
-                            if (!narrow && hasTopics) {
-                                IconButton(onClick = { sheetOpen = true }) {
-                                    Icon(Icons.AutoMirrored.Outlined.ListAlt, contentDescription = "All topics")
                                 }
                             }
                             IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More") }
@@ -693,16 +730,6 @@ fun RoomHostScreen(
                                         onClick = {
                                             menuOpen = false
                                             toggleMute(openTopic)
-                                        },
-                                    )
-                                }
-                                if (narrow && hasTopics) {
-                                    DropdownMenuItem(
-                                        text = { Text("All topics") },
-                                        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.ListAlt, contentDescription = null) },
-                                        onClick = {
-                                            menuOpen = false
-                                            sheetOpen = true
                                         },
                                     )
                                 }
@@ -822,7 +849,7 @@ fun RoomHostScreen(
                     onHide = { session.pin(appContext, token, PinRequest.Hide) { hide(pin.id) } },
                 )
             }
-            if (stripTab != null) {
+            if (stripTab != null && !inColumn) {
                 TopicStrip(
                     // A room that has no topics yet shows the one being started, and General, the way back to the chat.
                     chips = if (hasTopics) chips else chips.take(1),
@@ -835,6 +862,7 @@ fun RoomHostScreen(
                     // Once the first message is on its way the topic is being created: no
                     // close mark that would only hide it.
                     onDiscardDraft = (vm::discardDraft).takeIf { !draftSending && !draftBusy },
+                    onAll = if (hasTopics) ({ sheetOpen = true }) else null,
                 )
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -906,6 +934,8 @@ fun RoomHostScreen(
                 }
             }
         }
+    }
+    }
     }
 
     if (newTopic) {
@@ -1007,6 +1037,10 @@ fun RoomHostScreen(
                 sheetOpen = false
                 startTopic()
             }) else null,
+            onKeepOpen = if (place?.fits == true && !inColumn) ({
+                sheetOpen = false
+                appearance.setTopicViewFor(token, TopicView.Column)
+            }) else null,
             onDismiss = { sheetOpen = false },
         )
     }
@@ -1014,7 +1048,7 @@ fun RoomHostScreen(
     menuFor?.let { target ->
         val info = (target as? RoomTab.Topic)?.let { topicsById[it.id] }
         ChipMenuSheet(
-            title = if (target is RoomTab.Topic) topicTitle(target.id) else "General",
+            title = if (target is RoomTab.Topic) topicTitle(target.id) else MAIN_CHAT,
             level = info?.attendee?.notificationLevel,
             onLevel = { level ->
                 menuFor = null

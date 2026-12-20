@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ListAlt
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
@@ -56,6 +57,10 @@ import talq.app.ui.chatlist.unreadWords
 import talq.app.ui.common.onSecondaryClick
 import talq.app.ui.message.topicColor
 import talq.app.ui.topics.TabUnread
+import talq.core.model.splitTopicTitle
+
+/** The messages that belong to no topic. */
+const val MAIN_CHAT = "Main chat"
 
 /** One chip of the strip. */
 data class StripChip(
@@ -75,8 +80,8 @@ data class StripChip(
 data class DraftChipState(val title: String, val selected: Boolean, val sending: Boolean, val failed: Boolean)
 
 /**
- * The topic strip under the top bar: `[+] [General] [topic...]`. "+" stays at the left, the chips scroll
- * sideways beside it. No chip mixes the topics: General is what is in none of them (TalQ for desktop's
+ * The topic strip under the top bar: `[+] [Main chat] [topic...] [all]`. "+" stays at the left and the
+ * button for the whole list ([onAll]) at the right, the chips scroll sideways between them. No chip mixes the topics: the main chat is what is in none of them (TalQ for desktop's
  * first chip, `TopicTabBar`). The order is the caller's; this only draws it and keeps the selected chip in view.
  *
  * @param onNew "+" (with a [draft] the caller goes back to that one: one at a time); null hides it (the
@@ -99,6 +104,7 @@ fun TopicStrip(
     draft: DraftChipState? = null,
     onSelectDraft: () -> Unit = {},
     onDiscardDraft: (() -> Unit)? = null,
+    onAll: (() -> Unit)? = null,
 ) {
     val colors = TalqTheme.colors
     val listState = rememberLazyListState()
@@ -158,8 +164,46 @@ fun TopicStrip(
                     item(key = "draft") { DraftChip(draft, onSelectDraft, onDiscardDraft, Modifier.animateItem()) }
                 }
             }
+            if (onAll != null) {
+                AllTopics(
+                    count = chips.count { it.tab is RoomTab.Topic },
+                    news = chips.count { it.tab is RoomTab.Topic && it.tab != selected && it.unread.any && (!it.muted || it.unread.direct) },
+                    onClick = onAll,
+                )
+                Spacer(Modifier.width(10.dp))
+            }
         }
         HorizontalDivider(color = colors.divider)
+    }
+}
+
+/** How many topics there are and how many have something new; a tap opens the list of all of them. */
+@Composable
+private fun AllTopics(count: Int, news: Int, onClick: () -> Unit) {
+    val colors = TalqTheme.colors
+    val shape = RoundedCornerShape(CHIP_HEIGHT / 2)
+    Row(
+        Modifier.padding(start = 6.dp).height(CHIP_HEIGHT).clip(shape).background(colors.bgSurface).border(1.dp, colors.divider, shape)
+            .semantics(mergeDescendants = true) {
+                contentDescription = if (news > 0) "All topics: $count, $news with something new" else "All topics: $count"
+            }
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.AutoMirrored.Outlined.ListAlt, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("$count", style = MaterialTheme.typography.labelLarge, color = colors.textPrimary, maxLines = 1, modifier = Modifier.clearAndSetSemantics { })
+        if (news > 0) {
+            Spacer(Modifier.width(6.dp))
+            Box(
+                Modifier.clearAndSetSemantics { }.defaultMinSize(minWidth = 18.dp, minHeight = 18.dp).clip(CircleShape).background(colors.countFill)
+                    .padding(horizontal = 5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("$news", fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.inkOn(colors.countFill), maxLines = 1)
+            }
+        }
     }
 }
 
@@ -207,7 +251,8 @@ private fun Chip(
         Mark(chip, ink = ink, dimmed = !selected && !unread)
         Spacer(Modifier.width(7.dp))
         Text(
-            text = chip.title,
+            // The emoji it starts with is the mark.
+            text = splitTopicTitle(chip.title).name,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected || unread) FontWeight.SemiBold else FontWeight.Normal,
             color = ink,
@@ -329,16 +374,21 @@ private fun DraftChip(draft: DraftChipState, onSelect: () -> Unit, onDiscard: ((
 }
 
 /**
- * The small leading mark, in the chip's [ink]: "#" for General (the room itself), and for a
- * topic its identity colour as a small dot (the same dot as the conversation list's topic pill).
+ * The small leading mark, in the chip's [ink]: "#" for the main chat, and for a
+ * topic the emoji its title starts with, else its identity colour as a small dot (the same dot as the conversation list's topic pill).
  * Desktop's chips carry only a glyph; the letter disc on every chip was noise.
  */
 @Composable
 private fun Mark(chip: StripChip, ink: Color, dimmed: Boolean) {
     when (val tab = chip.tab) {
         RoomTab.All, RoomTab.General -> Text("#", color = ink, fontSize = 14.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
-        is RoomTab.Topic -> Box(
-            Modifier.size(10.dp).clip(CircleShape).background(topicColor(tab.id).copy(alpha = if (dimmed) 0.6f else 1f)),
-        )
+        is RoomTab.Topic -> {
+            val icon = splitTopicTitle(chip.title).icon
+            if (icon.isNotEmpty()) {
+                Text(icon, fontSize = 14.sp, lineHeight = 16.sp)
+            } else {
+                Box(Modifier.size(10.dp).clip(CircleShape).background(topicColor(tab.id).copy(alpha = if (dimmed) 0.6f else 1f)))
+            }
+        }
     }
 }

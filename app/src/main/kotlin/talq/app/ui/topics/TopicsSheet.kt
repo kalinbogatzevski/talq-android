@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -34,14 +35,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import talq.app.theme.TalqTheme
 import talq.app.ui.common.relativeTime
-import talq.app.ui.message.topicColor
+import talq.app.ui.room.MAIN_CHAT
 import talq.app.ui.room.RoomTab
 import talq.core.model.ChatMessage
 import talq.core.model.NotificationLevel
@@ -51,13 +52,14 @@ import talq.core.repo.UnreadState
 
 /**
  * Every tab of the room in one list, for rooms with more topics than the strip shows at a
- * glance: a search field on the titles, "New topic" first (while searching too), then General, then the
- * topics with unread ones first (then newest activity). Opens at half height; tapping a row switches
+ * glance: a search field on the titles, "New topic" first (while searching too), then the main chat,
+ * then the topics with unread ones first (then newest activity), muted ones after all others. Opens at half height; tapping a row switches
  * to it and closes.
  *
  * @param onNew "New topic", the same as the strip's "+"; null hides it (the user may not start one here)
  * @param generalLast the newest message outside the topics, for General's preview line
  * @param selected the open tab, tinted in the list
+ * @param onKeepOpen the topics stay open as a column beside the messages; null where there is no room for one
  * @param onMenu touch and hold or a right-click on a row: the menu of that tab's chip
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -72,6 +74,7 @@ fun TopicsSheet(
     onPick: (RoomTab) -> Unit,
     onMenu: (RoomTab) -> Unit,
     onNew: (() -> Unit)?,
+    onKeepOpen: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
     val colors = TalqTheme.colors
@@ -81,13 +84,14 @@ fun TopicsSheet(
     // The order is taken when the sheet opens: rows must not jump while the list is being read.
     val ordered = remember(topics.map { it.id }) {
         topics.sortedWith(
-            compareByDescending<TalkThreadInfo> { topicUnread(session, unread, lastRead, it).any }
+            compareBy<TalkThreadInfo> { it.attendee.notificationLevel == NotificationLevel.NEVER }
+                .thenByDescending { topicUnread(session, unread, lastRead, it).any }
                 .thenByDescending { it.thread.lastActivity },
         ).map { it.id }
     }
     val byId = topics.associateBy { it.id }
     val shownTopics = ordered.mapNotNull { byId[it] }.filter { needle.isEmpty() || it.title.contains(needle, ignoreCase = true) }
-    val showGeneral = needle.isEmpty() || "General".contains(needle, ignoreCase = true)
+    val showGeneral = needle.isEmpty() || MAIN_CHAT.contains(needle, ignoreCase = true)
     val now = System.currentTimeMillis()
 
     ZoomedModalBottomSheet(onDismissRequest = onDismiss) {
@@ -103,32 +107,31 @@ fun TopicsSheet(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp),
             )
             LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
+                if (onKeepOpen != null && needle.isEmpty()) {
+                    item(key = "keep") { SheetAction(Icons.Outlined.PushPin, "Keep open beside the messages", onKeepOpen) }
+                }
                 if (onNew != null) {
-                    item(key = "new") { NewTopicRow(onNew) }
+                    item(key = "new") { SheetAction(Icons.Filled.Add, "New topic", onNew) }
                 }
                 if (showGeneral) {
                     item(key = "general") {
                         TopicRow(
-                            letter = "#",
-                            fill = colors.bgSelected,
-                            letterInk = colors.textSecondary,
-                            title = "General",
+                            mark = TopicMark.Main,
+                            title = MAIN_CHAT,
                             preview = generalLast?.let { previewLine(session, it) } ?: "Messages outside the topics",
                             time = generalLast?.let { relativeTime(context, it.timestamp, now) } ?: "",
                             unread = generalUnread(unread),
                             muted = false,
                             onClick = { onPick(RoomTab.General) },
                             onMenu = { onMenu(RoomTab.General) },
-                            modifier = if (selected == RoomTab.General) Modifier.background(colors.accentSoft) else Modifier,
+                            open = selected == RoomTab.General,
                         )
                     }
                 }
                 items(shownTopics, key = { it.id }) { info ->
                     val title = info.title.ifBlank { "Untitled topic" }
                     TopicRow(
-                        letter = title.trim().take(1).uppercase(),
-                        fill = topicColor(info.id),
-                        letterInk = Color.White,
+                        mark = TopicMark.of(info.id, title),
                         title = title,
                         preview = info.preview?.let { previewLine(session, it) } ?: "",
                         time = relativeTime(context, info.thread.lastActivity, now),
@@ -136,7 +139,7 @@ fun TopicsSheet(
                         muted = info.attendee.notificationLevel == NotificationLevel.NEVER,
                         onClick = { onPick(RoomTab.Topic(info.id)) },
                         onMenu = { onMenu(RoomTab.Topic(info.id)) },
-                        modifier = if (selected == RoomTab.Topic(info.id)) Modifier.background(colors.accentSoft) else Modifier,
+                        open = selected == RoomTab.Topic(info.id),
                     )
                 }
                 if (!showGeneral && shownTopics.isEmpty()) {
@@ -154,9 +157,9 @@ fun TopicsSheet(
     }
 }
 
-/** Laid out as a [TopicRow]: the strip's "+" as a row. */
+/** Laid out as a [TopicRow]. */
 @Composable
-private fun NewTopicRow(onClick: () -> Unit) {
+private fun SheetAction(icon: ImageVector, text: String, onClick: () -> Unit) {
     val colors = TalqTheme.colors
     Row(
         modifier = Modifier
@@ -166,9 +169,9 @@ private fun NewTopicRow(onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(46.dp).clip(CircleShape).background(colors.accentSoft), contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.Add, contentDescription = null, tint = colors.accentSoftInk)
+            Icon(icon, contentDescription = null, tint = colors.accentSoftInk)
         }
         Spacer(Modifier.width(12.dp))
-        Text("New topic", style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, maxLines = 1)
+        Text(text, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, maxLines = 1)
     }
 }

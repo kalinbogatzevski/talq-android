@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.21.0
+
+- **Topics beside the messages** on a tablet or an unfolded phone: a column with each topic's last message, time and
+  unread number, and a search. The conversation list makes room for it: it shrinks to pictures and counters while a
+  conversation with topics is open, and is whole again in one without. The two lists slide past each other.
+- **You choose**: the pin above the topics puts them in a bar above the messages for that conversation, and Settings >
+  Appearance has the choice for all conversations and for the list (icons beside topics, always whole, always icons).
+  Drag the edge of the list to the left for icons; the button on top brings it back.
+- **All topics, one tap away** on every phone: a button at the end of the topic bar says how many there are and how many
+  have something new, and opens the whole list with its search.
+- **Topics can have an icon**: start a topic's name with an emoji.
+- **"General" is now "Main chat"**: the messages that belong to no topic.
+- **Muted topics come after all others** in the list.
+- With "Keep my settings in sync" on, these two choices are the same on all your devices.
+
 ## 0.20.1
 
 - **A poll shows how it stands right in the chat**: until you vote its card has a Vote button; after that it shows the

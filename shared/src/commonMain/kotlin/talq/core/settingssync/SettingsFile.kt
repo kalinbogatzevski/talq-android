@@ -58,6 +58,13 @@ const val SETTING_COUNT_MUTED = "count_muted"
 const val SETTING_CALL_BACKGROUND = "call_background"
 
 /**
+ * The conversation list beside an open conversation and where a conversation's topics are shown (added 2026-12-20;
+ * `ListMode` and `TopicView` ids). A conversation's own choice of view is not synced.
+ */
+const val SETTING_CHAT_LIST = "chat_list"
+const val SETTING_TOPIC_VIEW = "topic_view"
+
+/**
  * A sound picked from a phone's own list. Its address and title never leave the phone, so no app can
  * play it from the file: every app "cannot show" it.
  */
@@ -105,6 +112,8 @@ val SETTINGS_KEYS: List<SettingKeyDef> = listOf(
         SettingType.Token,
         setOf("off", "blur", "office", "home", "abstract", "beach", "park", "theater", "library", "space_station", WIRE_CUSTOM),
     ),
+    SettingKeyDef(SETTING_CHAT_LIST, SettingType.Token, setOf("full", "topics", "icons")),
+    SettingKeyDef(SETTING_TOPIC_VIEW, SettingType.Token, setOf("bar", "column")),
 )
 
 fun settingKeyDef(name: String): SettingKeyDef? = SETTINGS_KEYS.firstOrNull { it.name == name }
@@ -121,6 +130,8 @@ val ANDROID_OWNED_KEYS: Set<String> = setOf(
     SETTING_MESSAGE_SOUND,
     SETTING_RINGTONE,
     SETTING_CALL_BACKGROUND,
+    SETTING_CHAT_LIST,
+    SETTING_TOPIC_VIEW,
 )
 
 /**

@@ -1,0 +1,6 @@
+Finding a topic is easier
+• Tablets: topics stand beside the messages, with last message, unread number and search; the conversation list shrinks to icons to make room
+• Phones: a button at the end of the topic bar opens the list of all topics
+• Start a topic's name with an emoji and it becomes its icon
+• "General" is now "Main chat"
+• Choose how it looks in Settings > Appearance

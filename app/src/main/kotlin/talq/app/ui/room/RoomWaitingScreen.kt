@@ -215,7 +215,7 @@ private fun KeptChat(
             val chips = remember(topics, shown) {
                 val open = (shown as? RoomTab.Topic)?.takeIf { t -> topics.none { it.first == t.id } }
                 buildList {
-                    add(StripChip(RoomTab.General, "General"))
+                    add(StripChip(RoomTab.General, MAIN_CHAT))
                     if (open != null) add(StripChip(open, "Topic"))
                     for ((id, title) in topics) add(StripChip(RoomTab.Topic(id), title.ifBlank { "Untitled topic" }))
                 }

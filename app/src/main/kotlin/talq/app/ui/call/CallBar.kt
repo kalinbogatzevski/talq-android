@@ -2,6 +2,7 @@ package talq.app.ui.call
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,7 +28,7 @@ import talq.core.call.CallState
 
 /** "Call with … · tap to return" while a call runs; nothing otherwise. */
 @Composable
-fun CallInProgressBar() {
+fun CallInProgressBar(iconOnly: Boolean = false) {
     val context = LocalContext.current
     val current by context.appContainer.calls.current.collectAsStateWithLifecycle()
     val call = current ?: return
@@ -39,9 +40,11 @@ fun CallInProgressBar() {
             .background(colors.accent)
             .clickable(onClickLabel = "Return to the call") { context.startActivity(CallActivity.showIntent(context)) }
             .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = if (iconOnly) Arrangement.Center else Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Filled.PhoneInTalk, contentDescription = null, tint = colors.onAccent)
+        Icon(Icons.Filled.PhoneInTalk, contentDescription = if (iconOnly) "Return to the call" else null, tint = colors.onAccent)
+        if (iconOnly) return@Row
         Spacer(Modifier.width(12.dp))
         Text(
             if (call.isGroup) "Call in ${call.title} · tap to return" else "Call with ${call.title} · tap to return",

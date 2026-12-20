@@ -17,12 +17,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -43,6 +46,7 @@ import talq.app.AppContainer
 import talq.app.MainActivity
 import talq.app.SessionState
 import talq.app.push.NotificationPermissionPrompt
+import talq.app.ui.adaptive.LocalRoomTopics
 import talq.app.ui.adaptive.LocalTwoPane
 import talq.app.ui.login.OrgLinkHost
 import talq.app.ui.adaptive.TwoPane
@@ -67,6 +71,7 @@ import talq.app.ui.settings.DiagnosticsScreen
 import talq.app.ui.settings.SettingsScreen
 import talq.app.ui.status.LocalOwnPicturePicker
 import talq.app.ui.status.rememberOwnPicturePicker
+import talq.core.model.TopicView
 import talq.core.repo.TalkSession
 
 /** How often the account behind the saved list is checked again while the server is not reached, in front. */
@@ -209,19 +214,37 @@ fun TalqNavHost(container: AppContainer, session: TalkSession?) {
     }
     // Read inside the destinations, which go on with the open session once it takes the saved account's place.
     val shown = rememberUpdatedState(session)
+    // The conversation beside the list, also under Settings or another page over it. Right after a turn of the screen the
+    // back stack is not there yet: it is the one from before.
+    var lastBeside by rememberSaveable { mutableStateOf<String?>(null) }
+    val besideToken = if (current == null) lastBeside else nav.openRoomToken()
+    SideEffect { lastBeside = besideToken }
+    val roomTopics = remember(session) { mutableStateMapOf<String, Boolean>() }
+    val topicView by container.appearance.topicView.collectAsStateWithLifecycle()
+    val topicViews by container.appearance.topicViews.collectAsStateWithLifecycle()
+    val withTopics = session?.roomsWithTopics?.collectAsStateWithLifecycle()?.value.orEmpty()
+    val savedList by container.saved.collectAsStateWithLifecycle()
+    val noRows = savedList?.rooms.isNullOrEmpty() && session?.rooms?.rooms?.collectAsStateWithLifecycle()?.value.isNullOrEmpty()
+    val wantsColumn = besideToken != null && (topicViews[besideToken] ?: topicView) == TopicView.Column &&
+        (roomTopics[besideToken] ?: (besideToken in withTopics))
+    CompositionLocalProvider(LocalRoomTopics provides roomTopics) {
     TwoPane(
         // Not while the login screen is the one in front (signed in, the stack is switched to the
         // list at once; without a fade, so the list opens straight into two panes).
         enabled = session != null && current?.destination?.hasRoute<LoginRoute>() != true,
         store = container.appearance,
-        list = {
+        openToken = besideToken,
+        wantsColumn = wantsColumn,
+        searching = listSearch.value.isNotEmpty(),
+        noRows = noRows,
+        list = { pane ->
             if (session != null) {
                 ChatListScreen(
                     session = session,
                     search = listSearch,
                     newChat = newChat,
-                    selectedToken = current?.openToken() ?: current?.takeIf { it.destination.hasRoute<SettingsRoute>() }
-                        ?.let { nav.previousBackStackEntry?.openToken() },
+                    selectedToken = besideToken,
+                    pane = pane,
                     onOpenRoom = { token, draftTab ->
                         if (nav.topIsResumed()) {
                             container.chosen(session, token)
@@ -266,6 +289,7 @@ fun TalqNavHost(container: AppContainer, session: TalkSession?) {
         },
     ) {
         TalqGraph(container, shown, nav, start, tabRequest, listSearch, newChat)
+    }
     }
 }
 

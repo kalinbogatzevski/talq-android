@@ -1,6 +1,8 @@
 package talq.app.ui.adaptive
 
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -23,17 +25,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.State
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.SnapshotStateMap
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
@@ -46,13 +56,19 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.min
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import kotlinx.coroutines.flow.emptyFlow
 import talq.app.data.AppearanceStore
 import talq.app.theme.TalqTheme
+import talq.core.model.ListMode
+import talq.core.model.PaneLayout
+import talq.core.model.PaneWidths
+import talq.core.model.paneLayout
 
 /** A window at least this wide shows the conversation list beside the open conversation... */
 val TwoPaneMinWidth = 600.dp
@@ -69,6 +85,32 @@ const val TWO_PANE_MIN_HEIGHT_DP = 480
  * be wider.
  */
 val LocalTwoPane = compositionLocalOf { false }
+
+/** Which open conversations have topics, as their screens know it (token -> yes or no). */
+val LocalRoomTopics = staticCompositionLocalOf<SnapshotStateMap<String, Boolean>> { mutableStateMapOf() }
+
+/**
+ * The place for the open conversation's topics beside its messages, which its own screen draws.
+ * [fits]: there is room for it, if it is chosen; [on]: it is shown; [width]: its full width; [share]: how much of it is
+ * out, 0 to 1 (it slides together with the list).
+ */
+class TopicColumnPlace(val fits: Boolean, val on: Boolean, val width: Dp, val share: State<Float>)
+
+val LocalTopicColumn = compositionLocalOf<TopicColumnPlace?> { null }
+
+/** The conversation list as it is to be drawn: [rail] = icons and counters only. [onShrink] null: no button for it. */
+class ListPane(val rail: Boolean, val onExpand: () -> Unit, val onShrink: (() -> Unit)?)
+
+/** The two lists slide past each other in this time (at once where the phone has animations off). */
+const val PANE_MILLIS = 260
+
+private val RailWidth = PaneWidths.RAIL.dp
+
+/** A list at least this wide has a button that makes it icons. */
+private val ShrinkButtonMin = 340.dp
+
+/** Dragged this far past its narrowest, the list becomes icons. */
+private val DragToRail = 64.dp
 
 private val ListMin = 280.dp
 /** How far the list gives way in the narrowest two-pane windows, so the conversation keeps [DetailMin]. */
@@ -88,12 +130,22 @@ private val Step = 40.dp
  * always leaving 320 dp for [detail] (in the narrowest windows the list gives way, down to 256 dp
  * at 600 dp, and cannot be dragged). On a foldable held half open like a book,
  * the divider sits on the hinge instead and does not move.
+ *
+ * The list can be a strip of icons and counters ([ListMode], [paneLayout]): by default while the topics of the open
+ * conversation ([openToken]) stand beside its messages ([wantsColumn]). What the user does with the list by hand holds
+ * until another conversation is opened. [searching]: a search is typed in the list, which stays whole then, and also
+ * once the search is emptied, so its field does not go away under the fingers. [noRows]: the list has only a line to
+ * say, which needs the room.
  */
 @Composable
 fun TwoPane(
     enabled: Boolean,
     store: AppearanceStore,
-    list: @Composable () -> Unit,
+    openToken: String?,
+    wantsColumn: Boolean,
+    searching: Boolean,
+    noRows: Boolean,
+    list: @Composable (ListPane) -> Unit,
     detail: @Composable () -> Unit,
 ) {
     val activity = LocalActivity.current
@@ -105,6 +157,24 @@ fun TwoPane(
     }
     var originX by remember { mutableFloatStateOf(0f) }
     var preferred by remember { mutableStateOf(store.listPaneWidthDp.dp) }
+    // Where the divider was dragged to, also past the list's narrowest.
+    var dragged by remember { mutableStateOf<Dp?>(null) }
+    // With its conversation ("1token" = icons, "0token" = whole): after a turn of the screen the conversation is known a
+    // moment later than this, and one that was left on the way must not bring its choice back.
+    var handed by rememberSaveable { mutableStateOf<String?>(null) }
+    var searchedIn by rememberSaveable { mutableStateOf<String?>(null) }
+    val here = openToken.orEmpty()
+    LaunchedEffect(openToken) {
+        if (openToken == null) return@LaunchedEffect
+        if (handed?.drop(1) != here) handed = null
+        if (searchedIn != here) searchedIn = null
+    }
+    SideEffect { if (searching && searchedIn != here) searchedIn = here }
+    val byHand = handed?.takeIf { it.drop(1) == here }?.startsWith("1") ?: if (searchedIn == here) false else null
+    fun byHand(icons: Boolean) {
+        handed = (if (icons) "1" else "0") + here
+    }
+    val mode by store.listMode.collectAsStateWithLifecycle()
     val density = LocalDensity.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val tallEnough = LocalConfiguration.current.screenHeightDp >= TWO_PANE_MIN_HEIGHT_DP
@@ -136,23 +206,45 @@ fun TwoPane(
         val currentLower by rememberUpdatedState(lower)
         val currentUpper by rememberUpdatedState(upper)
 
-        CompositionLocalProvider(LocalTwoPane provides wide) {
+        val keep = searching || noRows || hingeStart != null
+        fun layoutWith(column: Boolean) = paneLayout(total.value, (listWidth + gap).value, mode, byHand, column, keep)
+        val panes = if (wide) layoutWith(wantsColumn) else PaneLayout(rail = false, column = false)
+        val railed by animateFloatAsState(if (panes.rail) 1f else 0f, tween(PANE_MILLIS), label = "list")
+        val columnShare = animateFloatAsState(if (panes.column) 1f else 0f, tween(PANE_MILLIS), label = "topics")
+        val place = if (!wide) null else TopicColumnPlace(
+            fits = layoutWith(true).column,
+            on = panes.column,
+            width = PaneWidths.column(total.value, if (panes.rail) RailWidth.value else (listWidth + gap).value).dp,
+            share = columnShare,
+        )
+
+        CompositionLocalProvider(LocalTwoPane provides wide, LocalTopicColumn provides place) {
             Row(Modifier.fillMaxSize()) {
                 if (wide) {
                     Box(
                         Modifier
-                            .width(listWidth)
+                            .width(lerp(listWidth, RailWidth, railed))
                             .fillMaxHeight()
+                            .clipToBounds()
                             // The system bars at the far edge belong to the other pane.
                             .consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.End)),
-                    ) { list() }
+                    ) {
+                        list(
+                            ListPane(
+                                rail = panes.rail,
+                                onExpand = { byHand(icons = false) },
+                                onShrink = if (!keep && !panes.rail && (listWidth >= ShrinkButtonMin || byHand == false)) ({ byHand(icons = true) }) else null,
+                            ),
+                        )
+                    }
                     PaneDivider(
-                        width = gap,
-                        canDrag = canDrag,
+                        width = lerp(gap, 1.dp, railed),
+                        canDrag = canDrag && !panes.rail,
                         reverse = rtl,
                         onDrag = { delta ->
-                            val from = preferred.coerceIn(currentLower, currentUpper)
-                            preferred = (from + with(density) { delta.toDp() }).coerceIn(currentLower, currentUpper)
+                            val to = (dragged ?: preferred.coerceIn(currentLower, currentUpper)) + with(density) { delta.toDp() }
+                            dragged = to
+                            preferred = to.coerceIn(currentLower, currentUpper)
                         },
                         onStep = { step ->
                             val to = (listWidth + step).coerceIn(currentLower, currentUpper)
@@ -163,7 +255,17 @@ fun TwoPane(
                             }
                             moved
                         },
-                        onDragStopped = { store.setListPaneWidthDp(preferred.value) },
+                        onDragStopped = {
+                            val to = dragged
+                            dragged = null
+                            if (to != null && to < currentLower - DragToRail && !keep) {
+                                // The width from before is what the list comes back to.
+                                preferred = store.listPaneWidthDp.dp
+                                byHand(icons = true)
+                            } else {
+                                store.setListPaneWidthDp(preferred.value)
+                            }
+                        },
                     )
                 }
                 // Always called here, at this one place: see the header.

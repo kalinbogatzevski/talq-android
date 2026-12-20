@@ -459,7 +459,7 @@ private fun ShareTarget(session: TalkSession, room: Room, threadId: Long, onThre
                 CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.5.dp)
             }
             else -> LazyColumn(Modifier.fillMaxSize()) {
-                item(key = 0L) { TargetRow("General", colors.textMuted, threadId == 0L) { onThread(0L) } }
+                item(key = 0L) { TargetRow("Main chat", colors.textMuted, threadId == 0L) { onThread(0L) } }
                 items(topics, key = { it.id }) { topic ->
                     TargetRow(topic.title.ifBlank { "Untitled topic" }, topicColor(topic.id), threadId == topic.id) { onThread(topic.id) }
                 }

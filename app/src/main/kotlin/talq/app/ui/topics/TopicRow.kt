@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,6 +27,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -37,7 +40,9 @@ import talq.app.ui.chatlist.unreadWords
 import talq.app.ui.common.firstName
 import talq.app.ui.common.onSecondaryClick
 import talq.app.ui.message.previewText
+import talq.app.ui.message.topicColor
 import talq.core.model.ChatMessage
+import talq.core.model.splitTopicTitle
 import talq.core.repo.TalkSession
 
 /** "Ana: text", "You: text", or the bare text of a system message. */
@@ -48,17 +53,27 @@ internal fun previewLine(session: TalkSession, m: ChatMessage): String {
     return if (who.isEmpty()) text else "$who: $text"
 }
 
+/** The disc of a topic's row: "#" for the main chat, the emoji its title starts with, else its first letter on its colour. */
+internal data class TopicMark(val text: String, val topic: Long?, val emoji: Boolean) {
+    companion object {
+        val Main = TopicMark("#", null, emoji = false)
+
+        fun of(id: Long, title: String): TopicMark {
+            val t = splitTopicTitle(title)
+            return if (t.icon.isNotEmpty()) TopicMark(t.icon, null, emoji = true) else TopicMark(t.name.take(1).uppercase(), id, emoji = false)
+        }
+    }
+}
+
 /**
- * One row of a topic list: disc, title, preview, time and unread marks. Used by the topics sheet. A
+ * One row of a topic list: disc, title, preview, time and unread marks. Used by the topics sheet and the column ([compact]). A
  * muted topic is dimmed, its unread marks are grey (except a mention of the user by name). [onMenu]
  * (touch and hold, a right-click): the topic's chip menu.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun TopicRow(
-    letter: String,
-    fill: Color,
-    letterInk: Color,
+    mark: TopicMark,
     title: String,
     preview: String,
     time: String,
@@ -67,6 +82,9 @@ internal fun TopicRow(
     onClick: () -> Unit,
     onMenu: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    /** The tab on screen. */
+    open: Boolean = false,
 ) {
     val colors = TalqTheme.colors
     val bold = unread.count > 0 || unread.dot
@@ -74,21 +92,30 @@ internal fun TopicRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .then(if (open) Modifier.background(colors.accentSoft).semantics { stateDescription = "Open" } else Modifier)
             .onSecondaryClick(onMenu)
             .combinedClickable(onClick = onClick, onLongClick = onMenu)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 8.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(dim.size(46.dp).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {
-            Text(letter, color = letterInk, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+        val fill = mark.topic?.let { topicColor(it) } ?: colors.bgSelected
+        Box(dim.size(if (compact) 38.dp else 46.dp).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {
+            Text(
+                mark.text,
+                color = if (mark.topic == null) colors.textSecondary else Color.White,
+                fontSize = if (compact) 17.sp else 19.sp,
+                fontWeight = if (mark.emoji) FontWeight.Normal else FontWeight.SemiBold,
+                maxLines = 1,
+            )
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(if (compact) 10.dp else 12.dp))
         Column(Modifier.weight(1f)) {
             Row(dim, verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
+                        // The icon is in the disc already.
+                        text = if (mark.emoji) splitTopicTitle(title).name else title,
+                        style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                         fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
                         color = colors.textPrimary,
                         maxLines = 1,
@@ -108,11 +135,12 @@ internal fun TopicRow(
                     maxLines = 1,
                 )
             }
-            Spacer(Modifier.height(3.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.height(if (compact) 1.dp else 3.dp))
+            // As tall with a number as without.
+            Row(Modifier.heightIn(min = 22.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = preview,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
                     color = colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

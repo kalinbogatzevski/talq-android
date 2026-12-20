@@ -11,6 +11,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -90,6 +91,10 @@ import talq.app.push.PushStatus
 import talq.app.shift.ErpLink
 import talq.app.shift.ShiftStatusService
 import talq.app.theme.TalqTheme
+import talq.app.ui.adaptive.TWO_PANE_MIN_HEIGHT_DP
+import talq.app.ui.adaptive.TwoPaneMinWidth
+import talq.core.model.ListMode
+import talq.core.model.TopicView
 import talq.app.ui.status.OwnPictureOutcome
 import talq.app.ui.status.OwnPictureAvatar
 import talq.app.ui.common.StatusDisc
@@ -640,7 +645,72 @@ private fun AppearanceSection() {
         )
     }
     ChatPatternSetting()
+    // Only where the list and a conversation can stand side by side (TwoPane), in either direction of the screen.
+    val screen = LocalConfiguration.current
+    val across = maxOf(screen.screenWidthDp, screen.screenHeightDp)
+    if (across >= TwoPaneMinWidth.value && minOf(screen.screenWidthDp, screen.screenHeightDp) >= TWO_PANE_MIN_HEIGHT_DP) {
+        val topicView by appearance.topicView.collectAsStateWithLifecycle()
+        ChoiceSetting(
+            title = "Topics", picked = topicView,
+            choices = listOf(
+                Choice(TopicView.Column, "Beside the messages", "A column with the last message and the unread number of each"),
+                Choice(TopicView.Bar, "Above the messages", "A bar with a button for the whole list"),
+            ),
+            onPick = appearance::setTopicView,
+        )
+        val listMode by appearance.listMode.collectAsStateWithLifecycle()
+        ChoiceSetting(
+            title = "Conversation list", picked = listMode,
+            choices = listOf(
+                Choice(ListMode.WithTopics, "Icons beside topics", "Whole, and only icons and counters while a conversation's topics are open"),
+                Choice(ListMode.Full, "Always whole", "Names and last messages"),
+                Choice(ListMode.Icons, "Always icons", "Pictures and unread numbers; the button on top brings the whole list"),
+            ),
+            onPick = appearance::setListMode,
+        )
+    }
     InterfaceSizeSetting()
+}
+
+private class Choice<T>(val value: T, val label: String, val detail: String)
+
+/** One setting with a few values, picked in a dialog. */
+@Composable
+private fun <T> ChoiceSetting(title: String, picked: T, choices: List<Choice<T>>, onPick: (T) -> Unit) {
+    var choosing by remember { mutableStateOf(false) }
+    val now = choices.first { it.value == picked }
+    SettingRow(title = title, value = now.label, detail = now.detail)
+    Row(Modifier.padding(horizontal = 8.dp)) {
+        TextButton(onClick = { choosing = true }) { Text("Change") }
+    }
+    if (choosing) {
+        ZoomedAlertDialog(
+            onDismissRequest = { choosing = false },
+            title = { Text(title) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    choices.forEach { c ->
+                        val pick = {
+                            choosing = false
+                            onPick(c.value)
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().clickable(onClick = pick).padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = c.value == picked, onClick = pick)
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(c.label, style = MaterialTheme.typography.bodyLarge)
+                                Text(c.detail, style = MaterialTheme.typography.bodySmall, color = TalqTheme.colors.textMuted)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { choosing = false }) { Text("Close") } },
+        )
+    }
 }
 
 /**

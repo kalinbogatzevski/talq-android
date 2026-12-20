@@ -2,7 +2,7 @@ TalQ is a native client for Nextcloud Talk. It is the Android sibling of TalQ fo
 
 <b>Chat</b>
 <ul>
-<li>Topics as tabs beside General, a "next unread topic" button, new topics, and a notification level per topic.</li>
+<li>Topics as tabs or, on a tablet, a column beside the messages; a "next unread" button, and a notification level per topic.</li>
 <li>Formatted messages, replies, reactions, image previews and read marks. Edit and delete, select several to copy, forward or delete, and jump to a quoted message.</li>
 <li>A clear line where a new day starts, and the day at the top while you scroll back.</li>
 <li>Type @ to mention someone, and see who is typing.</li>

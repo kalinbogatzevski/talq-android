@@ -99,6 +99,17 @@ tasks.register<JavaExec>("soundCheck") {
     mainClass.set("talq.core.smoke.SoundCheck")
 }
 
+// The topic views' rules (src/jvmMain/.../smoke/TopicCheck.kt): no network, nothing written.
+//   ./gradlew :shared:topicCheck
+tasks.register<JavaExec>("topicCheck") {
+    group = "verification"
+    description = "Check the topic views' rules: layout, order, icons (offline)."
+    val main = kotlin.jvm().compilations.getByName("main")
+    dependsOn(main.compileTaskProvider)
+    classpath = files(main.output.allOutputs, main.runtimeDependencyFiles)
+    mainClass.set("talq.core.smoke.TopicCheck")
+}
+
 // Offline checks of the muted part of a room's unread number (every message after the read marker judged, up to
 // 1000) and of the per-topic seen positions shared through the server app talq_thread_read (see ThreadReadCheck.kt):
 // no network, nothing written. Exits non-zero on any failed check.

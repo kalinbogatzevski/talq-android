@@ -10,6 +10,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import talq.app.shift.ErpLink
 import talq.app.ui.call.CallInProgressBar
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,8 +38,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuOpen
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.PriorityHigh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Forum
@@ -67,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -97,7 +103,9 @@ import talq.app.status.OwnStatusUi
 import talq.app.theme.TalqColors
 import talq.app.theme.TalqTheme
 import talq.app.ui.about.ReleaseChip
+import talq.app.ui.adaptive.ListPane
 import talq.app.ui.adaptive.LocalTwoPane
+import talq.app.ui.adaptive.PANE_MILLIS
 import talq.app.ui.common.Avatar
 import talq.app.ui.common.ConnectionLine
 import talq.app.ui.common.ConnectionState
@@ -168,7 +176,11 @@ fun ChatListScreen(
     /** The header's codename chip: "About this release". */
     onOpenAboutRelease: () -> Unit = {},
     selectedToken: String? = null,
+    /** How the wide layout draws it beside a conversation (null: alone, whole). */
+    pane: ListPane? = null,
 ) {
+    // Icons and counters only. What has no room there (search, notices) waits for the whole list.
+    val rail = pane?.rail == true
     val container = LocalContext.current.appContainer
     val serverRooms by session.rooms.rooms.collectAsStateWithLifecycle()
     val load by session.rooms.state.collectAsStateWithLifecycle()
@@ -206,7 +218,7 @@ fun ChatListScreen(
     val updates = LocalContext.current.appContainer.updates
     val update by updates.state.collectAsStateWithLifecycle()
     val updateDismissed by updates.dismissed.collectAsStateWithLifecycle()
-    val updateBanner = updates.enabled && showsUpdateBanner(update, updateDismissed)
+    val updateBanner = !rail && updates.enabled && showsUpdateBanner(update, updateDismissed)
     // The update banner, like any new first row, is brought into view by the topKey rule below.
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -227,7 +239,7 @@ fun ChatListScreen(
     var startingChat by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
-    val say: (String) -> Unit = { text -> scope.launch { snackbar.showSnackbar(text) } }
+    val say: (String) -> Unit = { text -> if (rail) sayAnywhere(context, text) else scope.launch { snackbar.showSnackbar(text) } }
 
     // Reload while visible and at once on every return to the screen. Not before the account is checked.
     LifecycleResumeEffect(session) {
@@ -354,7 +366,7 @@ fun ChatListScreen(
     // The reminder is for an ERP the organisation supplied, not one to type.
     val organisation by container.organisation.state.collectAsStateWithLifecycle()
     val erpGiven = organisation?.erp != null
-    val pairShown = erpGiven && erpLinkKnown && unpaired && pairReminder.due && !searching
+    val pairShown = !rail && erpGiven && erpLinkKnown && unpaired && pairReminder.due && !searching
     // Under the header, one line at most: the connection (no network, or the server not answering;
     // the list's failed reloads say nothing else then), else "notifications are off". With no list
     // yet the empty pane says it instead. Offline, push looks broken too: its line waits.
@@ -382,7 +394,7 @@ fun ChatListScreen(
     val notifyProblem = rememberNotifyProblem(LocalContext.current.appContainer.pushRegistrar, notifyNotices, noticeAccount)
     val notifyShown = notifyProblem != null && connection == null && live && !searching
     // Only an error the connection line does not already tell gets the row in the list.
-    val listError = load.error?.takeIf { it !is TalkError.Network && live }
+    val listError = load.error?.takeIf { it !is TalkError.Network && live && !rail }
     val drawn = rooms.isNotEmpty() && orderKnown
     // The key of the list's first row, in the order the list below draws them (null: no list).
     val topKey: String? = when {
@@ -464,19 +476,32 @@ fun ChatListScreen(
         }
     }
 
+    val setStatus: (() -> Unit)? = if (!statusUi.available) null else ({
+        // Not read yet (or the presets are missing): ask again while the sheet opens.
+        if (!statusUi.loaded || statusUi.predefined.isEmpty()) ownStatus.refresh()
+        editingStatus = true
+    })
     Scaffold(
         topBar = {
-            Column {
+            if (rail) {
+                RailTop(
+                    session = session,
+                    status = statusUi,
+                    onSetStatus = setStatus,
+                    onExpand = { pane?.onExpand?.invoke() },
+                    filter = filter,
+                    waiting = savedLine?.list ?: connection?.text ?: load.error?.takeIf { live }?.userMessage(),
+                )
+            } else Column {
                 ProfileBar(
                     session = session,
                     // Before the status is asked for: "…" where it will be, and nothing to tap.
                     status = if (statusUi.available) statusUi else OwnStatusUi(available = session.capabilities.userStatus),
-                    onSetStatus = if (!statusUi.available) null else ({
-                        // Not read yet (or the presets are missing): ask again while the sheet opens.
-                        if (!statusUi.loaded || statusUi.predefined.isEmpty()) ownStatus.refresh()
-                        editingStatus = true
-                    }),
+                    onSetStatus = setStatus,
                 ) {
+                    pane?.onShrink?.let { shrink ->
+                        IconButton(onClick = shrink) { Icon(Icons.AutoMirrored.Outlined.MenuOpen, contentDescription = "Show icons only") }
+                    }
                     IconButton(
                         enabled = session.checked,
                         onClick = {
@@ -595,7 +620,7 @@ fun ChatListScreen(
                         // "x:" cannot meet a room token ([a-z0-9] only). At the top: the keyboard
                         // covers the middle of the list.
                         item(key = "x:nomatch") {
-                            NothingShown(nothing, onShowAll = if (filter == RoomFilter.All) null else ({ show(RoomFilter.All) }))
+                            if (!rail) NothingShown(nothing, onShowAll = if (filter == RoomFilter.All) null else ({ show(RoomFilter.All) }))
                         }
                     }
                     // Opening a conversation puts the keyboard away (it would cover the room beside
@@ -608,6 +633,7 @@ fun ChatListScreen(
                             shift = shifts[room.partnerUserId]?.state ?: ShiftState.Unknown,
                             mutedCount = mutedShown[room.token] ?: 0,
                             selected = room.token == selectedToken,
+                            rail = rail,
                             draft = draftLines[room.token]?.text,
                             notSent = failed?.let { drafts.preview(it.text) },
                             onClick = {
@@ -647,6 +673,7 @@ fun ChatListScreen(
                                     // While searching every folder shows open: a tap would change
                                     // a stored state nobody sees, so it does nothing (as on desktop).
                                     is FolderSection.InFolder -> FolderHeader(
+                                        rail = rail,
                                         name = section.folder.name,
                                         rollup = rows.rollup,
                                         closed = rows.closed,
@@ -656,6 +683,7 @@ fun ChatListScreen(
                                         onLongPress = { if (live) overlays.menuFor = section.folder.id else say(WAITING_FOR_SERVER) },
                                     )
                                     FolderSection.Other -> FolderHeader(
+                                        rail = rail,
                                         name = OTHER_SECTION_NAME,
                                         rollup = rows.rollup,
                                         closed = rows.closed,
@@ -677,6 +705,7 @@ fun ChatListScreen(
                         // "x:" cannot meet a room token ([a-z0-9] only).
                         item(key = "x:archived") {
                             FolderHeader(
+                                rail = rail,
                                 name = "Archived",
                                 rollup = archivedRollup,
                                 closed = !showArchived,
@@ -840,6 +869,8 @@ private fun RoomRow(
     /** The part of the unread number that was muted: grey, the rest keeps the colours. */
     mutedCount: Int,
     selected: Boolean,
+    /** Only the picture, with the unread number on it. */
+    rail: Boolean,
     draft: String?,
     notSent: String?,
     onClick: () -> Unit,
@@ -881,6 +912,9 @@ private fun RoomRow(
         hovered -> colors.bgHover
         else -> MaterialTheme.colorScheme.background
     }
+    // The words fade as the list narrows; the picture stays where it is.
+    val words = animateFloatAsState(if (rail) 0f else 1f, tween(PANE_MILLIS), label = "words")
+    val wordsShown by remember { derivedStateOf { words.value > 0f } }
     val chipFill = if (selected) MaterialTheme.colorScheme.background else colors.bgSelected
     Row(
         modifier = Modifier
@@ -888,6 +922,12 @@ private fun RoomRow(
             .background(ground)
             // Not `selected`: TalkBack would read every other row as an unchecked toggle.
             .then(if (selected) Modifier.semantics { stateDescription = "Open" } else Modifier)
+            .then(
+                if (!rail) Modifier else Modifier.semantics {
+                    contentDescription = listOf(room.displayName, if (notSent != null) "Not sent" else if (draft != null) "Draft" else "", unreadWords(loudCount, room.unreadMention, room.unreadMentionDirect, muted = mutedCount))
+                        .filter { it.isNotEmpty() }.joinToString(", ")
+                },
+            )
             .hoverable(hover)
             // A right-click opens what touch and hold opens.
             .onSecondaryClick(onLongClick)
@@ -899,6 +939,7 @@ private fun RoomRow(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Box {
         if (room.isOneToOne) {
             // Presence disc bottom right, shift square bottom left.
             StatusAvatar(
@@ -918,8 +959,33 @@ private fun RoomRow(
                 size = 52.dp,
             )
         }
+        if (rail && notSent != null) {
+            // "Not sent:" of the whole row: it waits for the user.
+            Box(
+                Modifier.align(Alignment.TopStart).offset(x = (-6).dp, y = (-4).dp).clearAndSetSemantics { }
+                    .clip(CircleShape).background(ground).padding(2.dp).size(20.dp).clip(CircleShape).background(colors.danger),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.PriorityHigh, contentDescription = null, tint = colors.inkOn(colors.danger), modifier = Modifier.size(13.dp))
+            }
+        }
+        if (rail && (unread || room.unreadMention)) {
+            val grey = quiet && !room.unreadMentionDirect
+            // One number: what calls for you, else what was muted; "@" where only a mention is known.
+            val count = if (loudCount > 0) loudCount else mutedCount
+            Box(
+                Modifier.align(Alignment.TopEnd).offset(x = 10.dp, y = (-6).dp).clearAndSetSemantics { }
+                    .clip(CircleShape).background(ground).padding(2.dp),
+            ) {
+                Badge(
+                    if (count > 0) countText(count) else "@", muted = grey,
+                    fill = colors.unreadFill(room.unreadMention, room.unreadMentionDirect),
+                )
+            }
+        }
+        }
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
+        if (wordsShown) Column(Modifier.weight(1f).graphicsLayer { alpha = words.value }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     Text(

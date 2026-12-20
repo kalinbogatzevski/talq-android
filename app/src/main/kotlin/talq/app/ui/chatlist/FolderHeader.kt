@@ -6,6 +6,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -67,6 +68,8 @@ fun FolderHeader(
     closed: Boolean,
     onToggle: (() -> Unit)?,
     onLongPress: (() -> Unit)?,
+    /** In the strip of icons: its name small, with its number under it while it is closed. */
+    rail: Boolean = false,
 ) {
     val colors = TalqTheme.colors
     val showBadge = rollupShowsBadge(rollup)
@@ -102,9 +105,27 @@ fun FolderHeader(
                     )
                 },
             )
-            .padding(start = 14.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = if (rail) 6.dp else 14.dp, end = if (rail) 6.dp else 16.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (rail) {
+            Column(
+                Modifier.fillMaxWidth().clearAndSetSemantics {
+                    contentDescription = listOf(name, unreadWords(rollup.unread, rollup.mention, rollup.directMention, muted = rollup.muted))
+                        .filter { it.isNotEmpty() }.joinToString(", ")
+                },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(name, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Open, its chats show their own.
+                if (closed && showBadge) {
+                    Badge(countText(rollup.unread), muted = false, fill = fill)
+                } else if (closed && rollup.muted > 0) {
+                    Badge(countText(rollup.muted), muted = true)
+                }
+            }
+            return@Row
+        }
         Icon(
             Icons.Filled.KeyboardArrowDown,
             contentDescription = null,
