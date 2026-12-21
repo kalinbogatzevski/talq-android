@@ -1,5 +1,20 @@
 package talq.app.ui.chatlist
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
+import talq.app.ui.topics.topicUnread
+import talq.app.ui.topics.generalUnread
+import talq.app.ui.room.MAIN_CHAT
+import talq.core.model.NotificationLevel
+import talq.core.model.TalkThreadInfo
+import talq.core.model.Room
+import talq.core.repo.TalkSession
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
@@ -68,7 +83,7 @@ internal fun ListTopicRows(topics: ListTopics, onPicked: () -> Unit = {}) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ListTopicRow(
+internal fun ListTopicRow(
     mark: String, title: String, unread: Int, mention: Boolean, direct: Boolean, muted: Boolean, open: Boolean,
     /** Unread, how many not known (beyond what was read of it). */
     dot: Boolean = false,
@@ -121,5 +136,49 @@ private fun ListTopicRow(
                     fill = colors.unreadFill(mention, direct))
             }
         }
+    }
+}
+
+/**
+ * The topics of a conversation that is not open, unfolded under its row by its arrow (phones, and every other
+ * conversation on a tablet): the main chat, then the topics, newest first and muted ones last, as they load.
+ */
+@Composable
+internal fun UnfoldedTopics(session: TalkSession, room: Room, onOpen: (RoomTab) -> Unit) {
+    val repo = remember(session, room.token) { session.topics(room.token) }
+    val tracker = remember(session, room.token) { session.unread(room.token) }
+    // Again whenever the conversation's line in the list changes: a closed one has no live messages to follow.
+    var tries by remember { mutableIntStateOf(0) }
+    LaunchedEffect(repo, tracker, room.lastMessage?.id, room.lastReadMessage, room.unreadMessages, tries) {
+        repo.refresh()
+        tracker.refresh(force = true)
+    }
+    val topics by repo.topics.collectAsStateWithLifecycle()
+    val load by repo.state.collectAsStateWithLifecycle()
+    val unread by tracker.state.collectAsStateWithLifecycle()
+    val ordered = remember(topics) {
+        topics.sortedWith(compareBy<TalkThreadInfo> { it.attendee.notificationLevel == NotificationLevel.NEVER }.thenByDescending { it.thread.lastActivity })
+    }
+    val main = generalUnread(unread)
+    ListTopicRow("\u2605", MAIN_CHAT, main.count, main.mentioned, main.direct, false, open = false, onClick = { onOpen(RoomTab.General) }, onMenu = null)
+    for (t in ordered) {
+        val u = topicUnread(session, unread, room.lastReadMessage, t)
+        val parts = splitTopicTitle(t.title)
+        ListTopicRow(
+            if (parts.icon.isNotEmpty()) parts.icon else "#", if (parts.icon.isNotEmpty()) parts.name else t.title,
+            u.count, u.mentioned, u.direct, t.attendee.notificationLevel == NotificationLevel.NEVER, open = false, dot = u.dot,
+            onClick = { onOpen(RoomTab.Topic(t.id)) }, onMenu = null,
+        )
+    }
+    if (ordered.isEmpty() && !load.loaded && load.error != null) {
+        Text(
+            "Couldn't load the topics. Tap to try again", style = MaterialTheme.typography.bodySmall, color = TalqTheme.colors.accentText,
+            modifier = Modifier.clickable(role = Role.Button) { tries++ }.padding(start = 86.dp, top = 8.dp, bottom = 10.dp, end = 16.dp),
+        )
+    } else if (ordered.isEmpty() && !load.loaded) {
+        Text(
+            "Loading topics…", style = MaterialTheme.typography.bodySmall, color = TalqTheme.colors.textSecondary,
+            modifier = Modifier.padding(start = 86.dp, top = 8.dp, bottom = 10.dp),
+        )
     }
 }

@@ -1,0 +1,4 @@
+Topics under their conversation, on phones too
+• Settings > Appearance > Topics: choose "Under the conversation in the list"
+• An arrow beside a conversation unfolds its topics, with their unread numbers
+• Tap a topic to open it; the arrow folds them away again

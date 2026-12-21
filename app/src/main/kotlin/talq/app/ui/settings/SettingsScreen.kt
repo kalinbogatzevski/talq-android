@@ -648,17 +648,19 @@ private fun AppearanceSection() {
     // Only where the list and a conversation can stand side by side (TwoPane), in either direction of the screen.
     val screen = LocalConfiguration.current
     val across = maxOf(screen.screenWidthDp, screen.screenHeightDp)
-    if (across >= TwoPaneMinWidth.value && minOf(screen.screenWidthDp, screen.screenHeightDp) >= TWO_PANE_MIN_HEIGHT_DP) {
-        val topicView by appearance.topicView.collectAsStateWithLifecycle()
-        ChoiceSetting(
-            title = "Topics", picked = topicView,
-            choices = listOf(
-                Choice(TopicView.Column, "Beside the messages", "A column with the last message and the unread number of each"),
-                Choice(TopicView.Bar, "Above the messages", "A bar with a button for the whole list"),
-                Choice(TopicView.List, "Under the conversation", "In the conversation list, under the open one; beside it while the list is icons"),
-            ),
-            onPick = appearance::setTopicView,
-        )
+    val twoPanes = across >= TwoPaneMinWidth.value && minOf(screen.screenWidthDp, screen.screenHeightDp) >= TWO_PANE_MIN_HEIGHT_DP
+    val topicView by appearance.topicView.collectAsStateWithLifecycle()
+    ChoiceSetting(
+        // Without room beside the messages a column is the tabs: say so, not a choice that cannot be.
+        title = "Topics", picked = if (!twoPanes && topicView == TopicView.Column) TopicView.Bar else topicView,
+        choices = listOfNotNull(
+            Choice(TopicView.Bar, "Tabs above the messages", "A row of tabs, and a button for the whole list"),
+            Choice(TopicView.Column, "Beside the messages", "A column with the last message and the unread number of each (tablets)").takeIf { twoPanes },
+            Choice(TopicView.List, "Under the conversation in the list", "An arrow beside a conversation unfolds its topics, with their unread numbers"),
+        ),
+        onPick = appearance::setTopicView,
+    )
+    if (twoPanes) {
         val listMode by appearance.listMode.collectAsStateWithLifecycle()
         ChoiceSetting(
             title = "Conversation list", picked = listMode,

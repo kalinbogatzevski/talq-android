@@ -1,5 +1,8 @@
 package talq.app.ui.chatlist
 
+import talq.core.model.TopicView
+import androidx.compose.ui.draw.rotate
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import talq.app.ui.adaptive.LocalListTopics
 import talq.app.ui.adaptive.TWO_PANE_MIN_HEIGHT_DP
 import androidx.compose.ui.platform.LocalConfiguration
@@ -215,7 +218,6 @@ fun ChatListScreen(
 ) {
     // Icons and counters only. What has no room there (search, notices) waits for the whole list.
     val rail = pane?.rail == true
-    val listTopics = LocalListTopics.current
     val colors = TalqTheme.colors
     // The folders stand before the list: it shows the conversations of the one that is lit there, without headers.
     val inStrip = pane?.strip != null && (rail || pane.over)
@@ -223,6 +225,11 @@ fun ChatListScreen(
     val stripShare = pane?.strip
     val stripDrawn by remember(stripShare) { derivedStateOf { (stripShare?.value ?: 0f) > 0f } }
     val container = LocalContext.current.appContainer
+    val listTopics = LocalListTopics.current
+    // Topics > Under the conversation: the arrows that unfold a conversation's topics, and which are unfolded.
+    val topicsUnder = container.appearance.topicView.collectAsStateWithLifecycle().value == TopicView.List
+    var unfoldedRooms by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var foldedOpen by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val serverRooms by session.rooms.rooms.collectAsStateWithLifecycle()
     val load by session.rooms.state.collectAsStateWithLifecycle()
     val start by container.saved.collectAsStateWithLifecycle()
@@ -785,7 +792,12 @@ fun ChatListScreen(
                     // the list on a wide window).
                     val roomItem: @Composable (Room) -> Unit = { room ->
                         val failed = unsent[room.token]
-                        val under = listTopics.value?.takeIf { it.token == room.token && room.token == selectedToken && !rail }
+                        val shownUnder = listTopics.value?.takeIf { it.token == room.token && room.token == selectedToken && !rail }
+                        // The open one's topics are under it by themselves: its arrow folds them away.
+                        val under = shownUnder?.takeIf { room.token !in foldedOpen }
+                        // Any other conversation with topics: an arrow unfolds them (the open one's are there already).
+                        val foldable = topicsUnder && !rail && shownUnder == null && live && session.checked &&
+                            (room.token in withTopics || room.lastMessageTopicId != 0L)
                         Column {
                         RoomRow(
                             session, room, now,
@@ -814,7 +826,31 @@ fun ChatListScreen(
                             },
                             // All of it is the server's to do.
                             onLongClick = { if (live) roomMenu.menuFor = room.token else say(WAITING_FOR_SERVER) },
+                            unfolded = when {
+                                shownUnder != null -> room.token !in foldedOpen
+                                foldable -> room.token in unfoldedRooms
+                                else -> null
+                            },
+                            // One state for both: folded while open is folded when closed, and the other way round.
+                            onUnfold = {
+                                val open = if (shownUnder != null) room.token !in foldedOpen else room.token in unfoldedRooms
+                                if (open) {
+                                    foldedOpen = foldedOpen + room.token
+                                    unfoldedRooms = unfoldedRooms - room.token
+                                } else {
+                                    foldedOpen = foldedOpen - room.token
+                                    unfoldedRooms = unfoldedRooms + room.token
+                                }
+                            },
                         )
+                        if (foldable && room.token in unfoldedRooms) {
+                            UnfoldedTopics(session, room, onOpen = { tab ->
+                                focusManager.clearFocus()
+                                pane?.onClose?.invoke()
+                                if (!beside) leavingFor = room.token
+                                if (tab is RoomTab.Topic) onOpenTopic(room.token, tab.id) else onOpenRoom(room.token, RoomTab.KEY_GENERAL)
+                            })
+                        }
                         // Picked in a list opened over the icons: it goes, as for a conversation.
                         if (under != null) ListTopicRows(under, onPicked = { pane?.onClose?.invoke() })
                         }
@@ -1051,6 +1087,9 @@ private fun RoomRow(
     onClick: () -> Unit,
     onOpenTopic: (topicId: Long) -> Unit,
     onLongClick: () -> Unit,
+    /** Its topics folded under it (Topics > Under the conversation): false folded, true open, null no arrow. */
+    unfolded: Boolean? = null,
+    onUnfold: () -> Unit = {},
 ) {
     val themed = TalqTheme.colors
     // On the open one's ground the quietest inks would be hard to read.
@@ -1261,6 +1300,16 @@ private fun RoomRow(
                         }
                     }
                 }
+            }
+        }
+        if (unfolded != null && !rail) {
+            IconButton(onClick = onUnfold, modifier = Modifier.padding(start = 4.dp).size(40.dp)) {
+                Icon(
+                    Icons.Filled.KeyboardArrowDown,
+                    contentDescription = if (unfolded) "Fold its topics" else "Show its topics",
+                    tint = colors.textSecondary,
+                    modifier = Modifier.rotate(if (unfolded) 180f else 0f),
+                )
             }
         }
     }

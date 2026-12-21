@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.24.0
+
+- **Topics under their conversation, on phones too**: Settings > Appearance > Topics now shows on every phone, with the
+  choice "Under the conversation in the list". An arrow beside a conversation with topics unfolds them, with their
+  unread numbers; tap one to open it.
+- **On a tablet** every conversation can unfold its topics, not only the open one, and the open one's arrow folds them
+  away.
+
 ## 0.23.0
 
 - **Topics under their conversation, in the list** on a tablet: a third choice in Settings > Appearance > Topics, or in
