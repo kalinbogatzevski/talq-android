@@ -1,0 +1,5 @@
+New Settings
+• A start page with search, and one row per part with a line on what it holds
+• Themes and chat backgrounds as samples, every choice right on the page
+• Notification problems in plain words, with Try again and Run diagnostics
+• Side by side on a tablet; better with TalkBack and large text

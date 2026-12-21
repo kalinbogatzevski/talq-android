@@ -1,5 +1,31 @@
 package talq.app.ui.settings
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.offset
+import android.content.res.Configuration
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.foundation.Image
 import androidx.compose.ui.layout.ContentScale
 import talq.app.ui.login.hostLine
@@ -143,356 +169,289 @@ fun SettingsScreen(
         onPauseOrDispose { }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                // The version is what a tester reads out first: in the bar, not only at the end of About.
-                title = {
+    // Each section on its own page, the start page lists them with a search; on a wide screen the two side by side.
+    val pages = listOfNotNull(
+        SettingsPage(
+            "account", "Account", Icons.Outlined.AccountCircle,
+            session.user.displayName.ifEmpty { session.user.userId } + "\u00A0\u00B7 " + serverHost(session.client.serverUrl),
+            "account server talk version picture log out logout sign out signout profile",
+        ) {
+                // Your own status is set from the conversation list's header, not here. The own picture is changed both
+                // there (in the status sheet) and here: without the server's user status app there is no sheet.
+                val ownPicture = context.appContainer.ownPicture
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OwnPictureAvatar(session, ownPicture, 52.dp, editable = session.checked)
+                    Spacer(Modifier.width(12.dp))
                     Column {
-                        Text("Settings", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "$appName for Android ${BuildConfig.VERSION_NAME}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
-                            maxLines = 1,
+                            session.user.displayName.ifEmpty { session.user.userId },
+                            style = MaterialTheme.typography.titleMedium,
                         )
+                        Text(session.user.userId, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
                     }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-            )
+                }
+                // Nothing is sent for an account the server has not answered for yet (the picture is no control then).
+                if (session.checked) {
+                    // In line with the name above; only while there is something to say.
+                    OwnPictureOutcome(ownPicture, Modifier.padding(start = 80.dp, end = 16.dp, bottom = 6.dp))
+                }
+                // The account's address stays the one shown. Only while its requests go through another way in (an
+                // organisation's door, spec 5.12), a second muted line names it; nothing on home, nothing without doors.
+                val entry = session.client.route?.state?.collectAsStateWithLifecycle()?.value
+                val through = entry?.let { s -> s.active.takeIf { it > 0 }?.let { "via " + s.points.logHost(it) } }
+                SettingRow("Server", serverHost(session.client.serverUrl), detail = through)
+                // Ways in the organisation's file lists that this account does not use yet (spec 5.15, rule 2): one quiet
+                // line each, with Use; nothing anywhere else. Only on the organisation's own server, where a door is used.
+                val offering by context.appContainer.organisation.state.collectAsStateWithLifecycle()
+                offering?.takeIf { sameServer(it.server, session.client.serverUrl) }?.entriesToAccept?.forEach { door ->
+                    EntryOfferRow(door) { context.appContainer.organisation.acceptEntry(door) }
+                }
+                SettingRow("Talk version", session.capabilities.talkVersion.ifEmpty { "unknown" })
+
+
+            Spacer(Modifier.height(16.dp))
+                OutlinedButton(
+                    onClick = { confirmLogout = true },
+                    enabled = !loggingOut,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                ) {
+                    Text(if (loggingOut) "Logging out…" else "Log out", color = colors.danger)
+                }
+            Spacer(Modifier.height(24.dp))
         },
-    ) { padding ->
-        val scroll = rememberScrollState()
-        // Where the Notifications section starts in the scrolled column, once it was laid out.
-        var notificationsTop by remember { mutableIntStateOf(-1) }
-        var shownNotifications by rememberSaveable { mutableStateOf(false) }
-        LaunchedEffect(notificationsTop) {
-            if (showNotifications && !shownNotifications && notificationsTop >= 0) {
-                shownNotifications = true
-                scroll.animateScrollTo(notificationsTop)
-            }
-        }
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(scroll)) {
-            // Your own status is set from the conversation list's header, not here. The own picture is changed both
-            // there (in the status sheet) and here: without the server's user status app there is no sheet.
-            SectionLabel("Account")
-            val ownPicture = context.appContainer.ownPicture
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OwnPictureAvatar(session, ownPicture, 52.dp, editable = session.checked)
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(
-                        session.user.displayName.ifEmpty { session.user.userId },
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(session.user.userId, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
-                }
-            }
-            // Nothing is sent for an account the server has not answered for yet (the picture is no control then).
-            if (session.checked) {
-                // In line with the name above; only while there is something to say.
-                OwnPictureOutcome(ownPicture, Modifier.padding(start = 80.dp, end = 16.dp, bottom = 6.dp))
-            }
-            // The account's address stays the one shown. Only while its requests go through another way in (an
-            // organisation's door, spec 5.12), a second muted line names it; nothing on home, nothing without doors.
-            val entry = session.client.route?.state?.collectAsStateWithLifecycle()?.value
-            val through = entry?.let { s -> s.active.takeIf { it > 0 }?.let { "via " + s.points.logHost(it) } }
-            SettingRow("Server", session.client.serverUrl.removePrefix("https://"), detail = through)
-            // Ways in the organisation's file lists that this account does not use yet (spec 5.15, rule 2): one quiet
-            // line each, with Use; nothing anywhere else. Only on the organisation's own server, where a door is used.
-            val offering by context.appContainer.organisation.state.collectAsStateWithLifecycle()
-            offering?.takeIf { sameServer(it.server, session.client.serverUrl) }?.entriesToAccept?.forEach { door ->
-                EntryOfferRow(door) { context.appContainer.organisation.acceptEntry(door) }
-            }
-            SettingRow("Talk version", session.capabilities.talkVersion.ifEmpty { "unknown" })
-
-            Divider()
-            SectionLabel("Appearance")
-            AppearanceSection()
-
-            Divider()
-            SectionLabel("Folders")
-            FoldersSection()
-
-            Divider()
-            SectionLabel("Sync")
-            SettingsSyncSection()
-
-            Divider()
-            Box(Modifier.onGloballyPositioned { notificationsTop = it.positionInParent().y.toInt() }) {
-                SectionLabel("Notifications")
-            }
-            // Push can be registered and still silent: Android itself may be blocking TalQ.
-            val blocked = pushStatus == PushStatus.Active && !notificationsAllowed
-            val (headline, detail, tone) =
-                if (blocked) {
-                    Triple("Blocked on this phone", "Android is not letting $appName show notifications. Allow them in the system settings.", Tone.Bad)
-                } else if (!session.checked) {
-                    Triple(WAITING_FOR_SERVER, null, Tone.Neutral)
-                } else {
-                    describe(pushStatus, appName)
-                }
-            SettingRow(
-                title = "Push notifications",
-                value = headline,
-                detail = detail,
-                valueColor = when (tone) {
-                    Tone.Good -> colors.online
-                    Tone.Bad -> colors.danger
-                    Tone.Neutral -> colors.textSecondary
-                },
-                disc = true,
-            )
-            if (session.checked) Row(Modifier.padding(horizontal = 8.dp)) {
-                when (pushStatus) {
-                    PushStatus.Active ->
-                        TextButton(onClick = { openNotificationSettings(context) }) { Text("Notification settings") }
-                    PushStatus.NoDistributor -> {
-                        TextButton(onClick = { openDistributorStorePage(context) }) { Text("Get ntfy") }
-                        TextButton(onClick = { push.retry() }) { Text("Check again") }
+        SettingsPage(
+            "appearance", "Appearance", Icons.Outlined.Palette, "Theme, chat background, topics, interface size",
+            "theme dark mode light colours colors background pattern wallpaper topics tabs column list icons interface size zoom text font scale",
+        ) { AppearanceSection() },
+        SettingsPage(
+            "notifications", "Notifications and sounds", Icons.Outlined.Notifications,
+            if (pushStatus == PushStatus.Active && !notificationsAllowed) "Blocked on this phone" else describe(pushStatus, appName).first,
+            "notifications push ntfy google alerts mentions sound tone ringtone vibrate mute silent calls full screen",
+            attention = (pushStatus == PushStatus.Active && !notificationsAllowed) || pushStatus is PushStatus.Error,
+        ) {
+                // Push can be registered and still silent: Android itself may be blocking TalQ.
+                val blocked = pushStatus == PushStatus.Active && !notificationsAllowed
+                val (headline, detail, tone) =
+                    if (blocked) {
+                        Triple("Blocked on this phone", "Android is not letting $appName show notifications. Allow them in the system settings.", Tone.Bad)
+                    } else if (!session.checked) {
+                        Triple(WAITING_FOR_SERVER, null, Tone.Neutral)
+                    } else {
+                        describe(pushStatus, appName)
                     }
-                    PushStatus.ServerDisabled, PushStatus.Unknown, is PushStatus.Error ->
-                        TextButton(onClick = { push.retry() }) { Text("Try again") }
-                    PushStatus.Registering -> Unit
-                }
-            }
-            // The two message alerts; their sound and importance are Android's settings.
-            fun openAlert(kind: NotificationKind) {
-                if (notificationsAllowed) openChannelSettings(context, TalqNotifications.channelId(context, kind)) else openNotificationSettings(context)
-            }
-            AlertRow("Direct messages and mentions", directAlert) { openAlert(NotificationKind.Direct) }
-            AlertRow("Group and other messages", otherAlert) { openAlert(NotificationKind.Other) }
-            // Which route delivers push: Google Play services (built in) or an app such as ntfy.
-            val pushRoutes by push.routes.collectAsStateWithLifecycle()
-            val routes = pushRoutes.all
-            val currentRoute = pushRoutes.current
-            var choosingRoute by remember { mutableStateOf(false) }
-            val inUse = routes.firstOrNull { it.packageName == currentRoute }
-            if (inUse != null) {
-                SettingRow(title = "Delivered by", value = inUse.label)
-                if (routes.size > 1 && session.checked) {
-                    Row(Modifier.padding(horizontal = 8.dp)) {
-                        TextButton(onClick = { choosingRoute = true }) { Text("Change") }
-                    }
-                }
-            }
-            if (isHonorOrHuawei()) {
-                Text(
-                    "Also needed here: Settings \u203a Apps \u203a App launch \u203a $appName \u203a Manage manually.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textMuted,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
-            if (choosingRoute) {
-                ZoomedAlertDialog(
-                    onDismissRequest = { choosingRoute = false },
-                    title = { Text("Deliver notifications through") },
-                    text = {
-                        Column {
-                            routes.forEach { route ->
-                                val pick = {
-                                    choosingRoute = false
-                                    push.useRoute(route.packageName)
-                                }
-                                Row(
-                                    Modifier.fillMaxWidth().clickable(onClick = pick).padding(vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    RadioButton(selected = route.packageName == currentRoute, onClick = pick)
-                                    Spacer(Modifier.width(8.dp))
-                                    Column {
-                                        Text(route.label, style = MaterialTheme.typography.bodyLarge)
-                                        Text(
-                                            if (route.builtIn) "Built in: nothing else to install" else "A separate push app",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colors.textMuted,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = { TextButton(onClick = { choosingRoute = false }) { Text("Close") } },
-                )
-            }
-
-            Divider()
-            SectionLabel("Sounds")
-            SoundsSection()
-
-            Divider()
-            SectionLabel("App lock")
-            AppLockSection()
-
-            // Android 14 and later can take full-screen access away (the user, or the store for
-            // apps it does not see as calling apps): a call then only shows a notification, also
-            // on the lock screen, and nothing else would say why.
-            if (callsAvailable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                Divider()
-                SectionLabel("Calls")
                 SettingRow(
-                    title = "Incoming calls",
-                    value = if (fullScreenCalls) "Full screen" else "Notification only",
-                    detail = if (fullScreenCalls) null else
-                        "Calls ring as a notification only.",
-                    valueColor = if (fullScreenCalls) colors.online else colors.danger,
+                    title = "Push notifications",
+                    value = headline,
+                    detail = detail,
+                    valueColor = when (tone) {
+                        Tone.Good -> colors.online
+                        Tone.Bad -> colors.danger
+                        Tone.Neutral -> colors.textSecondary
+                    },
                     disc = true,
                 )
-                if (!fullScreenCalls) {
-                    Row(Modifier.padding(horizontal = 8.dp)) {
-                        TextButton(onClick = { openFullScreenCallSettings(context) }) { Text("Allow full screen") }
+                // Right under the line it acts on, its words in line with the text above.
+                if (session.checked) Row(Modifier.padding(start = 4.dp).offset(y = (-6).dp)) {
+                    when (pushStatus) {
+                        PushStatus.Active ->
+                            TextButton(onClick = { openNotificationSettings(context) }) { Text("Notification settings") }
+                        PushStatus.NoDistributor -> {
+                            TextButton(onClick = { openDistributorStorePage(context) }) { Text("Get ntfy") }
+                            TextButton(onClick = { push.retry() }) { Text("Check again") }
+                        }
+                        PushStatus.ServerDisabled, PushStatus.Unknown, is PushStatus.Error -> {
+                            TextButton(onClick = { push.retry() }) { Text("Try again") }
+                            TextButton(onClick = onOpenDiagnostics) { Text("Run diagnostics") }
+                        }
+                        PushStatus.Registering -> Unit
                     }
                 }
-            }
-
-            if (session.checked) {
-                Divider()
-                SectionLabel("Shift status")
-                ShiftSection(context.appContainer.shift)
-            }
-
-            Divider()
-            SectionLabel("Diagnostics")
-            Column(Modifier.fillMaxWidth().clickable(onClick = onOpenDiagnostics).padding(horizontal = 16.dp, vertical = 10.dp)) {
-                Text("Connection diagnostics", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    "Checks the server, push, call signaling and every STUN/TURN address, and makes a report to send for support.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textMuted,
-                )
-            }
-
-            Divider()
-            SectionLabel("About")
-            SettingRow("$appName for Android", BuildConfig.VERSION_NAME)
-            // The release's codename opens its own screen (picture and story), as desktop's About does.
-            Row(
-                Modifier.fillMaxWidth()
-                    .clickable(onClickLabel = "Open About this release", onClick = onOpenAboutRelease)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Codename ${BuildConfig.CODENAME}", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        "About this release: its picture and its story.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textMuted,
-                    )
+                // The two message alerts; their sound and importance are Android's settings.
+                fun openAlert(kind: NotificationKind) {
+                    if (notificationsAllowed) openChannelSettings(context, TalqNotifications.channelId(context, kind)) else openNotificationSettings(context)
                 }
-                Spacer(Modifier.width(12.dp))
-                Text("\u2726", style = MaterialTheme.typography.bodyLarge, color = colors.amber)
-            }
-            // The store shows only the newest version's notes: the whole list, for an update that skipped some.
-            Column(
-                Modifier.fillMaxWidth()
-                    .clickable(onClickLabel = "Open the list of changes") { openApprovalPage(context, CHANGES_URL) }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-            ) {
-                Text("What's new", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    "Every version's changes, also the ones an update skipped.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textMuted,
-                )
-            }
-            // Google Play asks for the privacy policy inside the app too, not only on the store page.
-            Column(
-                Modifier.fillMaxWidth()
-                    .clickable(onClickLabel = "Open the privacy policy") { openApprovalPage(context, PRIVACY_URL) }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-            ) {
-                Text("Privacy", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    "What the app keeps, what it sends where, and what signing out deletes.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textMuted,
-                )
-            }
-            // Organisation mode: which organisation this phone is set up for, with its logo.
-            val aboutOrg by context.appContainer.organisation.state.collectAsStateWithLifecycle()
-            aboutOrg?.let { org ->
-                val logo = rememberOrgLogo(org.logo, org.issued)
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    logo?.let {
-                        Image(it, contentDescription = null, modifier = Modifier.size(32.dp), contentScale = ContentScale.Fit)
-                        Spacer(Modifier.width(12.dp))
-                    }
-                    Column {
-                        Text("Organisation", style = MaterialTheme.typography.bodyLarge)
-                        Text(org.name, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
-                    }
-                }
-                // A refreshed brand file with another server waits for the next sign-in.
-                val moved by context.appContainer.organisation.addressChange.collectAsStateWithLifecycle()
-                moved?.let { change ->
-                    Text(
-                        if (change.oldServer == change.newServer) {
-                            "The organisation's ERP address changed. Sign out and tap \"Use the new address\" to take it."
-                        } else {
-                            "The organisation moved to " + change.newServer.removePrefix("https://") +
-                                ". Sign out and tap \"Use the new address\" to take it."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.amber,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
-                }
-            }
-            val updates = context.appContainer.updates
-            if (updates.enabled) {
-                val update by updates.state.collectAsStateWithLifecycle()
-                SettingRow(
-                    title = "Updates",
-                    value = when (val s = update) {
-                        UpdateState.Idle -> "Not checked yet"
-                        UpdateState.Checking -> "Checking\u2026"
-                        UpdateState.UpToDate -> "Up to date"
-                        is UpdateState.Available -> "${s.version} available"
-                        is UpdateState.Failed -> "Could not check"
-                    },
-                    detail = when (val s = update) {
-                        is UpdateState.Failed -> s.message
-                        is UpdateState.Available -> updateHowTo()
-                        else -> null
-                    },
-                    valueColor = when (update) {
-                        is UpdateState.Available -> colors.accentText
-                        is UpdateState.Failed -> colors.danger
-                        else -> colors.textSecondary
-                    },
-                )
-                Row(Modifier.padding(horizontal = 8.dp)) {
-                    val downloading by updates.downloading.collectAsStateWithLifecycle()
-                    if (update is UpdateState.Available) {
-                        TextButton(onClick = { updates.download() }, enabled = !downloading) {
-                            Text(if (downloading) "Downloading\u2026" else "Update")
+                SubLabel("Alerts")
+                AlertRow("Direct messages and mentions", directAlert) { openAlert(NotificationKind.Direct) }
+                AlertRow("Group and other messages", otherAlert) { openAlert(NotificationKind.Other) }
+                // Which route delivers push: Google Play services (built in) or an app such as ntfy.
+                val pushRoutes by push.routes.collectAsStateWithLifecycle()
+                val routes = pushRoutes.all
+                val currentRoute = pushRoutes.current
+                val inUse = routes.firstOrNull { it.packageName == currentRoute }
+                if (inUse != null && (routes.size < 2 || !session.checked)) {
+                    SettingRow(title = "Delivered by", value = inUse.label)
+                } else if (inUse != null) {
+                    SettingTitle("Delivered by")
+                    Column(Modifier.selectableGroup()) {
+                        routes.forEach { route ->
+                            OptionRow(
+                                route.label, if (route.builtIn) "Built in: nothing else to install" else "A separate push app",
+                                selected = route.packageName == currentRoute,
+                            ) { push.useRoute(route.packageName) }
                         }
                     }
-                    if (update !is UpdateState.Checking) TextButton(onClick = updates::checkNow) { Text("Check now") }
                 }
-            }
+                if (isHonorOrHuawei()) {
+                    Text(
+                        "Also needed here: Settings \u203a Apps \u203a App launch \u203a $appName \u203a Manage manually.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
 
-            Divider()
-            Spacer(Modifier.height(16.dp))
-            OutlinedButton(
-                onClick = { confirmLogout = true },
-                enabled = !loggingOut,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            ) {
-                Text(if (loggingOut) "Logging out…" else "Log out", color = colors.danger)
+
+
+            SubLabel("Sounds")
+            SoundsSection()
+            if (callsAvailable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                SubLabel("Calls")
+                    SettingRow(
+                        title = "Incoming calls",
+                        value = if (fullScreenCalls) "Full screen" else "Notification only",
+                        detail = if (fullScreenCalls) null else
+                            "Calls ring as a notification only.",
+                        valueColor = if (fullScreenCalls) colors.online else colors.danger,
+                        disc = true,
+                    )
+                    if (!fullScreenCalls) {
+                        Row(Modifier.padding(start = 4.dp).offset(y = (-6).dp)) {
+                            TextButton(onClick = { openFullScreenCallSettings(context) }) { Text("Allow full screen") }
+                        }
+                    }
+            
             }
-            Spacer(Modifier.height(24.dp))
-        }
-    }
+        },
+        SettingsPage(
+            "folders", "Folders and sync", Icons.Outlined.Folder, "Folders, and sync with your devices",
+            "folders groups sync devices desktop settings sync",
+        ) {
+            SubLabel("Folders")
+            FoldersSection()
+            SubLabel("Sync")
+            SettingsSyncSection()
+        },
+        SettingsPage("lock", "App lock", Icons.Outlined.Lock, "Ask for your fingerprint or screen lock", "lock fingerprint pin screen lock privacy") {
+            AppLockSection()
+        },
+        SettingsPage("shift", "Shift status", Icons.Outlined.Badge, "Who is on shift, from the organisation's ERP", "shift erp pair organisation") {
+            ShiftSection(context.appContainer.shift)
+        }.takeIf { session.checked },
+        SettingsPage(
+            "about", "About and help", Icons.Outlined.Info, "Diagnostics, what's new, privacy",
+            "about version update codename what's new changelog diagnostics connection report help support privacy organisation",
+        ) {
+            SubLabel("Diagnostics")
+                LinkRow(
+                    "Connection diagnostics", "Checks the connection to the server, push and calls, and makes a report for support.",
+                    onClickLabel = "Run the checks", onClick = onOpenDiagnostics,
+                )
+
+            SubLabel("About")
+                SettingRow("$appName for Android", BuildConfig.VERSION_NAME)
+                // The release's codename opens its own screen (picture and story), as desktop's About does.
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable(role = Role.Button, onClickLabel = "Open About this release", onClick = onOpenAboutRelease)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Codename ${BuildConfig.CODENAME}", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "About this release: its picture and its story.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textMuted,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text("\u2726", style = MaterialTheme.typography.bodyLarge, color = colors.amber)
+                }
+                // The store shows only the newest version's notes: the whole list, for an update that skipped some.
+                LinkRow(
+                    "What's new", "Every version's changes, also the ones an update skipped.", outside = true,
+                    onClickLabel = "Open the list of changes",
+                ) { openApprovalPage(context, CHANGES_URL) }
+                // Google Play asks for the privacy policy inside the app too, not only on the store page.
+                LinkRow(
+                    "Privacy", "What the app keeps, what it sends where, and what signing out deletes.", outside = true,
+                    onClickLabel = "Open the privacy policy",
+                ) { openApprovalPage(context, PRIVACY_URL) }
+                // Organisation mode: which organisation this phone is set up for, with its logo.
+                val aboutOrg by context.appContainer.organisation.state.collectAsStateWithLifecycle()
+                aboutOrg?.let { org ->
+                    val logo = rememberOrgLogo(org.logo, org.issued)
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        logo?.let {
+                            Image(it, contentDescription = null, modifier = Modifier.size(32.dp), contentScale = ContentScale.Fit)
+                            Spacer(Modifier.width(12.dp))
+                        }
+                        Column {
+                            Text("Organisation", style = MaterialTheme.typography.bodyLarge)
+                            Text(org.name, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+                        }
+                    }
+                    // A refreshed brand file with another server waits for the next sign-in.
+                    val moved by context.appContainer.organisation.addressChange.collectAsStateWithLifecycle()
+                    moved?.let { change ->
+                        Text(
+                            if (change.oldServer == change.newServer) {
+                                "The organisation's ERP address changed. Sign out and tap \"Use the new address\" to take it."
+                            } else {
+                                "The organisation moved to " + change.newServer.removePrefix("https://") +
+                                    ". Sign out and tap \"Use the new address\" to take it."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.amber,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                    }
+                }
+                val updates = context.appContainer.updates
+                if (updates.enabled) {
+                    val update by updates.state.collectAsStateWithLifecycle()
+                    SettingRow(
+                        title = "Updates",
+                        value = when (val s = update) {
+                            UpdateState.Idle -> "Not checked yet"
+                            UpdateState.Checking -> "Checking\u2026"
+                            UpdateState.UpToDate -> "Up to date"
+                            is UpdateState.Available -> "${s.version} available"
+                            is UpdateState.Failed -> "Could not check"
+                        },
+                        detail = when (val s = update) {
+                            is UpdateState.Failed -> s.message
+                            is UpdateState.Available -> updateHowTo()
+                            else -> null
+                        },
+                        valueColor = when (update) {
+                            is UpdateState.Available -> colors.accentText
+                            is UpdateState.Failed -> colors.danger
+                            else -> colors.textSecondary
+                        },
+                    )
+                    Row(Modifier.padding(horizontal = 8.dp)) {
+                        val downloading by updates.downloading.collectAsStateWithLifecycle()
+                        if (update is UpdateState.Available) {
+                            TextButton(onClick = { updates.download() }, enabled = !downloading) {
+                                Text(if (downloading) "Downloading\u2026" else "Update")
+                            }
+                        }
+                        if (update !is UpdateState.Checking) TextButton(onClick = updates::checkNow) { Text("Check now") }
+                    }
+                }
+
+        },
+    )
+    SettingsPages(
+        pages = pages,
+        subtitle = "$appName for Android ${BuildConfig.VERSION_NAME}",
+        startAt = if (showNotifications) "notifications" else null,
+        onBack = onBack,
+    )
 
     if (confirmLogout) {
         ZoomedAlertDialog(
@@ -609,41 +568,8 @@ private fun AppearanceSection() {
     val picked by appearance.picked.collectAsStateWithLifecycle()
     val organisation by container.organisation.state.collectAsStateWithLifecycle()
     val theme = picked ?: ThemeChoice.fromId(organisation?.theme)
-    var choosing by remember { mutableStateOf(false) }
-    SettingRow(title = "Theme", value = theme.label, detail = theme.description)
-    Row(Modifier.padding(horizontal = 8.dp)) {
-        TextButton(onClick = { choosing = true }) { Text("Change") }
-    }
-    if (choosing) {
-        ZoomedAlertDialog(
-            onDismissRequest = { choosing = false },
-            title = { Text("Theme") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    ThemeChoice.entries.forEach { choice ->
-                        val pick = {
-                            choosing = false
-                            appearance.setTheme(choice)
-                        }
-                        Row(
-                            Modifier.fillMaxWidth().clickable(onClick = pick).padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = choice == theme, onClick = pick)
-                            Spacer(Modifier.width(8.dp))
-                            ThemeSwatch(choice)
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text(choice.label, style = MaterialTheme.typography.bodyLarge)
-                                Text(choice.description, style = MaterialTheme.typography.bodySmall, color = TalqTheme.colors.textMuted)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { choosing = false }) { Text("Close") } },
-        )
-    }
+    SettingTitle("Theme")
+    SampleRow(ThemeChoice.entries, picked = theme, label = { it.label }, onPick = appearance::setTheme) { ThemeSwatch(it, large = true) }
     ChatPatternSetting()
     // Only where the list and a conversation can stand side by side (TwoPane), in either direction of the screen.
     val screen = LocalConfiguration.current
@@ -677,42 +603,41 @@ private fun AppearanceSection() {
 
 private class Choice<T>(val value: T, val label: String, val detail: String)
 
-/** One setting with a few values, picked in a dialog. */
+/** One setting with a few values, all of them on the page: the one in use marked, a tap picks another. */
 @Composable
 private fun <T> ChoiceSetting(title: String, picked: T, choices: List<Choice<T>>, onPick: (T) -> Unit) {
-    var choosing by remember { mutableStateOf(false) }
-    val now = choices.first { it.value == picked }
-    SettingRow(title = title, value = now.label, detail = now.detail)
-    Row(Modifier.padding(horizontal = 8.dp)) {
-        TextButton(onClick = { choosing = true }) { Text("Change") }
+    SettingTitle(title)
+    Column(Modifier.selectableGroup().padding(bottom = 6.dp)) {
+        choices.forEach { c -> OptionRow(c.label, c.detail, selected = c.value == picked) { onPick(c.value) } }
     }
-    if (choosing) {
-        ZoomedAlertDialog(
-            onDismissRequest = { choosing = false },
-            title = { Text(title) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    choices.forEach { c ->
-                        val pick = {
-                            choosing = false
-                            onPick(c.value)
-                        }
-                        Row(
-                            Modifier.fillMaxWidth().clickable(onClick = pick).padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = c.value == picked, onClick = pick)
-                            Spacer(Modifier.width(8.dp))
-                            Column {
-                                Text(c.label, style = MaterialTheme.typography.bodyLarge)
-                                Text(c.detail, style = MaterialTheme.typography.bodySmall, color = TalqTheme.colors.textMuted)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { choosing = false }) { Text("Close") } },
-        )
+}
+
+/** One option of a choice: a radio button, its name and one line on it. */
+@Composable
+internal fun OptionRow(label: String, detail: String?, selected: Boolean, leading: (@Composable () -> Unit)? = null, onPick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().selectable(selected = selected, role = Role.RadioButton, onClick = onPick).padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Spacer(Modifier.width(12.dp))
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = TalqTheme.colors.textMuted)
+        }
+    }
+}
+
+/** The name of a setting over its choices. */
+@Composable
+internal fun SettingTitle(title: String, detail: String? = null) {
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall, color = TalqTheme.colors.textPrimary, modifier = Modifier.semantics { heading() })
+        if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = TalqTheme.colors.textMuted)
     }
 }
 
@@ -720,86 +645,65 @@ private fun <T> ChoiceSetting(title: String, picked: T, choices: List<Choice<T>>
  * "Interface size": the whole app larger or smaller in steps, as on TalQ for desktop. It applies as soon as a step is
  * picked (talq.app.theme.TalqAppTheme) and stays on this phone: settings sync does not carry it.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InterfaceSizeSetting() {
     val appearance = LocalContext.current.appContainer.appearance
     val scale by appearance.interfaceScale.collectAsStateWithLifecycle()
-    var choosing by remember { mutableStateOf(false) }
-    SettingRow(
-        title = "Interface size",
-        value = InterfaceScale.label(scale),
-        detail = "The whole app: text, icons and cards. With a keyboard: Ctrl+= and Ctrl+-, and Ctrl+0 for 100 %.",
+    val colors = TalqTheme.colors
+    // The keys are only worth a word where there is a keyboard.
+    val keys = LocalConfiguration.current.keyboard != Configuration.KEYBOARD_NOKEYS
+    SettingTitle(
+        "Interface size",
+        "Text, icons and cards in the whole app." + if (keys) " With a keyboard: Ctrl+= and Ctrl+-, and Ctrl+0 for 100 %." else "",
     )
-    Row(Modifier.padding(horizontal = 8.dp)) {
-        TextButton(onClick = { choosing = true }) { Text("Change") }
-    }
-    if (choosing) {
-        ZoomedAlertDialog(
-            onDismissRequest = { choosing = false },
-            title = { Text("Interface size") },
-            text = {
-                // Scrolls: at the larger sizes the eight steps no longer fit the dialog on a phone.
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    InterfaceScale.steps.forEach { step ->
-                        val pick = {
-                            choosing = false
-                            appearance.setInterfaceScale(step)
-                        }
-                        Row(
-                            Modifier.fillMaxWidth().clickable(onClick = pick).padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = step == scale, onClick = pick)
-                            Spacer(Modifier.width(8.dp))
-                            Text(InterfaceScale.label(step), style = MaterialTheme.typography.bodyLarge)
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { choosing = false }) { Text("Close") } },
-        )
+    FlowRow(Modifier.selectableGroup().padding(horizontal = 12.dp).padding(bottom = 10.dp)) {
+        InterfaceScale.steps.forEach { step ->
+            val on = step == scale
+            FilterChip(
+                selected = on, onClick = { appearance.setInterfaceScale(step) },
+                label = { Text(InterfaceScale.label(step)) },
+                leadingIcon = if (on) { { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp)) } } else null,
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = colors.accentSoft, selectedLabelColor = colors.accentSoftInk, selectedLeadingIconColor = colors.accentSoftInk),
+                modifier = Modifier.padding(4.dp).semantics { role = Role.RadioButton },
+            )
+        }
     }
 }
 
-/** The pattern behind the messages of a conversation (ui/chat/ChatWallpaper.kt), or none. */
+/** The pattern behind the messages of a conversation (ui/chat/ChatWallpaper.kt), or none: samples to tap. */
 @Composable
 private fun ChatPatternSetting() {
     val appearance = LocalContext.current.appContainer.appearance
     val pattern by appearance.chatPattern.collectAsStateWithLifecycle()
-    var choosing by remember { mutableStateOf(false) }
-    SettingRow(title = "Chat background", value = pattern.label, detail = pattern.description)
-    Row(Modifier.padding(horizontal = 8.dp)) {
-        TextButton(onClick = { choosing = true }) { Text("Change") }
-    }
-    if (choosing) {
-        ZoomedAlertDialog(
-            onDismissRequest = { choosing = false },
-            title = { Text("Chat background") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    ChatPattern.entries.forEach { choice ->
-                        val pick = {
-                            choosing = false
-                            appearance.setChatPattern(choice)
-                        }
-                        Row(
-                            Modifier.fillMaxWidth().clickable(onClick = pick).padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = choice == pattern, onClick = pick)
-                            Spacer(Modifier.width(8.dp))
-                            PatternSwatch(choice)
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text(choice.label, style = MaterialTheme.typography.bodyLarge)
-                                Text(choice.description, style = MaterialTheme.typography.bodySmall, color = TalqTheme.colors.textMuted)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { choosing = false }) { Text("Close") } },
-        )
+    SettingTitle("Chat background", pattern.description)
+    SampleRow(ChatPattern.entries, picked = pattern, label = { it.label }, onPick = appearance::setChatPattern) { PatternSwatch(it) }
+}
+
+/** Choices that are best seen: samples with their names, the one in use on the accent's soft ground. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> SampleRow(choices: List<T>, picked: T, label: (T) -> String, onPick: (T) -> Unit, sample: @Composable (T) -> Unit) {
+    val colors = TalqTheme.colors
+    // Wrapped, not scrolled: every choice, the picked one too, is on screen at once.
+    FlowRow(Modifier.fillMaxWidth().selectableGroup().padding(horizontal = 12.dp).padding(bottom = 8.dp)) {
+        choices.forEach { c ->
+            val on = c == picked
+            Column(
+                Modifier.padding(4.dp).width(68.dp).clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, if (on) colors.accentSoft else colors.divider, RoundedCornerShape(12.dp))
+                    .background(if (on) colors.accentSoft else Color.Transparent)
+                    .selectable(selected = on, role = Role.RadioButton) { onPick(c) }
+                    .padding(vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                sample(c)
+                Text(
+                    label(c), style = MaterialTheme.typography.labelMedium, maxLines = 2, textAlign = TextAlign.Center,
+                    color = if (on) colors.accentSoftInk else colors.textSecondary, modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp),
+                )
+            }
+        }
     }
 }
 
@@ -817,15 +721,27 @@ private fun PatternSwatch(choice: ChatPattern) {
 
 private const val SWATCH_STRENGTH = 2.5f
 
-/** A small disc in the theme's ground with its accent in the middle. */
+/**
+ * The theme as a tiny chat: its ground, a message of someone else's on the surface colour and an own one in the accent's
+ * soft fill, with the accent as a dot. For "Follow the phone", half light and half dark.
+ */
 @Composable
-private fun ThemeSwatch(choice: ThemeChoice) {
-    val c = colorsFor(choice)
-    Box(
-        Modifier.size(28.dp).background(c.bgPrimary, CircleShape).border(1.dp, TalqTheme.colors.divider, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(Modifier.size(10.dp).background(c.accent, CircleShape))
+private fun ThemeSwatch(choice: ThemeChoice, large: Boolean = false) {
+    val w = if (large) 56.dp else 40.dp
+    val h = if (large) 40.dp else 28.dp
+    val shape = RoundedCornerShape(8.dp)
+    Box(Modifier.size(width = w, height = h).clip(shape).border(1.dp, TalqTheme.colors.divider, shape)) {
+        val follows = choice == ThemeChoice.System
+        val sides = if (follows) listOf(colorsFor(ThemeChoice.Paper), colorsFor(ThemeChoice.Vivid)) else listOf(colorsFor(choice))
+        Row(Modifier.matchParentSize()) {
+            sides.forEach { c ->
+                Box(Modifier.weight(1f).fillMaxHeight().background(c.bgPrimary)) {
+                    Box(Modifier.align(Alignment.TopStart).padding(start = 5.dp, top = 6.dp).size(width = 18.dp, height = 8.dp).clip(RoundedCornerShape(4.dp)).background(c.bgSurface))
+                    Box(Modifier.align(Alignment.BottomEnd).padding(end = 5.dp, bottom = 6.dp).size(width = 18.dp, height = 8.dp).clip(RoundedCornerShape(4.dp)).background(c.accentSoft))
+                    Box(Modifier.align(Alignment.BottomStart).padding(start = 6.dp, bottom = 7.dp).size(6.dp).clip(CircleShape).background(c.accent))
+                }
+            }
+        }
     }
 }
 
@@ -947,7 +863,7 @@ private fun SectionLabel(text: String) {
         text = text.uppercase(),
         style = MaterialTheme.typography.labelSmall,
         color = TalqTheme.colors.textMuted,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 4.dp),
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 4.dp).semantics { heading() },
     )
 }
 
@@ -999,7 +915,14 @@ private fun SettingRow(
                 StatusDisc(valueColor)
                 Spacer(Modifier.width(8.dp))
             }
-            Text(value, style = MaterialTheme.typography.bodyMedium, color = valueColor)
+            // The disc carries the state; the words stay quiet unless they say something is wrong. A long value wraps
+            // at its own end and never takes the title's room.
+            Text(
+                value, style = MaterialTheme.typography.bodyMedium,
+                color = if (!disc || valueColor == TalqTheme.colors.danger) valueColor else TalqTheme.colors.textSecondary,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End,
+                modifier = Modifier.widthIn(max = 220.dp),
+            )
         }
         if (detail != null) {
             Spacer(Modifier.height(2.dp))
@@ -1041,5 +964,32 @@ private fun AlertRow(title: String, state: AlertState, onClick: () -> Unit) {
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary,
         )
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.textMuted, modifier = Modifier.padding(start = 4.dp))
     }
 }
+
+/** A row that opens something: another screen (a chevron) or a page in the browser ([outside], its own mark). */
+@Composable
+private fun LinkRow(title: String, detail: String, outside: Boolean = false, onClickLabel: String, onClick: () -> Unit) {
+    val colors = TalqTheme.colors
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
+            .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.textMuted)
+        }
+        Icon(
+            if (outside) Icons.AutoMirrored.Outlined.OpenInNew else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null, tint = colors.textMuted, modifier = Modifier.padding(start = 8.dp).size(if (outside) 18.dp else 24.dp),
+        )
+    }
+}
+
+/** The server as a person reads it: its host (and port), no scheme or path. */
+private fun serverHost(url: String): String = runCatching {
+    val u = java.net.URI(url)
+    (u.host ?: return url.removePrefix("https://")) + (if (u.port > 0) ":${u.port}" else "")
+}.getOrDefault(url.removePrefix("https://"))

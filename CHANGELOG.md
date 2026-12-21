@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.25.0
+
+- **New Settings**: a start page with a search field and one row per part (Account, Appearance, Notifications and
+  sounds, Folders and sync, App lock, Shift status, About and help), each with a line on what it holds. A problem, such
+  as notifications that do not work, shows on the start page in red. On a tablet the start page and the open part stand
+  side by side.
+- **Choices on the page, no dialogs**: themes and chat backgrounds as small samples, topics and the conversation list as
+  options to tap, the interface size as steps.
+- **Clearer notification problems**: plain words, with "Try again" and "Run diagnostics" right under them.
+- **Better for TalkBack and for large text**: headings, radio buttons where there is a choice, and values that wrap
+  instead of hiding their names.
+
 ## 0.24.0
 
 - **Topics under their conversation, on phones too**: Settings > Appearance > Topics now shows on every phone, with the

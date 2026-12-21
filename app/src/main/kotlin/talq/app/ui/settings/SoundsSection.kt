@@ -1,5 +1,7 @@
 package talq.app.ui.settings
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
 import android.app.Activity
 import android.content.Intent
 import android.media.RingtoneManager
@@ -105,13 +107,10 @@ private fun pickNote(target: SoundFor, store: SoundStore, chatsLose: Boolean): S
 
 @Composable
 private fun SoundRow(title: String, value: String, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Spacer(Modifier.width(12.dp))
-        Text(value, style = MaterialTheme.typography.bodyMedium, color = TalqTheme.colors.accentText)
+    // The sound under its name: beside it, a long name and a long sound squeezed each other to three lines on a phone.
+    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Choose a sound", onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        Text(value, style = MaterialTheme.typography.bodyMedium, color = TalqTheme.colors.textSecondary)
     }
 }
 
@@ -194,10 +193,10 @@ private fun SoundPicker(
 @Composable
 private fun Choice(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 4.dp),
+        Modifier.fillMaxWidth().selectable(selected = selected, role = Role.RadioButton, onClick = onClick).padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RadioButton(selected = selected, onClick = onClick)
+        RadioButton(selected = selected, onClick = null)
         Spacer(Modifier.width(8.dp))
         Text(label, style = MaterialTheme.typography.bodyLarge)
     }

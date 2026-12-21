@@ -292,7 +292,9 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
                 WebPushResult.Unsupported ->
                     return fail(PushStatus.Error("This server's notifications app is too old for push to $appName."))
                 is WebPushResult.Rejected ->
-                    return fail(PushStatus.Error("The server would not hand out its push key (${result.status})."))
+                    return fail(PushStatus.Error("The server did not answer the push setup. Try again, or run diagnostics.").also {
+                        Log.w(TAG, "push key refused: ${result.status}")
+                    })
             }
         } catch (e: TalkError) {
             return fail(PushStatus.Error(e.userMessage(), network = e is TalkError.Network))
