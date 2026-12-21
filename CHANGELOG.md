@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.25.1
+
+- **Say what went wrong with the debug log**: Settings > Diagnostics has a field above "Send debug log". What you write
+  is sent with the file, so the people who read it know what to look for.
+
 ## 0.25.0
 
 - **New Settings**: a start page with a search field and one row per part (Account, Appearance, Notifications and

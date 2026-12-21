@@ -1,0 +1,3 @@
+Say what went wrong with the debug log
+• Settings > Diagnostics: a field above "Send debug log"
+• What you write is sent with the file

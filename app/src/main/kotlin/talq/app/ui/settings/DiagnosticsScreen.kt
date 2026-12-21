@@ -132,6 +132,10 @@ fun DiagnosticsScreen(
     val logLine by debugLog.line.collectAsStateWithLifecycle()
     val logSession = session?.takeIf { debugLog.offered(it, organisation) }
     val ownLine = logSession?.let { s -> logLine?.takeIf { it.account == NotificationGate.accountKey(s) } }
+    // The user's own words on why: they go with the file, so the receivers know what to look for.
+    var logNote by rememberSaveable { mutableStateOf("") }
+    // Cleared once a send with it went through; a failed one keeps it for the retry.
+    LaunchedEffect(ownLine) { if (ownLine != null && !ownLine.sending && !ownLine.failed) logNote = "" }
 
     Scaffold(
         topBar = {
@@ -184,6 +188,16 @@ fun DiagnosticsScreen(
                         color = colors.textSecondary,
                     )
                     Spacer(Modifier.height(12.dp))
+                    if (logSession != null) {
+                        OutlinedTextField(
+                            value = logNote, onValueChange = { logNote = it.take(2000) },
+                            enabled = ownLine?.sending != true,
+                            label = { Text("What went wrong? (optional)") },
+                            supportingText = { Text("Sent with the debug log") },
+                            minLines = 2, maxLines = 5,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        )
+                    }
                     // The report and the debug log side by side, each with its glyph; they wrap on a narrow screen.
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -205,7 +219,7 @@ fun DiagnosticsScreen(
                         if (logSession != null) {
                             FilledTonalButton(
                                 enabled = ownLine?.sending != true,
-                                onClick = { debugLog.send(logSession, vm.checks) },
+                                onClick = { debugLog.send(logSession, vm.checks, logNote) },
                             ) { GlyphLabel(Icons.AutoMirrored.Filled.Send, "Send debug log") }
                         }
                     }

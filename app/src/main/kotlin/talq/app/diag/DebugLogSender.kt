@@ -87,8 +87,11 @@ class DebugLogSender(
     fun hidesToken(account: String, token: String): Boolean =
         ruleFor(account.substringBefore('|'), account.substringAfter('|'))?.hidesToken(token) == true
 
-    /** Sends the report of [checks] now. Main thread; does nothing while a send runs or where it is not offered. */
-    fun send(session: TalkSession, checks: List<Check>) {
+    /**
+     * Sends the report of [checks] now, with [note] (the user's own words on why, optional) as the file's caption.
+     * Main thread; does nothing while a send runs or where it is not offered.
+     */
+    fun send(session: TalkSession, checks: List<Check>, note: String = "") {
         if (_line.value?.sending == true) return
         if (!offered(session, organisation.value)) return
         val rule = ruleFor(session) ?: return
@@ -97,7 +100,7 @@ class DebugLogSender(
         val job = session.launch {
             var said: DebugLogLine? = null
             try {
-                said = attempt(session, rule, checks)
+                said = attempt(session, rule, checks, note)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -120,7 +123,7 @@ class DebugLogSender(
         prefs.edit().clear().apply()
     }
 
-    private suspend fun attempt(session: TalkSession, rule: DebugRoomRule, checks: List<Check>): DebugLogLine {
+    private suspend fun attempt(session: TalkSession, rule: DebugRoomRule, checks: List<Check>, note: String): DebugLogLine {
         val account = NotificationGate.accountKey(session)
         val room = debugLogRoom(
             session,
@@ -154,7 +157,7 @@ class DebugLogSender(
             return failed(account, FILE_FAILED)
         }
         try {
-            return when (val posted = postDebugLog(session, token, FileByteSource(file), name)) {
+            return when (val posted = postDebugLog(session, token, FileByteSource(file), name, note)) {
                 is DebugLogResult.Done -> DebugLogLine(account, SENT, sending = false)
                 is DebugLogResult.Failed -> failed(account, reason(posted))
             }

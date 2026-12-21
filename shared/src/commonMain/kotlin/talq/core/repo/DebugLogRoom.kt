@@ -1,5 +1,6 @@
 package talq.core.repo
 
+import talq.core.FileShareOptions
 import kotlinx.coroutines.CancellationException
 import talq.core.ClientRef
 import talq.core.TalkError
@@ -109,7 +110,8 @@ suspend fun debugLogRoom(
  * folder and a share to the conversation). Not through a [FileOutbox]: no pending bubble, no retry later, and nothing
  * takes the room out of the archive ([RoomActions.wroteIn]).
  */
-suspend fun postDebugLog(session: TalkSession, token: String, source: ByteSource, name: String): DebugLogResult {
+/** [note]: the user's own words on why, posted as the file's caption (blank = none). */
+suspend fun postDebugLog(session: TalkSession, token: String, source: ByteSource, name: String, note: String = ""): DebugLogResult {
     val files = session.files
     val uploaded = try {
         files.upload(token, source, name)
@@ -117,7 +119,7 @@ suspend fun postDebugLog(session: TalkSession, token: String, source: ByteSource
         return DebugLogResult.Failed(DebugLogStep.File, e)
     }
     return try {
-        files.share(token, uploaded, ClientRef.make())
+        files.share(token, uploaded, ClientRef.make(), FileShareOptions(caption = note.trim().take(2000)))
         DebugLogResult.Done(token)
     } catch (e: TalkError) {
         // A draft the server did not take is of no use; a file in the attachment folder may be shared after all.
