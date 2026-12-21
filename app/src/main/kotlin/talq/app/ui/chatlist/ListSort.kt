@@ -171,7 +171,14 @@ internal fun rememberRoomListing(
     // Beside the list none is open for a moment after turning the device: the one that was noted still is.
     val open: String? = place.token?.takeIf { it == openToken || (openToken == null && beside) }
     val kept: Int? = if (sort == RoomSort.Unread && open != null) place.unread else null
-    val held: String? = if (filter == RoomFilter.Unread && place.listed) open else null
+    // Beside the list the open one is never hidden by a view, read or not (owner, 2026-12-21). On a phone only while
+    // the list fades out: back on it, the chat just read is gone.
+    val held: String? = when {
+        filter == RoomFilter.All -> null
+        beside -> openToken ?: place.token
+        filter == RoomFilter.Unread && place.listed -> open
+        else -> null
+    }
     SideEffect {
         if (sort != RoomSort.Unread && filter != RoomFilter.Unread) {
             place.token = null
@@ -183,7 +190,7 @@ internal fun rememberRoomListing(
                     place.unread = counted(room)
                     place.listed = false
                 }
-                // Not by being open alone: one that was read before is not in "Unread" when that is picked.
+                // For a phone (see held): one that was read before is not in "Unread" when that is picked.
                 place.listed = filter == RoomFilter.Unread &&
                     (place.listed || showsRoom(filter, room))
             }
@@ -206,7 +213,7 @@ internal fun rememberRoomListing(
     }
     return remember(sorted, filter, muted, held) {
         RoomListing(
-            main = sorted.filter { showsRoom(filter, it) || (it.token == held && !it.isArchived) },
+            main = sorted.filter { showsRoom(filter, it) || it.token == held },
             archived = if (filter == RoomFilter.All) sorted.filter { it.isArchived } else emptyList(),
         )
     }

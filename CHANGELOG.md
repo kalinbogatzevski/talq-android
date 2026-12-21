@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.26.2
+
+- **The open conversation is never hidden from the list** on a tablet: with "Unread" or any other view on, the one you
+  have open stays in the list, read or not, and leaves only when you open another or close it. A search shows only what
+  matches, as before.
+
 ## 0.26.1
 
 - **Screen sharing stops when video is taken away**: if a moderator no longer lets you send video, the share ends at
