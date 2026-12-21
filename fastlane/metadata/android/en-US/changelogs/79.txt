@@ -1,0 +1,5 @@
+Share your screen in a call
+• A new button among the call controls: the whole screen or one app
+• Follows when the phone is turned or unfolded
+• Stop it with the button or with Android's own "Stop sharing"
+• It stops by itself if a moderator takes video away

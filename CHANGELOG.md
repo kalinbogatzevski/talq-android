@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.26.1
+
+- **Screen sharing stops when video is taken away**: if a moderator no longer lets you send video, the share ends at
+  once; without that right it does not start. A share that cannot start leaves nothing running.
+
 ## 0.26.0
 
 - **Share your screen in a call**: the new button among the call controls (or ⋮ on a small screen) asks Android for

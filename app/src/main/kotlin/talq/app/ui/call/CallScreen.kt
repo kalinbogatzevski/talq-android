@@ -870,7 +870,8 @@ private fun CallButtons(
                 onClick = onBackground,
             )
         }
-        if (canShare && (!folded || sharing)) {
+        // Stop stays reachable whatever changed meanwhile (rights taken away, a narrower window).
+        if ((canShare && !folded) || sharing) {
             RoundButton(
                 if (sharing) Icons.Filled.StopScreenShare else Icons.Filled.ScreenShare, if (sharing) "Stop sharing the screen" else "Share the screen",
                 fill = if (sharing) colors.textPrimary else colors.bgSecondary, iconTint = if (sharing) colors.bgPrimary else colors.textPrimary,

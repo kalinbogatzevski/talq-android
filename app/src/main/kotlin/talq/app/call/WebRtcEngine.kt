@@ -550,8 +550,13 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
         closeScreen()
         val source = factory.createVideoSource(true)
         val track = factory.createVideoTrack("talq-screen", source)
-        val helper = SurfaceTextureHelper.create("talq-screen", eglBase.eglBaseContext)
-            ?: throw IllegalStateException("no capture surface")
+        val helper = SurfaceTextureHelper.create("talq-screen", eglBase.eglBaseContext) ?: run {
+            onWorker {
+                runCatching { track.dispose() }
+                runCatching { source.dispose() }
+            }
+            throw IllegalStateException("no capture surface")
+        }
         lateinit var capturer: ScreenCapturerAndroid
         capturer = ScreenCapturerAndroid(consent, object : MediaProjection.Callback() {
             // The system's own "Stop sharing" (or another app took the projection): the share ends.
@@ -559,53 +564,61 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
                 if (screenCapturer === capturer) _screenPub.value = MediaConnection.Failed
             }
         })
-        var size = screenSize()
-        capturer.initialize(helper, appContext, source.capturerObserver)
-        capturer.startCapture(size.first, size.second, SCREEN_FPS)
-        // The phone turned (or the window changed): capture the new shape, never a squeezed one.
-        val listener = object : DisplayManager.DisplayListener {
-            override fun onDisplayChanged(displayId: Int) {
-                if (screenCapturer !== capturer) return
-                val now = screenSize()
-                if (now != size) {
-                    size = now
-                    runCatching { capturer.changeCaptureFormat(now.first, now.second, SCREEN_FPS) }
+        // Anything that fails from here on takes the capture down with it: never a screen captured for nobody.
+        var listener: DisplayManager.DisplayListener? = null
+        var pcMade: PeerConnection? = null
+        try {
+            var size = screenSize()
+            capturer.initialize(helper, appContext, source.capturerObserver)
+            capturer.startCapture(size.first, size.second, SCREEN_FPS)
+            // The phone turned (or the window changed): capture the new shape, never a squeezed one.
+            listener = object : DisplayManager.DisplayListener {
+                override fun onDisplayChanged(displayId: Int) {
+                    if (screenCapturer !== capturer) return
+                    val now = screenSize()
+                    if (now != size) {
+                        size = now
+                        runCatching { capturer.changeCaptureFormat(now.first, now.second, SCREEN_FPS) }
+                    }
                 }
+                override fun onDisplayAdded(displayId: Int) {}
+                override fun onDisplayRemoved(displayId: Int) {}
             }
-            override fun onDisplayAdded(displayId: Int) {}
-            override fun onDisplayRemoved(displayId: Int) {}
+            appContext.getSystemService(DisplayManager::class.java)?.registerDisplayListener(listener, Handler(Looper.getMainLooper()))
+            val observer = ScreenObserver()
+            val pc = factory.createPeerConnection(rtcConfig(iceServers), observer)
+                ?: throw IllegalStateException("no peer connection")
+            pcMade = pc
+            observer.pc = pc
+            synchronized(lock) {
+                screenPc = pc
+                screenRemoteSet = false
+                screenPending.clear()
+                screenParts = ScreenParts(source, track, helper, capturer, listener)
+                screenCapturer = capturer
+                _screenPub.value = MediaConnection.New
+            }
+            val transceiver = pc.addTransceiver(
+                track,
+                RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_ONLY, listOf(SCREEN_STREAM_ID)),
+            )
+            preferVideoCodecs(transceiver)
+            // Text must stay readable: lower the frame rate before the resolution when the path is thin.
+            runCatching {
+                val sender = transceiver.sender
+                val params = sender.parameters
+                params.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
+                sender.parameters = params
+            }
+            val offer = pc.awaitCreate(offer = true)
+            pc.awaitSetLocal(offer)
+            return offer.description
+        } catch (e: Throwable) {
+            val registered = synchronized(lock) { screenCapturer === capturer }
+            if (registered) closeScreen()
+            else disposeScreen(pcMade, ScreenParts(source, track, helper, capturer, listener ?: NO_DISPLAY_LISTENER))
+            throw e
         }
-        appContext.getSystemService(DisplayManager::class.java)?.registerDisplayListener(listener, Handler(Looper.getMainLooper()))
-        val observer = ScreenObserver()
-        val pc = factory.createPeerConnection(rtcConfig(iceServers), observer)
-        if (pc == null) {
-            disposeScreen(null, ScreenParts(source, track, helper, capturer, listener))
-            throw IllegalStateException("no peer connection")
-        }
-        observer.pc = pc
-        synchronized(lock) {
-            screenPc = pc
-            screenRemoteSet = false
-            screenPending.clear()
-            screenParts = ScreenParts(source, track, helper, capturer, listener)
-            screenCapturer = capturer
-            _screenPub.value = MediaConnection.New
-        }
-        val transceiver = pc.addTransceiver(
-            track,
-            RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_ONLY, listOf(SCREEN_STREAM_ID)),
-        )
-        preferVideoCodecs(transceiver)
-        // Text must stay readable: lower the frame rate before the resolution when the path is thin.
-        runCatching {
-            val sender = transceiver.sender
-            val params = sender.parameters
-            params.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
-            sender.parameters = params
-        }
-        val offer = pc.awaitCreate(offer = true)
-        pc.awaitSetLocal(offer)
-        return offer.description
     }
 
     override suspend fun setScreenAnswer(sdp: String) {
@@ -1469,6 +1482,11 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
         /** A shared screen: text stays sharp at this size; 15 frames a second are enough for slides and apps. */
         private const val SCREEN_LONG_EDGE = 1920
         private const val SCREEN_FPS = 15
+        private val NO_DISPLAY_LISTENER = object : DisplayManager.DisplayListener {
+            override fun onDisplayChanged(displayId: Int) {}
+            override fun onDisplayAdded(displayId: Int) {}
+            override fun onDisplayRemoved(displayId: Int) {}
+        }
         private const val CAMERA_COALESCE_MS = 250L
         private const val BLACK_GRACE_MS = 5_000L
         private const val STATS_MS = 500L

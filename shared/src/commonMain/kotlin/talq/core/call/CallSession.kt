@@ -1090,6 +1090,11 @@ class CallSession(
 
     private suspend fun shareScreen() {
         if (_screen.value || !joined || ownId.isEmpty()) return
+        // A screen is video: only where the call lets us send video.
+        if (!rightsNow.video) {
+            log("not sharing the screen: video is not allowed in this call")
+            return
+        }
         _screen.value = true
         screenAnswered = false
         screenUp = false
@@ -1101,6 +1106,8 @@ class CallSession(
             throw e
         } catch (e: Exception) {
             log("the screen could not be shared (${e::class.simpleName})")
+            // Whatever the engine built before it failed (the capture itself) goes too.
+            engine.closeScreen()
             _screen.value = false
             screenSid = null
             return
@@ -1836,6 +1843,8 @@ class CallSession(
         log("what this phone may send changed")
         rightsNow = r
         _rights.value = r
+        // A moderator took video away: a screen is video too, it stops at once.
+        if (!r.video && _screen.value) stopScreen("no longer allowed to share the screen")
         _notice.value = noticeFor(r)
         if (!r.audio && micOn) {
             micOn = false
