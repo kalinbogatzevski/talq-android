@@ -40,16 +40,22 @@ class TalqCallService : Service() {
     private var watching: Job? = null
     private var types = 0
 
+    /** A screen share was asked for (and the call's screen is shared): the mediaProjection type is wanted. */
+    private var screen = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Always to the foreground first, whatever follows.
         val call = appContainer.calls.current.value?.takeIf { it.session.state.value !is CallState.Ended }
+        val forScreen = intent?.action == ACTION_SCREEN
+        if (forScreen) screen = call != null
         val shown = if (call != null) {
             foreground(CallNotifications.ongoing(this, call.title, call.session.camera.value, null), call.session.camera.value)
         } else {
             foreground(CallNotifications.connecting(this), camera = false)
         }
+        if (forScreen) appContainer.calls.screenServiceReady(shown && TYPE_PROJECTION != 0 && types and TYPE_PROJECTION != 0)
         if (!shown) {
             stopSelf()
             return START_NOT_STICKY
@@ -71,13 +77,16 @@ class TalqCallService : Service() {
             combine(
                 call.session.state.map { (it as? CallState.Active)?.since to (it is CallState.Ended) },
                 call.session.camera,
-            ) { (since, ended), camera -> Triple(since, ended, camera) }
+                call.session.sharingScreen,
+            ) { (since, ended), camera, sharing -> listOf(since, ended, camera, sharing) }
                 .distinctUntilChanged()
-                .collect { (since, ended, camera) ->
-                    if (ended) {
+                .collect { (since, ended, camera, sharing) ->
+                    // The type goes again once the share ended (and no new one is on its way).
+                    if (sharing == false && !calls.screenPending) screen = false
+                    if (ended == true) {
                         if (!calls.starting.value) stopSelf()
                     } else {
-                        foreground(CallNotifications.ongoing(this, call.title, camera, since), camera)
+                        foreground(CallNotifications.ongoing(this, call.title, camera == true, since as Long?), camera == true)
                     }
                 }
         }
@@ -89,6 +98,7 @@ class TalqCallService : Service() {
         var wanted = TYPE_PHONE_CALL
         if (granted(Manifest.permission.RECORD_AUDIO)) wanted = wanted or TYPE_MICROPHONE
         if (camera && granted(Manifest.permission.CAMERA)) wanted = wanted or TYPE_CAMERA
+        if (screen) wanted = wanted or TYPE_PROJECTION
         for (t in listOf(wanted, types, TYPE_PHONE_CALL).distinct()) {
             if (t == 0 && TYPE_PHONE_CALL != 0) continue
             try {
@@ -118,6 +128,18 @@ class TalqCallService : Service() {
         private val TYPE_PHONE_CALL = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL else 0
         private val TYPE_MICROPHONE = if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
         private val TYPE_CAMERA = if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0
+        private val TYPE_PROJECTION = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
+        private const val ACTION_SCREEN = "talq.call.SCREEN"
+
+        /** After the user's consent to share the screen, from the visible call screen: adds the mediaProjection type. */
+        fun startForScreen(context: Context) {
+            try {
+                ContextCompat.startForegroundService(context, Intent(context, TalqCallService::class.java).setAction(ACTION_SCREEN))
+            } catch (e: Exception) {
+                Log.w(TAG, "the call service did not take the screen (${e::class.simpleName})")
+                context.appContainer.calls.screenServiceReady(false)
+            }
+        }
 
         /** From the visible call screen only (Android refuses a microphone service from the background). */
         fun start(context: Context) {

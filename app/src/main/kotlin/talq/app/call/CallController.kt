@@ -1,5 +1,6 @@
 package talq.app.call
 
+import android.content.Intent
 import android.content.Context
 import android.os.PowerManager
 import android.os.SystemClock
@@ -615,6 +616,37 @@ class CallController(context: Context, private val container: AppContainer) {
     fun setHand(up: Boolean) {
         val call = _current.value ?: return
         call.scope.launch { call.session.setHand(up) }
+    }
+
+    /**
+     * The user agreed to share the screen ([consent], MediaProjection's result). Android 14 needs the call service in
+     * the foreground with the mediaProjection type BEFORE the capture starts: the service is told, and once it is
+     * there it calls [screenServiceReady], which starts the share. From the visible call screen only.
+     */
+    @Volatile private var screenConsent: Intent? = null
+
+    fun shareScreen(context: Context, consent: Intent) {
+        if (_current.value == null) return
+        screenConsent = consent
+        TalqCallService.startForScreen(context)
+    }
+
+    /** The service runs with the mediaProjection type (or [ok] = false: Android refused it; nothing is shared). */
+    fun screenServiceReady(ok: Boolean) {
+        val consent = screenConsent ?: return
+        screenConsent = null
+        val call = _current.value ?: return
+        if (!ok) return
+        call.engine.screenConsent = consent
+        call.scope.launch { call.session.setScreen(true) }
+    }
+
+    /** A share asked for and not started yet (the service is on its way). */
+    val screenPending: Boolean get() = screenConsent != null
+
+    fun stopScreen() {
+        val call = _current.value ?: return
+        call.scope.launch { call.session.setScreen(false) }
     }
 
     fun selectEndpoint(output: AudioOutput) = telecom.select(output)

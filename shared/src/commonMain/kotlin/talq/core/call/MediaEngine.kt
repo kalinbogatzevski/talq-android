@@ -140,4 +140,29 @@ interface MediaEngine {
 
     /** Ends all media for good. */
     fun close()
+
+    // ------------------------------------------------------------ sharing our screen
+
+    /**
+     * Builds the screen publisher (send-only video of the phone's screen, no sound) and returns its offer. The app
+     * must have the user's consent to capture the screen first; without it this throws. Its candidates come on
+     * [localCandidates] with no peer and [StreamKind.Screen].
+     */
+    suspend fun createScreenOffer(iceServers: List<IceServer>): String = throw UnsupportedOperationException("no screen sharing")
+
+    suspend fun setScreenAnswer(sdp: String) {}
+
+    /** A candidate from the backend for the screen publisher; kept until its answer is set. */
+    fun addScreenCandidate(candidate: String, sdpMid: String?, sdpMLineIndex: Int) {}
+
+    /** Stops capturing the screen and drops its publisher. */
+    fun closeScreen() {}
+
+    /**
+     * The screen publisher's connection. [MediaConnection.Failed] also when the capture ended outside the app (the
+     * system's own "stop sharing").
+     */
+    val screenPublisher: StateFlow<MediaConnection> get() = NO_SCREEN
 }
+
+private val NO_SCREEN: StateFlow<MediaConnection> = kotlinx.coroutines.flow.MutableStateFlow(MediaConnection.New)

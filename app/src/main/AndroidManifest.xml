@@ -26,6 +26,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Sharing where you are into a chat (ui/chat/ShareLocation.kt): asked for when Location is first tapped, read
          once, only while that sheet is open. No background location. -->
@@ -159,7 +160,7 @@
         <service
             android:name=".call.TalqCallService"
             android:exported="false"
-            android:foregroundServiceType="phoneCall|microphone|camera" />
+            android:foregroundServiceType="phoneCall|microphone|camera|mediaProjection" />
 
         <!-- Keeps the app running while a call rings (its notification is the ringing one). -->
         <service

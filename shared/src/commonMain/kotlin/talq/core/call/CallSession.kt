@@ -121,6 +121,16 @@ class CallSession(
     /** Our camera is on. */
     val camera: StateFlow<Boolean> = _camera.asStateFlow()
 
+    private val _screen = MutableStateFlow(false)
+
+    /** Our screen is shared (from the tap on Share until Stop, the end of the call, or the capture stopped). */
+    val sharingScreen: StateFlow<Boolean> = _screen.asStateFlow()
+
+    /** The screen publisher's offer sid, set while sharing; [screenAnswered], [screenUp]: its answer came, it connected. */
+    private var screenSid: String? = null
+    private var screenAnswered = false
+    private var screenUp = false
+
     private val _hand = MutableStateFlow(false)
 
     /** Our hand is raised. Down again with every new call. */
@@ -168,6 +178,8 @@ class CallSession(
         data class Mic(val on: Boolean) : Input
         data class Camera(val on: Boolean) : Input
         data class Hand(val up: Boolean) : Input
+        data class Screen(val on: Boolean) : Input
+        data class ScreenConnection(val connection: MediaConnection) : Input
         data class End(val reason: CallEndReason, val why: String) : Input
     }
 
@@ -288,6 +300,11 @@ class CallSession(
         inbox.send(Input.Hand(up))
     }
 
+    /** Shares our screen ([on]; the app has the user's consent to capture it) or stops sharing it. */
+    suspend fun setScreen(on: Boolean) {
+        inbox.send(Input.Screen(on))
+    }
+
     /** The phone's default network changed (Wi-Fi to mobile data or back): see moveToNewNetwork. */
     suspend fun networkChanged() {
         inbox.send(Input.NetworkChanged)
@@ -337,6 +354,7 @@ class CallSession(
             loopJob = cs.launch { runLoop() }
             cs.launch(start = CoroutineStart.UNDISPATCHED) { engine.localCandidates.collect { inbox.send(Input.Local(it)) } }
             cs.launch(start = CoroutineStart.UNDISPATCHED) { engine.publisher.collect { inbox.send(Input.Publisher(it)) } }
+            cs.launch(start = CoroutineStart.UNDISPATCHED) { engine.screenPublisher.collect { inbox.send(Input.ScreenConnection(it)) } }
             cs.launch(start = CoroutineStart.UNDISPATCHED) { engine.subscribers.collect { inbox.send(Input.Subscribers(it)) } }
             cs.launch(start = CoroutineStart.UNDISPATCHED) { engine.remoteStatus.collect { inbox.send(Input.Status(it)) } }
             cs.launch(start = CoroutineStart.UNDISPATCHED) { engine.receivedSound.collect { inbox.send(Input.Sound(it)) } }
@@ -434,6 +452,8 @@ class CallSession(
             is Input.Timer -> timer(input.kind)
             is Input.Mic -> microphone(input.on)
             is Input.Hand -> hand(input.up)
+            is Input.Screen -> if (input.on) shareScreen() else stopScreen("stopped sharing the screen")
+            is Input.ScreenConnection -> screenConnection(input.connection)
             is Input.Camera -> camera(input.on)
             is Input.End -> end(input.reason, input.why)
         }
@@ -698,6 +718,8 @@ class CallSession(
         if (!camOn) send(sid, "mute", signal(sid, "mute", "", payload = buildJsonObject { put("name", "video") }))
         // Talk on the web does not tell people who join later; here they see it.
         if (_hand.value) tellHand(sid)
+        // Nothing else tells them a screen is shared (no flag, no event): ask them to subscribe.
+        if (_screen.value && screenUp) tellScreen(sid)
         log(
             when {
                 oneToOne == null -> "someone joined the call (${links.size} others)"
@@ -1058,6 +1080,110 @@ class CallSession(
         }
         if (list.size < MAX_EARLY_CANDIDATES) list += payload
     }
+
+    // ---------------------------------------------------------------- sharing our screen
+    //
+    // The authority is TalQ for desktop (CallManager startScreenShare / stopScreenShare, Talk's web client): a second,
+    // send-only publisher with roomType "screen", offered to our own session with `broadcaster` = our session; once
+    // it is connected everyone in the call gets "sendoffer" (screen) and subscribes, and so does anyone who joins
+    // later. Stopping says "unshareScreen" to everyone and to our own session (the server closes the publisher then).
+
+    private suspend fun shareScreen() {
+        if (_screen.value || !joined || ownId.isEmpty()) return
+        _screen.value = true
+        screenAnswered = false
+        screenUp = false
+        val sid = maxOf(now(), lastPubSid + 1).toString()
+        screenSid = sid
+        val sdp = try {
+            engine.createScreenOffer(iceServers)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("the screen could not be shared (${e::class.simpleName})")
+            _screen.value = false
+            screenSid = null
+            return
+        }
+        if (screenSid != sid) return
+        send(
+            ownId, "offer",
+            signal(
+                ownId, "offer", sid, roomType = StreamKind.Screen.roomType, payload = sdpPayload("offer", sdp),
+                extra = mapOf("broadcaster" to ownId, "videocodec" to VIDEO_CODECS),
+            ),
+        )
+        log("sharing the screen: offer sent")
+    }
+
+    /** [tell]: say so to everyone (not when the signaling session is gone and everything is rebuilt anyway). */
+    private fun stopScreen(why: String, tell: Boolean = true) {
+        if (!_screen.value) return
+        _screen.value = false
+        screenSid = null
+        screenAnswered = false
+        screenUp = false
+        engine.closeScreen()
+        if (tell && ownId.isNotEmpty()) {
+            for (sid in links.keys + ownId) {
+                send(sid, "unshareScreen", signal(sid, "unshareScreen", "", roomType = StreamKind.Screen.roomType, payload = EmptyJsonObject))
+            }
+        }
+        log(why)
+    }
+
+    private suspend fun screenSignal(s: HpbInbound.Signal) {
+        when (s.type) {
+            "answer" -> if (screenSid != null && !screenAnswered) {
+                screenAnswered = true
+                try {
+                    engine.setScreenAnswer(s.payload.str("sdp"))
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    stopScreen("the screen share was refused by the media server")
+                }
+            }
+            "candidate" -> if (screenSid != null) {
+                val c = s.payload.obj("candidate") ?: return
+                val text = c.str("candidate")
+                if (text.isNotEmpty()) engine.addScreenCandidate(text, c.str("sdpMid").ifEmpty { null }, c.int("sdpMLineIndex"))
+            }
+        }
+    }
+
+    private fun screenCandidate(c: LocalCandidate) {
+        val sid = screenSid ?: return
+        val roomType = StreamKind.Screen.roomType
+        when (c) {
+            is LocalCandidate.Candidate -> send(
+                ownId, "candidate",
+                signal(ownId, "candidate", sid, roomType = roomType, payload = buildJsonObject {
+                    put("candidate", buildJsonObject {
+                        put("candidate", c.candidate)
+                        put("sdpMLineIndex", c.sdpMLineIndex)
+                        put("sdpMid", c.sdpMid ?: "")
+                    })
+                }),
+            )
+            is LocalCandidate.End -> send(ownId, "endOfCandidates", signal(ownId, "endOfCandidates", sid, roomType = roomType, payload = EmptyJsonObject))
+        }
+    }
+
+    private fun screenConnection(c: MediaConnection) {
+        if (!_screen.value) return
+        when (c) {
+            MediaConnection.Connected -> if (!screenUp) {
+                screenUp = true
+                log("sharing the screen: connected")
+                links.keys.forEach { tellScreen(it) }
+            }
+            MediaConnection.Failed -> stopScreen("the screen share ended")
+            else -> Unit
+        }
+    }
+
+    private fun tellScreen(sid: String) = send(sid, "sendoffer", sendOfferRequest(sid, StreamKind.Screen.roomType))
 
     private fun remoteCandidate(key: SubscriberKey?, payload: JsonObject) {
         val c = payload.obj("candidate") ?: return
@@ -1451,6 +1577,10 @@ class CallSession(
     private suspend fun signalIn(s: HpbInbound.Signal) {
         val from = s.senderSessionId
         if (ownId.isNotEmpty() && from == ownId) {
+            if (s.roomType == StreamKind.Screen.roomType) {
+                screenSignal(s)
+                return
+            }
             when (s.type) {
                 // Any sid: a stock backend keeps answering a rebuilt publisher with the first sid.
                 "answer" -> if (pubSid != null && !pubAnswered) {
@@ -1617,6 +1747,7 @@ class CallSession(
         cancelTimer(TimerKind.PublishDeadline)
         cancelTimer(TimerKind.Republish)
         cancelTimer(TimerKind.PublishStall)
+        if (_screen.value) stopScreen("the call was reconnected; the screen share ended", tell = false)
         engine.rebuild()
         awaitingRoomAck = true
         reconcileRoster = true
@@ -1787,6 +1918,10 @@ class CallSession(
     // ---------------------------------------------------------------- local side
 
     private fun localCandidate(c: LocalCandidate) {
+        if (c.peerSessionId == null && c.kind == StreamKind.Screen) {
+            screenCandidate(c)
+            return
+        }
         val to: String
         val sid: String
         if (c.peerSessionId == null) {
@@ -1994,6 +2129,8 @@ class CallSession(
             if (_state.compareAndSet(cur, CallState.Ended(reason))) break
         }
         log("call ended: $reason ($why)")
+        // The capture itself ends with the engine (teardown closes it).
+        _screen.value = false
         teardownScope.launch { teardown(hint = reason == CallEndReason.HungUp && oneToOne != null) }
     }
 

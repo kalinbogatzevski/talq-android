@@ -1,5 +1,12 @@
 package talq.app.call
 
+import org.webrtc.RtpParameters
+import org.webrtc.ScreenCapturerAndroid
+import android.os.Looper
+import android.os.Handler
+import android.media.projection.MediaProjection
+import android.hardware.display.DisplayManager
+import android.content.Intent
 import talq.core.typing.clientHelloStatus
 import talq.app.BuildConfig
 import android.content.Context
@@ -509,6 +516,206 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
         target?.addIceCandidate(ice)
     }
 
+    // ---------------------------------------------------------------- our screen
+    //
+    // A second, send-only connection with one video track from ScreenCapturerAndroid (MediaProjection); no sound.
+    // CallSession signals it with roomType "screen". The capture needs the user's consent ([screenConsent], one use:
+    // Android hands out a fresh projection per consent) and, from Android 14, a foreground service of type
+    // mediaProjection already running (TalqCallService). The size follows the screen when the phone turns.
+
+    /** The user's consent to capture the screen (the MediaProjection result), set by the app just before sharing. */
+    @Volatile var screenConsent: Intent? = null
+
+    private val _screenPub = MutableStateFlow(MediaConnection.New)
+    override val screenPublisher: StateFlow<MediaConnection> = _screenPub.asStateFlow()
+
+    @Volatile private var screenPc: PeerConnection? = null
+    private var screenRemoteSet = false            // under lock
+    private val screenPending = ArrayList<IceCandidate>()   // under lock
+    @Volatile private var screenCapturer: ScreenCapturerAndroid? = null
+    private var screenParts: ScreenParts? = null   // under lock
+
+    private class ScreenParts(
+        val source: VideoSource,
+        val track: VideoTrack,
+        val helper: SurfaceTextureHelper,
+        val capturer: ScreenCapturerAndroid,
+        val listener: DisplayManager.DisplayListener,
+    )
+
+    override suspend fun createScreenOffer(iceServers: List<IceServer>): String {
+        check(!closed) { "media closed" }
+        val consent = screenConsent ?: throw IllegalStateException("no consent to capture the screen")
+        screenConsent = null
+        closeScreen()
+        val source = factory.createVideoSource(true)
+        val track = factory.createVideoTrack("talq-screen", source)
+        val helper = SurfaceTextureHelper.create("talq-screen", eglBase.eglBaseContext)
+            ?: throw IllegalStateException("no capture surface")
+        lateinit var capturer: ScreenCapturerAndroid
+        capturer = ScreenCapturerAndroid(consent, object : MediaProjection.Callback() {
+            // The system's own "Stop sharing" (or another app took the projection): the share ends.
+            override fun onStop() {
+                if (screenCapturer === capturer) _screenPub.value = MediaConnection.Failed
+            }
+        })
+        var size = screenSize()
+        capturer.initialize(helper, appContext, source.capturerObserver)
+        capturer.startCapture(size.first, size.second, SCREEN_FPS)
+        // The phone turned (or the window changed): capture the new shape, never a squeezed one.
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayChanged(displayId: Int) {
+                if (screenCapturer !== capturer) return
+                val now = screenSize()
+                if (now != size) {
+                    size = now
+                    runCatching { capturer.changeCaptureFormat(now.first, now.second, SCREEN_FPS) }
+                }
+            }
+            override fun onDisplayAdded(displayId: Int) {}
+            override fun onDisplayRemoved(displayId: Int) {}
+        }
+        appContext.getSystemService(DisplayManager::class.java)?.registerDisplayListener(listener, Handler(Looper.getMainLooper()))
+        val observer = ScreenObserver()
+        val pc = factory.createPeerConnection(rtcConfig(iceServers), observer)
+        if (pc == null) {
+            disposeScreen(null, ScreenParts(source, track, helper, capturer, listener))
+            throw IllegalStateException("no peer connection")
+        }
+        observer.pc = pc
+        synchronized(lock) {
+            screenPc = pc
+            screenRemoteSet = false
+            screenPending.clear()
+            screenParts = ScreenParts(source, track, helper, capturer, listener)
+            screenCapturer = capturer
+            _screenPub.value = MediaConnection.New
+        }
+        val transceiver = pc.addTransceiver(
+            track,
+            RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_ONLY, listOf(SCREEN_STREAM_ID)),
+        )
+        preferVideoCodecs(transceiver)
+        // Text must stay readable: lower the frame rate before the resolution when the path is thin.
+        runCatching {
+            val sender = transceiver.sender
+            val params = sender.parameters
+            params.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
+            sender.parameters = params
+        }
+        val offer = pc.awaitCreate(offer = true)
+        pc.awaitSetLocal(offer)
+        return offer.description
+    }
+
+    override suspend fun setScreenAnswer(sdp: String) {
+        val pc = screenPc ?: return
+        pc.awaitSetRemote(SessionDescription(SessionDescription.Type.ANSWER, sdp))
+        val pending = synchronized(lock) {
+            if (screenPc !== pc) return
+            screenRemoteSet = true
+            screenPending.toList().also { screenPending.clear() }
+        }
+        pending.forEach { pc.addIceCandidate(it) }
+    }
+
+    override fun addScreenCandidate(candidate: String, sdpMid: String?, sdpMLineIndex: Int) {
+        val ice = IceCandidate(sdpMid ?: "", sdpMLineIndex, candidate)
+        val target = synchronized(lock) {
+            val pc = screenPc
+            when {
+                pc == null -> null
+                screenRemoteSet -> pc
+                else -> {
+                    if (screenPending.size < MAX_PENDING) screenPending += ice
+                    null
+                }
+            }
+        }
+        target?.addIceCandidate(ice)
+    }
+
+    override fun closeScreen() {
+        val pc: PeerConnection?
+        val parts: ScreenParts?
+        synchronized(lock) {
+            pc = screenPc
+            parts = screenParts
+            screenPc = null
+            screenParts = null
+            screenCapturer = null
+            screenRemoteSet = false
+            screenPending.clear()
+            _screenPub.value = MediaConnection.New
+        }
+        disposeScreen(pc, parts)
+    }
+
+    /** The connection first (it holds the track), then the capture and what it drew on; on our own thread. */
+    private fun disposeScreen(pc: PeerConnection?, parts: ScreenParts?) {
+        if (pc == null && parts == null) return
+        parts?.let { appContext.getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(it.listener) }
+        onWorker {
+            runCatching { pc?.dispose() }
+            parts?.let {
+                runCatching { it.capturer.stopCapture() }
+                runCatching { it.capturer.dispose() }
+                runCatching { it.track.dispose() }
+                runCatching { it.source.dispose() }
+                runCatching { it.helper.dispose() }
+            }
+        }
+    }
+
+    /** The screen's size in pixels, the long side at most [SCREEN_LONG_EDGE], both even (encoders need that). */
+    private fun screenSize(): Pair<Int, Int> {
+        val m = appContext.resources.displayMetrics
+        var w = m.widthPixels
+        var h = m.heightPixels
+        val long = maxOf(w, h)
+        if (long > SCREEN_LONG_EDGE) {
+            w = w * SCREEN_LONG_EDGE / long
+            h = h * SCREEN_LONG_EDGE / long
+        }
+        return (w and 1.inv()) to (h and 1.inv())
+    }
+
+    private inner class ScreenObserver : PeerConnection.Observer {
+        @Volatile var pc: PeerConnection? = null
+
+        private fun current(): Boolean = pc != null && pc === screenPc
+
+        override fun onIceCandidate(candidate: IceCandidate) {
+            if (!current()) return
+            candidates.trySend(LocalCandidate.Candidate(null, candidate.sdp, candidate.sdpMid, candidate.sdpMLineIndex, StreamKind.Screen))
+        }
+
+        override fun onIceGatheringChange(newState: PeerConnection.IceGatheringState) {
+            if (newState == PeerConnection.IceGatheringState.COMPLETE && current()) candidates.trySend(LocalCandidate.End(null, StreamKind.Screen))
+        }
+
+        override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {
+            if (newState == PeerConnection.PeerConnectionState.CLOSED || !current()) return
+            Log.i(TAG, "sharing the screen: $newState")
+            _screenPub.value = when (newState) {
+                PeerConnection.PeerConnectionState.NEW -> MediaConnection.New
+                PeerConnection.PeerConnectionState.CONNECTING -> MediaConnection.Connecting
+                PeerConnection.PeerConnectionState.CONNECTED -> MediaConnection.Connected
+                PeerConnection.PeerConnectionState.DISCONNECTED -> MediaConnection.Connecting
+                else -> MediaConnection.Failed
+            }
+        }
+
+        override fun onSignalingChange(newState: PeerConnection.SignalingState) {}
+        override fun onIceConnectionChange(newState: PeerConnection.IceConnectionState) {}
+        override fun onIceConnectionReceivingChange(receiving: Boolean) {}
+        override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) {}
+        override fun onAddStream(stream: MediaStream) {}
+        override fun onRemoveStream(stream: MediaStream) {}
+        override fun onDataChannel(dataChannel: DataChannel) {}
+        override fun onRenegotiationNeeded() {}
+    }
+
     // ---------------------------------------------------------------- local media
 
     override fun setLocalAudio(enabled: Boolean) {
@@ -959,6 +1166,7 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
     // ---------------------------------------------------------------- rebuild and close
 
     override fun rebuild() {
+        closeScreen()
         val oldPub: PeerConnection?
         val oldChannel: DataChannel?
         val oldSubs: Collection<Sub>
@@ -982,6 +1190,7 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
     }
 
     override fun close() {
+        if (!closed) closeScreen()
         val oldPub: PeerConnection?
         val oldChannel: DataChannel?
         val oldSubs: Collection<Sub>
@@ -1256,6 +1465,10 @@ class WebRtcEngine(context: Context, val eglBase: EglBase, video: Boolean) : Med
     companion object {
         private const val TAG = "TalqCall"
         private const val STREAM_ID = "talq"
+        private const val SCREEN_STREAM_ID = "talq-screen"
+        /** A shared screen: text stays sharp at this size; 15 frames a second are enough for slides and apps. */
+        private const val SCREEN_LONG_EDGE = 1920
+        private const val SCREEN_FPS = 15
         private const val CAMERA_COALESCE_MS = 250L
         private const val BLACK_GRACE_MS = 5_000L
         private const val STATS_MS = 500L

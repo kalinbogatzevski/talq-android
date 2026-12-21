@@ -1,5 +1,8 @@
 package talq.app.ui.call
 
+import androidx.compose.material.icons.filled.StopScreenShare
+import androidx.compose.material.icons.filled.ScreenShare
+import android.media.projection.MediaProjectionManager
 import androidx.compose.material.icons.filled.BackHand
 import org.webrtc.VideoSink
 import kotlin.math.abs
@@ -487,7 +490,10 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
         audioProblem?.takeIf { !ended }?.let { add(it) }
         if (camera && cameraFailed && !ended) add("The camera could not be used")
     }
+    // Sharing is easy to forget once it runs: the call screen says so (and the others see this screen too).
+    val sharingScreen by call.session.sharingScreen.collectAsStateWithLifecycle()
     val lines = problems.map { it to colors.amber } + buildList {
+        if (sharingScreen && !ended) add("You're sharing your screen" to colors.accentText)
         if (!staged && peer?.audio == false && !ended) add("Their microphone is off" to colors.textSecondary)
         sessionNotice?.takeIf { !ended }?.let { add(it to colors.textSecondary) }
         notice?.let { add(it to colors.textSecondary) }
@@ -816,7 +822,24 @@ private fun CallButtons(
     // In a call of two there is nobody to wait for a turn behind.
     val canRaise = call.isGroup && call.account.capabilities.has("raise-hand")
     val hand by call.session.hand.collectAsStateWithLifecycle()
-    val count = 3 + (if (hasCamera) 1 else 0) + (if (camera) 2 else 0) + (if (canChooseOutput) 1 else 0) - 1 + (if (canRaise) 1 else 0)
+    // Share the screen: Android 10+ (the service type it needs), and only where the call lets us send video.
+    val context = LocalContext.current
+    val rights by call.session.rights.collectAsStateWithLifecycle()
+    val sharing by call.session.sharingScreen.collectAsStateWithLifecycle()
+    val canShare = Build.VERSION.SDK_INT >= 29 && rights.video
+    val askScreen = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val data = r.data
+        if (r.resultCode == Activity.RESULT_OK && data != null) calls.shareScreen(context, data)
+    }
+    val onShare: () -> Unit = {
+        if (sharing) {
+            calls.stopScreen()
+        } else {
+            context.getSystemService(MediaProjectionManager::class.java)?.let { askScreen.launch(it.createScreenCaptureIntent()) }
+        }
+    }
+    val count = 3 + (if (hasCamera) 1 else 0) + (if (camera) 2 else 0) + (if (canChooseOutput) 1 else 0) - 1 + (if (canRaise) 1 else 0) +
+        (if (canShare) 1 else 0)
     // [count] buttons of 56 dp, Leave is 64; at a large interface size even five do not fit.
     val folded = (maxWidth < 400.dp && count > 5) || (count >= 5 && maxWidth < (56 * count + 8).dp)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
@@ -847,6 +870,13 @@ private fun CallButtons(
                 onClick = onBackground,
             )
         }
+        if (canShare && (!folded || sharing)) {
+            RoundButton(
+                if (sharing) Icons.Filled.StopScreenShare else Icons.Filled.ScreenShare, if (sharing) "Stop sharing the screen" else "Share the screen",
+                fill = if (sharing) colors.textPrimary else colors.bgSecondary, iconTint = if (sharing) colors.bgPrimary else colors.textPrimary,
+                onClick = onShare,
+            )
+        }
         if (canRaise && !folded) {
             RoundButton(
                 Icons.Filled.BackHand, if (hand) "Lower hand" else "Raise hand",
@@ -858,6 +888,11 @@ private fun CallButtons(
             Box {
                 RoundButton(Icons.Filled.MoreVert, "More call controls", colors.bgSecondary) { more = true }
                 ZoomedDropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                    if (canShare && !sharing) DropdownMenuItem(
+                        text = { Text("Share the screen") },
+                        leadingIcon = { Icon(Icons.Filled.ScreenShare, contentDescription = null) },
+                        onClick = { more = false; onShare() },
+                    )
                     if (canRaise) DropdownMenuItem(
                         text = { Text(if (hand) "Lower hand" else "Raise hand") },
                         leadingIcon = { Icon(Icons.Filled.BackHand, contentDescription = null, tint = if (hand) colors.amber else colors.textPrimary) },

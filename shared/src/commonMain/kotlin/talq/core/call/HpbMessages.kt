@@ -274,6 +274,12 @@ fun requestOffer(to: String, roomType: String = "video"): String = envelope(to) 
     put("roomType", roomType)
 }
 
+/** Asks [to] to subscribe to our stream of [roomType] (a screen we share: they cannot learn it any other way). */
+fun sendOfferRequest(to: String, roomType: String): String = envelope(to) {
+    put("type", "sendoffer")
+    put("roomType", roomType)
+}
+
 private fun envelope(to: String, data: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): String = buildJsonObject {
     put("type", "message")
     putJsonObject("message") {

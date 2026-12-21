@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.26.0
+
+- **Share your screen in a call**: the new button among the call controls (or ⋮ on a small screen) asks Android for
+  the whole screen or one app, and everyone in the call sees it, also when the phone is turned or unfolded. Stop it
+  with the same button or with Android's own "Stop sharing". The call screen says "You're sharing your screen" while
+  it runs. Android 10 or later; the phone's sound is not shared.
+
 ## 0.25.1
 
 - **Say what went wrong with the debug log**: Settings > Diagnostics has a field above "Send debug log". What you write
