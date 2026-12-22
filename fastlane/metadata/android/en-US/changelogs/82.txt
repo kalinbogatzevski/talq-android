@@ -1,0 +1,3 @@
+- Stickers: the new button in the message box opens a Christmas set and four TalQ characters, 80 in all. A tap sends one; it stands large in the chat. Reply, reactions and forwarding work too.
+- People without stickers see an emoji. Nothing is uploaded.
+- Sets you do not have come by themselves, from your own server or the public TalQ collection.

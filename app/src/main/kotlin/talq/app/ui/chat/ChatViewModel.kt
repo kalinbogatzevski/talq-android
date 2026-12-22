@@ -35,6 +35,7 @@ import talq.core.repo.ChatRepository
 import talq.core.repo.ChatScope
 import talq.core.repo.ChatWindow
 import talq.core.repo.OutboxMessage
+import talq.core.model.StickerKey
 import talq.core.repo.TalkSession
 import talq.core.repo.TopicsRepository
 import talq.core.repo.UnreadTracker
@@ -192,6 +193,13 @@ class ChatViewModel(
         if (text.isEmpty()) return
         repo.send(text, replyTo, silent = silent && session.capabilities.silentSend)
         draft = ""
+        replyTo = null
+    }
+
+    /** A sticker goes at once, as the answer to what is being replied to; what is typed stays in the box. */
+    fun sendSticker(key: StickerKey, emoji: String) {
+        if (editing != null || scheduling) return
+        repo.sendSticker(key, emoji, replyTo)
         replyTo = null
     }
 

@@ -71,6 +71,8 @@ fun canEditMessage(
     if (!capabilities.has("edit-messages") || !room.takesPosts(capabilities, nowSeconds)) return false
     if (!mine || !isLiveMessage(m)) return false
     if (m.messageType != "comment" || editableText(m) == null) return false
+    // Another text would no longer be the sticker's emoji, and the picture would be gone.
+    if (stickerOf(m.referenceId) != null) return false
     val unlimited = room.type == RoomType.NOTE_TO_SELF && capabilities.has("edit-messages-note-to-self")
     return unlimited || nowSeconds - m.timestamp < EDIT_WINDOW_SECONDS
 }

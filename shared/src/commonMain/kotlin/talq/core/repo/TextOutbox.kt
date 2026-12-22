@@ -208,9 +208,9 @@ internal class TextOutbox(private val session: TalkSession, val token: String) {
 
     // ---------------------------------------------------------------- from the app
 
-    fun send(text: String, replyTo: ChatMessage?, threadId: Long, threadTitle: String, silent: Boolean): String {
+    fun send(text: String, replyTo: ChatMessage?, threadId: Long, threadTitle: String, silent: Boolean, reference: String = ClientRef.make()): String {
         val message = OutboxMessage(
-            ClientRef.make(), text, replyTo, threadId, OutboxStatus.SENDING, threadTitle = threadTitle, silent = silent,
+            reference, text, replyTo, threadId, OutboxStatus.SENDING, threadTitle = threadTitle, silent = silent,
         )
         val newest = session.newestKnown(token)
         val entry = Entry(

@@ -48,6 +48,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import talq.app.appContainer
+import talq.core.model.stickerOf
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -229,8 +233,27 @@ fun MessageRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (selecting) SelectMark(selectable = selectable, selected = selected)
+                val sticker = if (m.deleted || m.parameters.isNotEmpty()) null else stickerPicture(m.referenceId, m.message)
                 MessageLane(m, mine, item.startsGroup, item.endsGroup, showSender, session) {
-                    Column(
+                    // A sticker stands on the chat's own ground; what it answers keeps its bubble above it.
+                    if (sticker != null) Column(
+                        modifier = Modifier.combinedClickable(
+                            interactionSource = null, indication = null, onClick = {}, onLongClick = onLongPress,
+                        ),
+                        horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+                    ) {
+                        if (topicChip != null) TopicChipRow(topicChip, onOpenTopic)
+                        m.quoted?.let {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (mine) colors.bgMessageOwn else colors.bgSurface)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                            ) { QuoteBlock(it, onClick = { if (!quoteLoading) onQuoteClick(it.id) }, onLongPress = onLongPress, loading = quoteLoading) }
+                        }
+                        StickerPicture(sticker)
+                        BubbleFooter(m, readMark, Modifier.align(Alignment.End).padding(end = 4.dp))
+                    } else Column(
                         modifier = Modifier
                             .clip(bubbleShape(mine, item.startsGroup, item.endsGroup))
                             .background(if (mine) colors.bgMessageOwn else colors.bgSurface)
@@ -304,6 +327,36 @@ private fun BubbleBody(
     if (place != null) LocationCard(m.location?.name.orEmpty(), place, onLongPress)
     // The card says what the placeholder stands for.
     if ((poll == null && place == null) || m.message.trim() != "{object}") MessageTextBlocks(m, session)
+}
+
+/** A sticker to draw: where its picture is, and its name for a screen reader. */
+internal class ShownSticker(val picture: String, val name: String)
+
+/**
+ * The sticker a message with this [referenceId] and [text] shows, or null: then it is drawn as the text it is. A set
+ * that is not on this phone is looked for, and the picture takes the emoji's place when it is here.
+ */
+@Composable
+internal fun stickerPicture(referenceId: String, text: String): ShownSticker? {
+    val named = remember(referenceId) { stickerOf(referenceId) } ?: return null
+    val store = LocalContext.current.appContainer.stickers
+    val sets by store.sets.collectAsStateWithLifecycle()
+    val known = sets.any { it.set.id == named.set }
+    // No set at all: they are still being read.
+    LaunchedEffect(named.set, known, sets.isEmpty()) { if (!known && sets.isNotEmpty()) store.lookFor(named.set) }
+    return remember(named, text, sets) {
+        val key = store.shown(referenceId, text, sets) ?: return@remember null
+        ShownSticker(store.picture(key, sets) ?: return@remember null, store.find(key, sets)?.name.orEmpty())
+    }
+}
+
+@Composable
+internal fun StickerPicture(sticker: ShownSticker, modifier: Modifier = Modifier) {
+    AsyncImage(
+        model = sticker.picture,
+        contentDescription = "Sticker: ${sticker.name}",
+        modifier = modifier.padding(vertical = 3.dp).size(160.dp),
+    )
 }
 
 /** What [m] says, as a bubble shows it: running text and code blocks (one emoji alone, large); nothing for a file alone. */
@@ -590,6 +643,7 @@ fun PendingRow(
 ) {
     val colors = TalqTheme.colors
     val failed = outbox.status == OutboxStatus.FAILED
+    val sticker = stickerPicture(outbox.referenceId, outbox.text)
     Column(
         modifier = Modifier.fillMaxWidth().padding(start = 50.dp, end = 10.dp, top = 3.dp, bottom = 2.dp),
         horizontalAlignment = Alignment.End,
@@ -599,12 +653,13 @@ fun PendingRow(
                 .widthIn(max = bubbleMaxWidth())
                 .alpha(if (failed) 1f else 0.6f)
                 .clip(RoundedCornerShape(14.dp))
-                .background(colors.bgMessageOwn)
+                .background(if (sticker != null) Color.Transparent else colors.bgMessageOwn)
                 .then(if (failed) Modifier.border(1.dp, colors.danger, RoundedCornerShape(14.dp)) else Modifier)
                 .padding(horizontal = 10.dp, vertical = 7.dp),
         ) {
             outbox.replyTo?.let { QuoteBlock(it, onClick = {}, onLongPress = {}) }
-            Text(text, style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary)
+            if (sticker != null) StickerPicture(sticker)
+            else Text(text, style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary)
             if (!failed) {
                 Text(
                     "Sending…",
@@ -630,7 +685,7 @@ fun PendingRow(
             }
             Row {
                 TextButton(onClick = onDiscard) { Text(discardLabel, color = colors.textSecondary) }
-                if (onEdit != null) TextButton(onClick = onEdit) { Text("Edit") }
+                if (onEdit != null && sticker == null) TextButton(onClick = onEdit) { Text("Edit") }
                 TextButton(onClick = onRetry) { Text("Retry") }
             }
         }

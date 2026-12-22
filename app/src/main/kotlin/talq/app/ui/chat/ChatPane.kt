@@ -352,6 +352,7 @@ fun ChatPane(
     val pickers = LocalAttachPickers.current
     val attach = remember(pickers, vm) { pickers.into(vm.trayKey) { vm.notice = it } }
     var attachOpen by remember { mutableStateOf(false) }
+    var stickersOpen by rememberSaveable(token) { mutableStateOf(false) }
     // Polls: group and public conversations only (the server refuses one anywhere else).
     val canPoll = session.capabilities.polls && (room?.type == RoomType.GROUP || room?.type == RoomType.PUBLIC) &&
         room.takesPosts(session.capabilities, System.currentTimeMillis() / 1000)
@@ -1190,6 +1191,8 @@ fun ChatPane(
                     onSend = { send() },
                     placeholder = if (captioned) "Add a caption" else if (tabTitle.isNullOrBlank()) "Message" else "Message in $tabTitle",
                     onAttach = if (plain && (filesAllowed || ((canPoll || canLocate) && tray.isEmpty()))) ({ attachOpen = true }) else null,
+                    // Not over files waiting: a sticker takes no caption, and their box is one.
+                    onStickers = if (plain && tray.isEmpty()) ({ stickersOpen = true }) else null,
                     onSendOptions = if (plain && (canSendSilently || canSendLater)) ({ sendOptions = true }) else null,
                     busy = vm.scheduling || vm.saving,
                     sentSilently = sentSilently,
@@ -1326,6 +1329,20 @@ fun ChatPane(
             deleting = vm.deleting,
             onDelete = { vm.delete(m) },
             onDismiss = { vm.confirmDelete = null },
+        )
+    }
+    if (stickersOpen) {
+        val stickers = context.appContainer.stickers
+        StickerSheet(
+            store = stickers,
+            onPick = { key ->
+                stickersOpen = false
+                stickers.find(key)?.let {
+                    stickers.noteUsed(key)
+                    vm.sendSticker(key, it.emoji)
+                }
+            },
+            onDismiss = { stickersOpen = false },
         )
     }
     if (attachOpen) {

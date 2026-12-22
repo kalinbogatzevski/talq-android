@@ -137,6 +137,8 @@ fun Composer(
     onSend: () -> Unit,
     placeholder: String,
     onAttach: (() -> Unit)? = null,
+    /** Opens the stickers; the button shows while the box is empty. */
+    onStickers: (() -> Unit)? = null,
     onSendOptions: (() -> Unit)? = null,
     busy: Boolean = false,
     busyLabel: String = "Scheduling",
@@ -373,6 +375,11 @@ fun Composer(
                         }
                     },
                 )
+                if (onStickers != null && text.isBlank()) {
+                    IconButton(onClick = onStickers, enabled = !busy, modifier = Modifier.size(44.dp)) {
+                        Icon(StickerIcon, contentDescription = "Stickers", tint = colors.textSecondary)
+                    }
+                }
             }
             Spacer(Modifier.width(6.dp))
             // The press handling sits on the circle itself: an IconButton inside would take the

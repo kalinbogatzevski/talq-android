@@ -613,6 +613,7 @@ class RoomHostViewModel(
                             )
                             is ForwardPlan.Location -> session.client.shareLocation(target, plan.at, plan.name)
                             is ForwardPlan.Text -> session.client.sendMessage(target, plan.body)
+                            is ForwardPlan.Sticker -> session.client.sendMessage(target, plan.emoji, referenceId = talq.core.model.stickerReference(plan.key))
                             ForwardPlan.Empty -> continue
                         }
                         sent++

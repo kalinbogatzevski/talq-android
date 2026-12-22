@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.28.0
+
+- **Stickers**: the new button in the message box opens them: a Christmas set and four TalQ characters (fox, robot,
+  planet and little house), 80 in all. A tap sends one, and it stands in the chat large and without a bubble. Reply,
+  reactions and forwarding work as for any message.
+- A sticker travels as an ordinary message with one emoji. Nothing is uploaded, and someone without stickers (another
+  Nextcloud app, or an older TalQ) sees that emoji.
+- **Sets you do not have come by themselves**: when a sticker of a new set arrives, the app gets the set from your own
+  server or from the public sticker collection, and the sticker appears.
+- An administrator can offer sets of their own at `/talq/stickers/` on the server; everybody who signs in there with
+  TalQ gets them.
+
 ## 0.27.0
 
 - **A phone set to vibrate buzzes for the whole ring again**: on some phones the ringing stopped after a moment, because

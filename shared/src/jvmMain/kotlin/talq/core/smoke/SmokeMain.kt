@@ -1,5 +1,10 @@
 package talq.core.smoke
 
+import talq.core.model.StickerKey
+import talq.core.model.stickerOf
+import talq.core.model.sameEmoji
+import talq.core.model.forwardPlan
+import talq.core.model.ForwardPlan
 import talq.core.model.place
 import talq.core.model.parseGeo
 import talq.core.model.GeoPoint
@@ -909,6 +914,16 @@ object SmokeMain {
         println("  B reply: ${reply?.let { brief(it) }}")
         println("  reply raw: ${reply?.raw?.filterKeys { it in setOf("id", "threadId", "isThread", "threadTitle", "metaData", "parent") }?.mapValues { if (it.key == "parent") "<object>" else it.value.toString() }}")
         val replyId = reply?.id ?: 0L
+
+        // A sticker is its emoji with the sticker's name in referenceId: B must get both whole.
+        val party = StickerKey("fox", "party")
+        val stickerKey = allA.sendSticker(party, "🎉")
+        withTimeoutOrNull(20_000) { allA.state.first { s -> s.outbox.none { it.referenceId == stickerKey } } }
+        val stickerAtB = b.client.history(token, limit = 20).messages.lastOrNull { it.referenceId == stickerKey }
+        check("a sticker reaches B with its name and its emoji whole",
+            stickerKey.length <= 64 && stickerAtB != null && stickerOf(stickerAtB.referenceId) == party && sameEmoji(stickerAtB.message, "🎉"),
+            "${stickerAtB?.referenceId} ${stickerAtB?.message}")
+        check("a sticker is forwarded as that sticker", stickerAtB != null && forwardPlan(stickerAtB) == ForwardPlan.Sticker(party, stickerAtB.message))
 
         delay(4000) // let A's long-poll deliver both messages
 

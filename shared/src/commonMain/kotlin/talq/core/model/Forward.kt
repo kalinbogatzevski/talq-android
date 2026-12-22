@@ -81,6 +81,9 @@ sealed interface ForwardPlan {
     /** Share this place into the target. */
     data class Location(val at: GeoPoint, val name: String) : ForwardPlan
 
+    /** The same sticker again, [emoji] being its text: no attribution, as on desktop. */
+    data class Sticker(val key: StickerKey, val emoji: String) : ForwardPlan
+
     /** Nothing that could be sent. */
     data object Empty : ForwardPlan
 }
@@ -108,6 +111,9 @@ fun forwardPlan(m: ChatMessage): ForwardPlan {
     }
     m.place?.let { return ForwardPlan.Location(it, m.location?.name.orEmpty()) }
     val raw = m.message
+    // Only what can be an emoji: a text that merely names a sticker is forwarded as the text it is.
+    stickerOf(m.referenceId)?.takeIf { raw.isNotBlank() && raw.length <= 16 && m.parameters.isEmpty() && raw.none { c -> c.isLetter() } }
+        ?.let { return ForwardPlan.Sticker(it, raw) }
     if (raw.isNotEmpty()) {
         val mentions = m.parameters.values.filter { it.key.startsWith("mention") }
         val others = m.parameters.keys.filterNot { it.startsWith("mention") }

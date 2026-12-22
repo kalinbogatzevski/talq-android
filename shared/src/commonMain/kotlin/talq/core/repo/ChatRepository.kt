@@ -24,6 +24,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import talq.core.TalkError
 import talq.core.model.ChatMessage
+import talq.core.model.StickerKey
+import talq.core.model.stickerReference
 import kotlin.concurrent.Volatile
 
 /** Which slice of a room's chat a [ChatRepository] shows. */
@@ -785,6 +787,10 @@ class ChatRepository internal constructor(
         val thread = if (title.isNotEmpty()) 0L else topicFor(replyTo)
         return outbox.send(text, quote, thread, title, silent)
     }
+
+    /** Send the sticker [key], whose emoji is [emoji]: the message everybody gets (see `Stickers.kt`). */
+    fun sendSticker(key: StickerKey, emoji: String, replyTo: ChatMessage? = null): String =
+        outbox.send(emoji, replyTo, topicFor(replyTo), "", silent = false, reference = stickerReference(key))
 
     /**
      * The topic a message from this view goes into: in a topic scope that topic; elsewhere the

@@ -148,6 +148,9 @@ class AppContainer(context: Context) {
     /** Files on their way into chats (see [UploadManager]). */
     val uploads = UploadManager(appContext, scope) { session }
 
+    /** The sticker sets: the app's own, the server's, and those a message named (see [talq.app.stickers.StickerStore]). */
+    val stickers = talq.app.stickers.StickerStore(appContext, scope) { session }
+
     /** Files received in chats: downloaded into the cache, opened, shared, saved (see [ReceivedFiles]). */
     val received = ReceivedFiles(appContext, scope) { session }
 
@@ -333,6 +336,7 @@ class AppContainer(context: Context) {
         scope.launch { ownStatus.run(sessionState) }
         scope.launch { ownPicture.run(sessionState) }
         scope.launch { drafts.run(sessionState) }
+        scope.launch { stickers.run(sessionState) }
         scope.launch { runSilencedUnread(sessionState, notifyLevels, network) }
         network.start(::onNetworkUsable)
     }
