@@ -1,0 +1,2 @@
+- The sticker sets you add follow you to your other devices, with "Keep my settings in sync" on.
+- A set you added stays added when its pictures cannot be fetched at once; the app tries again later.

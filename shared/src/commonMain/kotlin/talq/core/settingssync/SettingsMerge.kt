@@ -51,7 +51,7 @@ fun takeSettingsSnapshot(
 ): SettingsSnapshot {
     val set = LinkedHashMap<String, SettingValue>()
     val claims = LinkedHashMap<String, SettingsEntry>()
-    for (k in owned) {
+    for (k in ownedAmong(owned, local.keys)) {
         val c = local[k] ?: continue
         set[k] = c
         val e = sidecar?.get(k)
@@ -94,9 +94,11 @@ fun mergeSettings(
     val output = LinkedHashMap<String, SettingsEntry>()
     val applies = LinkedHashMap<String, SettingValue>()
     val sidecar = LinkedHashMap<String, SettingsSidecarEntry>()
+    val owned = ownedAmong(snap.owned, r.keys, snap.claims.keys)
+    var stickerKeys = r.keys.count(::isStickerKey)   // in the file already; a new one only while there is room
     // Nothing this app does not own is ever dropped or changed by it.
-    for ((k, e) in r) if (k !in snap.owned) output[k] = e
-    for (k in snap.owned) {
+    for ((k, e) in r) if (k !in owned) output[k] = e
+    for (k in owned) {
         val claim = snap.claims[k]
         val rem = r[k]
         val c = snap.local[k]
@@ -108,7 +110,7 @@ fun mergeSettings(
             } else {
                 sidecar[k] = SettingsSidecarEntry(rem, c)
             }
-        } else if (claim != null) {
+        } else if (claim != null && (rem != null || !isStickerKey(k) || ++stickerKeys <= MAX_STICKER_KEYS)) {
             output[k] = claim
             sidecar[k] = SettingsSidecarEntry(claim, c)
         }
@@ -157,7 +159,7 @@ fun settingsSidecarAfter(
  */
 fun settingsPushPending(owned: Set<String>, local: Map<String, SettingValue>, sidecar: Map<String, SettingsSidecarEntry>?): Boolean {
     if (sidecar == null) return true
-    for (k in owned) {
+    for (k in ownedAmong(owned, local.keys)) {
         val c = local[k] ?: continue
         if (c != sidecar[k]?.local) return true
     }

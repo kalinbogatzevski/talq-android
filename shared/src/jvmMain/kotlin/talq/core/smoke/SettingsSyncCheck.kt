@@ -7,6 +7,12 @@ import talq.core.folders.FolderSyncClock
 import talq.core.folders.FolderSyncPause
 import talq.core.folders.SelfInconsistent412Tracker
 import talq.core.settingssync.ANDROID_OWNED_KEYS
+import talq.core.settingssync.EVERY_STICKER_KEY
+import talq.core.settingssync.MAX_STICKER_KEYS
+import talq.core.settingssync.isStickerKey
+import talq.core.settingssync.stickerKey
+import talq.core.settingssync.stickerSetOf
+import talq.core.settingssync.settingsPushPending
 import talq.core.settingssync.SETTINGS_KEYS
 import talq.core.settingssync.SETTING_CALL_BACKGROUND
 import talq.core.settingssync.SETTING_CHAT_BACKGROUND
@@ -182,6 +188,7 @@ object SettingsSyncCheck {
             testGolden()
             testHostile()
             testMergeVectors()
+            testStickers()
             testCycles()
             testSidecarAndDeviceId()
             if (failures == 0) 0 else 1
@@ -482,6 +489,62 @@ object SettingsSyncCheck {
                 kind(fileOf(ent("call_background", "true"))) == SettingsFileKind.Unreadable &&
                     kind(fileOf(ent("call_background", "\"aquarium\""))) == SettingsFileKind.Present,
             )
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // added sticker sets: one boolean key each (V17-V21, the same in desktop's settings_sync_logic_test.cpp)
+
+    private fun testStickers() {
+        val loop = "stickers_loop"
+        val sea = "stickers_sea_1"
+        val yes = SettingValue.Flag(true)
+        val no = SettingValue.Flag(false)
+        fun run(local: Map<String, SettingValue>, sidecar: Map<String, SettingsSidecarEntry>?, remote: Map<String, SettingsEntry>, at: Map<String, Long> = emptyMap()) =
+            mergeSettings(remote, takeSettingsSnapshot(ANDROID_OWNED_KEYS, local, sidecar, at, A, NOW), ::androidCanShow)
+        check("a set's key and back", stickerKey("sea-1") == sea && stickerSetOf(sea) == "sea-1")
+        check(
+            "what is no set's key",
+            !isStickerKey("stickers_a") && !isStickerKey(EVERY_STICKER_KEY) && !isStickerKey("stickers__ab") && !isStickerKey("stickers_12345678901234567"),
+        )
+        check("a set's key holds a boolean", kind(fileOf(ent(loop, "\"yes\""))) == SettingsFileKind.Unreadable)
+        run {
+            val m = run(mapOf(loop to yes), emptyMap(), GOLDEN_ENTRIES, mapOf(loop to T3))
+            check(
+                "V17 an added set goes up beside everything else",
+                m.upload && m.output == GOLDEN_ENTRIES + (loop to en(yes, T3, A)) && loop !in m.applies && m.sidecar[loop]?.local == yes,
+            )
+        }
+        run {
+            val remote = mapOf(loop to en(no, T2, P))
+            val m = run(mapOf(loop to yes), mapOf(loop to SettingsSidecarEntry(en(yes, T1, D), yes)), remote)
+            check("V18 removed on another device: removed here, nothing sent", !m.upload && m.applies[loop] == no)
+            val again = run(mapOf(loop to no), m.sidecar, remote)
+            check("V18 the next cycle is quiet", !again.upload && again.applies.isEmpty())
+            val back = run(mapOf(loop to yes), m.sidecar, remote)
+            check("V18 added again here: it goes up, newer", back.upload && back.output[loop]?.v == yes && back.output[loop]?.by == A)
+        }
+        run {
+            val m = run(emptyMap(), null, mapOf(loop to en(yes, T2, P)))
+            check("V19 a set added elsewhere is added here", !m.upload && m.applies[loop] == yes)
+        }
+        run {
+            val m = run(mapOf(sea to yes), emptyMap(), mapOf(loop to en(yes, T2, P)), mapOf(sea to T3))
+            check(
+                "V20 two devices, two sets: both are kept",
+                m.upload && m.output.size == 2 && m.output[loop]?.v == yes && m.output[sea]?.v == yes && m.applies == mapOf(loop to yes),
+            )
+            val scope = "a".repeat(40)
+            check("the record holds both, and reads back", m.sidecar.size == 2 && decodeSettingsSidecar(encodeSettingsSidecar(scope, m.sidecar), scope) == m.sidecar)
+            check("nothing is pending then", !settingsPushPending(ANDROID_OWNED_KEYS, mapOf(sea to yes, loop to yes), m.sidecar))
+            check("a set removed since is pending", settingsPushPending(ANDROID_OWNED_KEYS, mapOf(sea to no, loop to yes), m.sidecar))
+        }
+        run {
+            val remote = (0 until MAX_STICKER_KEYS).associate { "stickers_s" + it.toString().padStart(2, '0') to en(no, T2, P) }
+            val m = run(mapOf(loop to yes), emptyMap(), remote)
+            check("V21 one too many stays on this device", !m.upload && m.output == remote && loop !in m.sidecar)
+            val known = run(mapOf("stickers_s00" to yes), emptyMap(), remote, mapOf("stickers_s00" to T3))
+            check("V21 one of those still changes", known.upload && known.output["stickers_s00"]?.v == yes)
         }
     }
 

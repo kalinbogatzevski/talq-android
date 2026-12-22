@@ -805,7 +805,7 @@ const val SIGN_IN_REFUSED_TEXT = "Not turned on: Nextcloud no longer accepts the
 
 /** The text beside "Keep my settings in sync" (the phone has no "Count muted chats" setting, so it is not named). */
 const val SETTINGS_SYNC_DESCRIPTION =
-    "Theme, chat background, the conversation list, topics, message sound, ringtone and call background, on all your devices."
+    "Theme, chat background, the conversation list, topics, message sound, ringtone, call background and the stickers you added, on all your devices."
 
 /** The line under the switch while it is on. Off is empty. */
 fun settingsSyncStatusLine(s: SettingsSyncStatus, appName: String, nowMs: Long): String = when (s.state) {

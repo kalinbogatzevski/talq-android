@@ -135,7 +135,8 @@ Nextcloud's own web page shows a map from OpenStreetMap around it.
   stays.
 - **Settings** stay on the phone unless you turn on "Keep my settings in sync" (off by default, also with an
   organisation). Then one small hidden file, `.talq-settings.json`, in your own Nextcloud Files holds your theme,
-  chat background, list order and filter, message sound and ringtone, each with the time it was changed and a
+  chat background, list order and filter, how the chat list and topics are shown, message sound and ringtone, call
+  background, and the public sticker sets you added or removed (their short names), each with the time it was changed and a
   random id the app made (not made from the phone, its model or your account). A new id is made each time sync is
   turned off or on or you sign out, so the files of two accounts used on this phone never share one. A sound picked from the
   phone's own sounds is written only as "custom": its name and address never leave the phone. Turning sync off or

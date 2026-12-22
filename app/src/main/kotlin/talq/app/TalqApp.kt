@@ -236,7 +236,7 @@ class AppContainer(context: Context) {
     val settingsSync = SettingsSyncController(
         appContext,
         scope,
-        SettingsNative(appearance, listSort, sounds, callBackgrounds) { ringer.ringing.value != null || calls.busy },
+        SettingsNative(appearance, listSort, sounds, callBackgrounds, stickers) { ringer.ringing.value != null || calls.busy },
     )
 
     /** "typing…" in the conversation in front (see [TypingPresence]). */

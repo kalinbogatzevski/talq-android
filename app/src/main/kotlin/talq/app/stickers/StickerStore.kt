@@ -102,7 +102,7 @@ class StickerStore(context: Context, private val scope: CoroutineScope, private 
     suspend fun run(state: StateFlow<SessionState>) {
         withContext(Dispatchers.IO) {
             _recent.value = prefs.getString(RECENT, null).orEmpty().split(' ').mapNotNull(StickerKey::parse)
-            _added.value = prefs.getString(ADDED, null).orEmpty().split(' ').filter { isStickerId(it) }
+            _added.value = storedAdded
         }
         reload()
         state.collectLatest { now ->
@@ -165,6 +165,8 @@ class StickerStore(context: Context, private val scope: CoroutineScope, private 
             val list = get(publicClient, PUBLIC_SETS + "index.json")?.decodeToString()?.let(::parseStickerOffers)
             val offers = list?.filter { o -> sets.value.none { it.set.id == o.id && !it.fromCollection } }
             _collection.value = if (offers != null) Collection.Here(offers) else before as? Collection.Here ?: Collection.Failed
+            // Added sets that are not here yet: added on another device, or the network was away.
+            for (o in offers.orEmpty()) if (o.id in _added.value) bring(o.id)
             for (o in offers.orEmpty()) {
                 if (sets.value.any { it.set.id == o.id && it.rev != o.rev }) fetchPublic(o.id, o.rev)
             }
@@ -182,24 +184,42 @@ class StickerStore(context: Context, private val scope: CoroutineScope, private 
         if (set in _bringing.value || sets.value.any { it.set.id == set }) return
         _bringing.value += set
         scope.launch {
-            val came = fetchPublic(set, offer.rev)
-            _bringing.value -= set
-            if (!came) remove(set)
+            fetchPublic(set, offer.rev)
+            _bringing.value -= set   // an added one stays added: it is looked for again (askCollection)
         }
     }
 
+    /** What is stored: the public sets added here, and those removed again (settings sync tells them from "never added"). */
+    val storedAdded: List<String> get() = storedSets(ADDED)
+    val storedRemoved: List<String> get() = storedSets(REMOVED)
+
+    /** A set was added or removed. */
+    var onAddedChanged: (String) -> Unit = {}
+
+    /** Stored at once; its pictures come when they can. */
     fun add(set: String) {
-        if (set in _added.value) return
-        keepAdded(_added.value + set)
-        bring(set)
+        if (!isStickerId(set)) return
+        if (set !in storedAdded) keepAdded(set, true)
+        if (sets.value.any { it.set.id == set }) return
+        if ((_collection.value as? Collection.Here)?.offers?.any { it.id == set } == true) bring(set) else askCollection()
     }
 
     /** Its pictures stay: messages show them. */
-    fun remove(set: String) = keepAdded(_added.value - set)
+    fun remove(set: String) {
+        if (isStickerId(set)) keepAdded(set, false)
+    }
 
-    private fun keepAdded(now: List<String>) {
-        prefs.edit { putString(ADDED, now.joinToString(" ")) }
+    private fun storedSets(key: String): List<String> = prefs.getString(key, null).orEmpty().split(' ').filter { isStickerId(it) }
+
+    private fun keepAdded(set: String, added: Boolean) {
+        val now = storedAdded - set + if (added) listOf(set) else emptyList()
+        val removed = (storedRemoved - set + if (added) emptyList() else listOf(set)).takeLast(KEEP_REMOVED)
+        prefs.edit {
+            putString(ADDED, now.joinToString(" "))
+            putString(REMOVED, removed.joinToString(" "))
+        }
         _added.value = now
+        onAddedChanged(set)
     }
 
     private suspend fun fetchPublic(set: String, rev: Int): Boolean = fetch(set, rev, PUBLIC) { get(publicClient, PUBLIC_SETS + "$set/$it") }
@@ -213,6 +233,7 @@ class StickerStore(context: Context, private val scope: CoroutineScope, private 
 
     private suspend fun refreshFromServer(open: TalkSession) {
         askedAt = SystemClock.elapsedRealtime()
+        if (_added.value.any { a -> a !in _bringing.value && sets.value.none { it.set.id == a } }) askCollection()
         val offered = serverGet(open, "index.json")?.decodeToString()?.let(::parseStickerIndex) ?: return
         val gone = withContext(Dispatchers.IO) {
             disk.withLock {
@@ -331,6 +352,8 @@ class StickerStore(context: Context, private val scope: CoroutineScope, private 
         const val PUBLIC = "public"
         const val RECENT = "recent"
         const val ADDED = "added"
+        const val REMOVED = "removed"
+        const val KEEP_REMOVED = 60
         const val KEEP_RECENT = 16
         const val MAX_LOOKS = 20
         const val LOOK_AGAIN_MILLIS = 5 * 60_000L

@@ -206,8 +206,7 @@ fun StickerBrowser(store: StickerStore, onPick: (StickerKey) -> Unit, onDismiss:
                     group("From your server", sets.filter { !it.own && !it.fromCollection }.map(::line))
                     group(
                         "More sets",
-                        offers.filter { it.id !in added || it.id in bringing }
-                            .filter { o -> o.id !in added || sets.none { it.set.id == o.id } }
+                        offers.filter { o -> o.id !in added || sets.none { it.set.id == o.id } }
                             .map { o -> SetLine(o.id, o.name, o.show.firstOrNull()?.let { store.offerPicture(o, it) }, o.count) },
                         empty = when (collection) {
                             StickerStore.Collection.Failed -> "Can't be reached right now."
@@ -259,7 +258,8 @@ fun StickerBrowser(store: StickerStore, onPick: (StickerKey) -> Unit, onDismiss:
                             }
                             val id = current
                             if (!searching && id != null && (offer != null || held?.fromCollection == true)) {
-                                if (id !in added) Button(onClick = { store.add(id) }) { Text("Add") }
+                                // Added, but its pictures could not be fetched: "Add" tries again.
+                                if (id !in added || (held == null && id !in bringing)) Button(onClick = { store.add(id) }) { Text("Add") }
                                 else OutlinedButton(onClick = { store.remove(id) }, enabled = held != null) {
                                     Text(if (held != null) "Remove" else "Adding…")
                                 }

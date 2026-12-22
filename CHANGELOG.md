@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.28.3
+
+- **The sticker sets you add follow you** to your other devices, with "Keep my settings in sync" on (TalQ for desktop 1.14.0 or
+  newer).
+- A set you added stays added when its pictures cannot be fetched at once; the app tries again later.
+
 ## 0.28.2
 
 - **All stickers on one page**: the + among the stickers opens it: your sets, those of your server and the public ones, with

@@ -15,6 +15,7 @@ import talq.app.data.ThemeChoice
 import talq.app.sound.Sound
 import talq.app.sound.SoundStore
 import talq.app.sound.SyncedSound
+import talq.app.stickers.StickerStore
 import talq.core.model.ListMode
 import talq.core.model.RoomFilter
 import talq.core.model.RoomSort
@@ -31,6 +32,9 @@ import talq.core.settingssync.SETTING_RINGTONE
 import talq.core.settingssync.SETTING_THEME
 import talq.core.settingssync.SettingValue
 import talq.core.settingssync.WIRE_CUSTOM
+import talq.core.settingssync.isStickerKey
+import talq.core.settingssync.stickerKey
+import talq.core.settingssync.stickerSetOf
 
 /**
  * The phone's own settings as settings sync sees them: the wire value of each key it owns (read from
@@ -51,6 +55,7 @@ class SettingsNative(
     private val listSort: ListSortStore,
     private val sounds: SoundStore,
     private val callBackgrounds: CallBackgroundStore,
+    private val stickers: StickerStore,
     /** A call rings or runs: remaking the ringing channel now would end the ringing notification. */
     private val callActive: () -> Boolean,
 ) {
@@ -70,6 +75,9 @@ class SettingsNative(
         callBackgrounds.storedChoice?.let { out[SETTING_CALL_BACKGROUND] = SettingValue.Token(backgroundWire(it)) }
         appearance.storedListMode?.let { out[SETTING_CHAT_LIST] = SettingValue.Token(it.id) }
         appearance.storedTopicView?.let { out[SETTING_TOPIC_VIEW] = SettingValue.Token(it.id) }
+        // A set neither added nor removed here is unset.
+        for (set in stickers.storedRemoved) out[stickerKey(set)] = SettingValue.Flag(false)
+        for (set in stickers.storedAdded) out[stickerKey(set)] = SettingValue.Flag(true)
         return out
     }
 
@@ -87,6 +95,10 @@ class SettingsNative(
      *    ([NativeApply.KeptPhoneSettings], see SoundStore.storeMessage).
      */
     suspend fun apply(key: String, value: SettingValue): NativeApply {
+        if (value is SettingValue.Flag && isStickerKey(key)) {
+            if (value.on) stickers.add(stickerSetOf(key)) else stickers.remove(stickerSetOf(key))
+            return NativeApply.Stored
+        }
         val id = (value as? SettingValue.Token)?.text ?: return NativeApply.NotNow
         return when (key) {
             SETTING_THEME -> stored(ThemeChoice.entries.firstOrNull { it.id == id }?.let { appearance.setTheme(it); true } ?: false)
@@ -148,6 +160,7 @@ class SettingsNative(
         scope.launch { callBackgrounds.choice.drop(1).collect { changed(SETTING_CALL_BACKGROUND) } }
         scope.launch { appearance.listMode.drop(1).collect { changed(SETTING_CHAT_LIST) } }
         scope.launch { appearance.topicView.drop(1).collect { changed(SETTING_TOPIC_VIEW) } }
+        stickers.onAddedChanged = { set -> changed(stickerKey(set)) }
     }
 }
 

@@ -116,7 +116,37 @@ val SETTINGS_KEYS: List<SettingKeyDef> = listOf(
     SettingKeyDef(SETTING_TOPIC_VIEW, SettingType.Token, setOf("bar", "column", "list")),
 )
 
-fun settingKeyDef(name: String): SettingKeyDef? = SETTINGS_KEYS.firstOrNull { it.name == name }
+/**
+ * Added sticker sets (since 0.28.3 and desktop 1.14.0): one boolean key per set of the public collection, `stickers_<id>`,
+ * true = added, false = removed again. One key each, so two devices that add different sets keep both. A set's id has
+ * `-` where the key has `_` (an id never has `_`). An older app carries them like any unknown key.
+ */
+const val STICKER_KEY_PREFIX = "stickers_"
+
+/** Stands in a set of owned keys for all of them; never a key itself. */
+const val EVERY_STICKER_KEY = "stickers_*"
+
+/** No more than these in the file, so they can never fill it ([MAX_SETTINGS_KEYS]) and stop the sync. */
+const val MAX_STICKER_KEYS = 40
+
+fun isStickerKey(name: String): Boolean {
+    if (!name.startsWith(STICKER_KEY_PREFIX)) return false
+    val id = name.removePrefix(STICKER_KEY_PREFIX)
+    return id.length in 2..16 && id.first() != '_' && id.last() != '_' && id.all { it in 'a'..'z' || it in '0'..'9' || it == '_' }
+}
+
+fun stickerKey(set: String): String = STICKER_KEY_PREFIX + set.replace('-', '_')
+
+fun stickerSetOf(key: String): String = key.removePrefix(STICKER_KEY_PREFIX).replace('_', '-')
+
+/** The owned keys, with [EVERY_STICKER_KEY] replaced by the sticker keys found in [among], in name order. */
+internal fun ownedAmong(owned: Set<String>, vararg among: Set<String>): Set<String> {
+    if (EVERY_STICKER_KEY !in owned) return owned
+    return (owned - EVERY_STICKER_KEY) + among.flatMap { keys -> keys.filter(::isStickerKey) }.sorted()
+}
+
+fun settingKeyDef(name: String): SettingKeyDef? =
+    SETTINGS_KEYS.firstOrNull { it.name == name } ?: if (isStickerKey(name)) SettingKeyDef(name, SettingType.Flag, emptySet()) else null
 
 /**
  * The keys this app has a setting for. Not count_muted: the phone has no "Count muted chats" switch, and
@@ -132,6 +162,7 @@ val ANDROID_OWNED_KEYS: Set<String> = setOf(
     SETTING_CALL_BACKGROUND,
     SETTING_CHAT_LIST,
     SETTING_TOPIC_VIEW,
+    EVERY_STICKER_KEY,
 )
 
 /**
@@ -140,6 +171,7 @@ val ANDROID_OWNED_KEYS: Set<String> = setOf(
  * app (outside the vocabulary) cannot be shown either: it stays in the file, the setting here stays as it is.
  */
 fun androidCanShow(key: String, value: SettingValue): Boolean {
+    if (isStickerKey(key)) return value is SettingValue.Flag
     if (key !in ANDROID_OWNED_KEYS) return false
     val def = settingKeyDef(key) ?: return false
     val token = (value as? SettingValue.Token)?.text ?: return false
