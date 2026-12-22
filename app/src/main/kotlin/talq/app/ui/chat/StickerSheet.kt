@@ -4,12 +4,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -18,12 +21,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,18 +59,26 @@ import talq.core.model.StickerKey
 /** The tab of the stickers used last (a set's id has two characters at least). */
 private const val RECENT_TAB = ""
 
+/** The page of sets to add; no set can be called that. */
+private const val ADD_TAB = "+"
+
 /** The stickers: a tab per set, first the ones used last; a tap sends one ([onPick]) and closes. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StickerSheet(store: StickerStore, onPick: (StickerKey) -> Unit, onDismiss: () -> Unit) {
     val colors = TalqTheme.colors
     val sets by store.sets.collectAsStateWithLifecycle()
+    val added by store.added.collectAsStateWithLifecycle()
+    val offered = remember(sets, added) { store.offered(sets, added) }
     val used by store.recent.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { store.refreshIfDue() }
     // As it was when the sheet opened: nothing moves under the finger.
     val recent = remember(sets) { used.filter { store.find(it, sets) != null } }
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
-    val tab = picked ?: if (recent.isNotEmpty()) RECENT_TAB else sets.firstOrNull()?.set?.id.orEmpty()
-    val open = sets.firstOrNull { it.set.id == tab }
+    // The set that was open may have been removed.
+    val tab = picked?.takeIf { it == ADD_TAB || (it == RECENT_TAB && recent.isNotEmpty()) || offered.any { s -> s.set.id == it } }
+        ?: if (recent.isNotEmpty()) RECENT_TAB else offered.firstOrNull()?.set?.id.orEmpty()
+    val open = offered.firstOrNull { it.set.id == tab }
     val shown = open?.set?.stickers?.map { StickerKey(open.set.id, it.id) } ?: recent
     ZoomedModalBottomSheet(onDismissRequest = onDismiss) {
         LazyRow(
@@ -77,19 +92,24 @@ fun StickerSheet(store: StickerStore, onPick: (StickerKey) -> Unit, onDismiss: (
                     }
                 }
             }
-            items(sets, key = { it.set.id }) { held ->
+            items(offered, key = { it.set.id }) { held ->
                 Tab(held.set.name, selected = tab == held.set.id, onClick = { picked = held.set.id }) {
                     AsyncImage(held.base + held.set.stickers.first().id + ".png", contentDescription = null, modifier = Modifier.size(38.dp))
                 }
             }
+            item(key = ADD_TAB) {
+                Tab("Add stickers", selected = tab == ADD_TAB, onClick = { picked = ADD_TAB; store.askCollection() }) {
+                    Icon(Icons.Filled.Add, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(28.dp))
+                }
+            }
         }
         Text(
-            open?.set?.name ?: "Recent",
+            if (tab == ADD_TAB) "Add stickers" else open?.set?.name ?: "Recent",
             style = MaterialTheme.typography.titleSmall,
             color = colors.textPrimary,
             modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 4.dp),
         )
-        LazyVerticalGrid(
+        if (tab == ADD_TAB) Offers(store, sets, added) else LazyVerticalGrid(
             columns = GridCells.Adaptive(84.dp),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp),
             modifier = Modifier.fillMaxWidth().height(340.dp),
@@ -105,6 +125,57 @@ fun StickerSheet(store: StickerStore, onPick: (StickerKey) -> Unit, onDismiss: (
                         .clickable(role = Role.Button, onClickLabel = "Send") { onPick(key) }
                         .padding(5.dp),
                 )
+            }
+        }
+    }
+}
+
+/** The public sets, each with a few of its stickers and a button. */
+@Composable
+private fun Offers(store: StickerStore, sets: List<StickerStore.Held>, added: List<String>) {
+    val colors = TalqTheme.colors
+    val collection by store.collection.collectAsStateWithLifecycle()
+    val list = (collection as? StickerStore.Collection.Here)?.offers.orEmpty()
+    LazyColumn(
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+        modifier = Modifier.fillMaxWidth().height(340.dp),
+    ) {
+        if (list.isEmpty()) item {
+            Text(
+                when (collection) {
+                    StickerStore.Collection.Failed -> "The sticker collection can't be reached right now."
+                    is StickerStore.Collection.Here -> "There are no other stickers right now."
+                    else -> "Loading…"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textSecondary,
+            )
+        }
+        items(list, key = { it.id }) { offer ->
+            val here = sets.any { it.set.id == offer.id }
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(offer.name, style = MaterialTheme.typography.titleSmall, color = colors.textPrimary)
+                        Text(
+                            "${offer.count} stickers" + if (offer.author.isBlank()) "" else " by ${offer.author}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    if (offer.id !in added) Button(onClick = { store.add(offer) }) { Text("Add") }
+                    else TextButton(onClick = { store.remove(offer.id) }, enabled = here) { Text(if (here) "Remove" else "Adding…") }
+                }
+                Row {
+                    for (id in offer.show) {
+                        AsyncImage(
+                            store.picture(StickerKey(offer.id, id), sets) ?: store.offerPicture(offer, id),
+                            contentDescription = null,
+                            modifier = Modifier.size(80.dp).padding(4.dp),
+                        )
+                    }
+                }
             }
         }
     }

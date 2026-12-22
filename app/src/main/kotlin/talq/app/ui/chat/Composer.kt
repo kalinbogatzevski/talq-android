@@ -78,6 +78,8 @@ import talq.app.theme.TalqTheme
 import talq.app.ui.adaptive.LocalTwoPane
 import talq.app.ui.common.onSecondaryClick
 import talq.app.ui.message.previewText
+import talq.app.ui.message.quotedSticker
+import coil3.compose.AsyncImage
 import kotlinx.coroutines.flow.first
 import talq.core.model.ChatMessage
 import talq.core.model.MentionCandidate
@@ -222,12 +224,14 @@ fun Composer(
                 onCancel = onCancelEdit,
             )
         } else if (replyTo != null && recording == null) {
+            val sticker = quotedSticker(replyTo)
             BoxBar(
                 title = "Replying to ${replyTo.actorDisplayName.ifBlank { "Guest" }}",
-                preview = previewText(replyTo),
+                preview = sticker?.name ?: previewText(replyTo),
                 cancelLabel = "Cancel reply",
                 cancelEnabled = true,
                 onCancel = onCancelReply,
+                picture = sticker?.picture,
             )
         }
         if (recording == null) {
@@ -456,7 +460,7 @@ fun Composer(
 
 /** The bar above the box (replying, editing): accent strip, [title], one line of [preview], and X. */
 @Composable
-private fun BoxBar(title: String, preview: String, cancelLabel: String, cancelEnabled: Boolean, onCancel: () -> Unit) {
+private fun BoxBar(title: String, preview: String, cancelLabel: String, cancelEnabled: Boolean, onCancel: () -> Unit, picture: String? = null) {
     val colors = TalqTheme.colors
     Row(
         modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 14.dp, top = 8.dp, end = 4.dp),
@@ -464,6 +468,9 @@ private fun BoxBar(title: String, preview: String, cancelLabel: String, cancelEn
     ) {
         Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(colors.accent))
         Spacer(Modifier.width(8.dp))
+        if (picture != null) {
+            AsyncImage(picture, contentDescription = null, modifier = Modifier.padding(end = 8.dp).size(36.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(
                 title,

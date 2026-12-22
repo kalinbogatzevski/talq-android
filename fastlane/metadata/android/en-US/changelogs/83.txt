@@ -1,0 +1,4 @@
+- Add stickers: the + among the stickers shows public sets to add. The first one: LOOP, 26 stickers.
+- New stickers from your server appear without a restart.
+- A quoted sticker shows its picture instead of only its emoji.
+- A sticker that could not be fetched is looked for again after a while.

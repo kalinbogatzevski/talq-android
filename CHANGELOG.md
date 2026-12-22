@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.28.1
+
+- **Add stickers**: the + among the stickers shows the public sticker sets, each with a few of its stickers. "Add" puts a
+  set among yours, "Remove" takes it out again; stickers already in your chats stay. The first one: LOOP, with 26 stickers
+  by loopcablesystem.com.
+- **New stickers without a restart**: when an administrator adds or changes a set on your server, the app gets it the next
+  time you open the stickers.
+- **A quoted sticker shows its picture** and its name instead of only its emoji.
+- A sticker whose set could not be fetched (no network, for example) is looked for again after five minutes.
+
 ## 0.28.0
 
 - **Stickers**: the new button in the message box opens them: a Christmas set and four TalQ characters (fox, robot,

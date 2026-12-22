@@ -350,6 +350,11 @@ internal fun stickerPicture(referenceId: String, text: String): ShownSticker? {
     }
 }
 
+/** The sticker [m] shows, for a quote of it. */
+@Composable
+internal fun quotedSticker(m: ChatMessage): ShownSticker? =
+    if (m.deleted || m.parameters.isNotEmpty()) null else stickerPicture(m.referenceId, m.message)
+
 @Composable
 internal fun StickerPicture(sticker: ShownSticker, modifier: Modifier = Modifier) {
     AsyncImage(
@@ -538,6 +543,11 @@ private fun QuoteBlock(quoted: ChatMessage, onClick: () -> Unit, onLongPress: ()
             .height(IntrinsicSize.Min),
     ) {
         Box(Modifier.width(3.dp).fillMaxHeight().background(colors.accent))
+        // A quoted sticker: its picture and its name in place of the emoji.
+        val sticker = quotedSticker(quoted)
+        if (sticker != null) {
+            AsyncImage(sticker.picture, contentDescription = null, modifier = Modifier.align(Alignment.CenterVertically).padding(start = 6.dp).size(38.dp))
+        }
         Column(Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -554,7 +564,7 @@ private fun QuoteBlock(quoted: ChatMessage, onClick: () -> Unit, onLongPress: ()
                 }
             }
             Text(
-                text = previewText(quoted),
+                text = sticker?.name ?: previewText(quoted),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textSecondary,
                 maxLines = 2,

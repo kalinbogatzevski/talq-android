@@ -19,6 +19,9 @@ data class Sticker(val id: String, val emoji: String, val name: String)
 
 data class StickerSet(val id: String, val name: String, val stickers: List<Sticker>)
 
+/** A set of the public collection as its `index.json` tells of it; [show] are a few of its stickers' ids to look at. */
+data class StickerOffer(val id: String, val name: String, val author: String, val count: Int, val rev: Int, val show: List<String>)
+
 /** The name a sticker goes by: its set and its own id. */
 data class StickerKey(val set: String, val sticker: String) {
     override fun toString(): String = "$set/$sticker"
@@ -36,6 +39,8 @@ private const val MAX_SET_ID = 16
 private const val MAX_STICKER_ID = 20
 private const val MAX_STICKERS = 60
 private const val MAX_OFFERED = 12
+private const val MAX_COLLECTION = 60
+private const val MAX_SHOWN = 4
 
 private val ID = Regex("[a-z0-9](?:[a-z0-9-]*[a-z0-9])?")
 private val REFERENCE = Regex("talq-st/[da]/([a-z0-9-]{2,16})/([a-z0-9-]{1,20})/[0-9a-f]{8,}")
@@ -92,4 +97,18 @@ fun parseStickerIndex(json: String): Map<String, Int>? {
         val s = e as? JsonObject ?: return@mapNotNull null
         s["id"].text().takeIf { it.length >= 2 && isStickerId(it) }?.let { it to (s["rev"].number() ?: 0) }
     }.take(MAX_OFFERED).toMap()
+}
+
+/** The public collection's `index.json`; entries that are not as they should be are left out. Null when it is none. */
+fun parseStickerOffers(json: String): List<StickerOffer>? {
+    val o = element(json) ?: return null
+    if (o["v"].number() != 1) return null
+    return (o["sets"] as? JsonArray).orEmpty().mapNotNull { e ->
+        val s = e as? JsonObject ?: return@mapNotNull null
+        val id = s["id"].text()
+        val name = s["name"].text().take(40)
+        if (id.length < 2 || !isStickerId(id) || name.isBlank()) return@mapNotNull null
+        val show = (s["show"] as? JsonArray).orEmpty().map { it.text() }.filter { isStickerId(it, MAX_STICKER_ID) }.take(MAX_SHOWN)
+        StickerOffer(id, name, s["author"].text().take(60), s["count"].number() ?: 0, s["rev"].number() ?: 0, show)
+    }.take(MAX_COLLECTION)
 }

@@ -2,6 +2,7 @@ package talq.app.stickers
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.os.SystemClock
 import androidx.core.content.edit
 import java.io.File
 import java.io.IOException
@@ -29,9 +30,11 @@ import talq.app.SessionState
 import talq.app.files.mediaHttpClient
 import talq.core.model.Sticker
 import talq.core.model.StickerKey
+import talq.core.model.StickerOffer
 import talq.core.model.StickerSet
 import talq.core.model.isStickerId
 import talq.core.model.parseStickerIndex
+import talq.core.model.parseStickerOffers
 import talq.core.model.parseStickerSet
 import talq.core.model.sameEmoji
 import talq.core.model.stickerOf
@@ -43,21 +46,33 @@ import talq.core.repo.TalkSession
  * - the app itself (`assets/stickers`);
  * - the account's server, where an administrator may offer sets at `/talq/stickers/` (`index.json`, then
  *   `<set>/set.json` and `<set>/<sticker>.png`). Looked at after sign-in; gone at sign-out;
- * - the public collection, asked only for a set that a message names and that is nowhere else.
+ * - the public collection, asked for a set that a message names and that is nowhere else, and for its list when the
+ *   person opens "Add stickers". Its sets are drawn wherever they are met, but only added ones are offered to send.
  *
- * A set is used only once all of it is here. A message can name any set, so each is looked for once in a run of the
- * app and at most [MAX_LOOKS] are. No address is ever taken from a message. Main thread, but for the work inside.
+ * A set is used only once all of it is here. A message can name any set, so in a run of the app each is looked for
+ * at most every [LOOK_AGAIN_MILLIS] and no more than [MAX_LOOKS] are. No address is ever taken from a message. Main thread, but for the work inside.
  */
 class StickerStore(context: Context, private val scope: CoroutineScope, private val session: () -> TalkSession?) {
     /** A set and where its pictures are, as the image loader takes it. */
-    class Held(val set: StickerSet, val base: String, val rev: Int, val own: Boolean)
+    class Held(val set: StickerSet, val base: String, val rev: Int, val own: Boolean, val fromCollection: Boolean = false)
+
+    /** The list of the public collection. */
+    sealed interface Collection {
+        data object Unknown : Collection
+        data object Asking : Collection
+        data object Failed : Collection
+
+        /** Without the sets the app itself or the server has. */
+        class Here(val offers: List<StickerOffer>) : Collection
+    }
 
     private val appContext = context.applicationContext
     private val prefs by lazy { appContext.getSharedPreferences("stickers", Context.MODE_PRIVATE) }
     private val root = File(appContext.filesDir, "stickers")
     private val disk = Mutex()
-    private val lookedFor = HashSet<String>()
+    private val lookedFor = HashMap<String, Long>()
     private val downloads = Semaphore(4)
+    private var askedAt = 0L
 
     private val _sets = MutableStateFlow<List<Held>>(emptyList())
     val sets: StateFlow<List<Held>> = _sets.asStateFlow()
@@ -66,6 +81,14 @@ class StickerStore(context: Context, private val scope: CoroutineScope, private 
 
     /** The ones sent last, newest first; some may be of a set that is not here now. */
     val recent: StateFlow<List<StickerKey>> = _recent.asStateFlow()
+
+    private val _collection = MutableStateFlow<Collection>(Collection.Unknown)
+    val collection: StateFlow<Collection> = _collection.asStateFlow()
+
+    private val _added = MutableStateFlow<List<String>>(emptyList())
+
+    /** The public sets the person added; one that is not in [sets] yet is on its way. */
+    val added: StateFlow<List<String>> = _added.asStateFlow()
 
     private val publicClient by lazy {
         OkHttpClient.Builder()
@@ -79,6 +102,7 @@ class StickerStore(context: Context, private val scope: CoroutineScope, private 
     suspend fun run(state: StateFlow<SessionState>) {
         withContext(Dispatchers.IO) {
             _recent.value = prefs.getString(RECENT, null).orEmpty().split(' ').mapNotNull(StickerKey::parse)
+            _added.value = prefs.getString(ADDED, null).orEmpty().split(' ').filter { isStickerId(it) }
         }
         reload()
         state.collectLatest { now ->
@@ -115,14 +139,64 @@ class StickerStore(context: Context, private val scope: CoroutineScope, private 
     /** A message names a sticker of [set], which is not here. */
     fun lookFor(set: String) {
         val open = session() ?: return
-        if (sets.value.any { it.set.id == set } || lookedFor.size >= MAX_LOOKS || !lookedFor.add(set)) return
+        if (sets.value.any { it.set.id == set }) return
+        // The network may have been away: again after a while, when the message is shown again.
+        val now = SystemClock.elapsedRealtime()
+        val before = lookedFor[set]
+        if (if (before == null) lookedFor.size >= MAX_LOOKS else now - before < LOOK_AGAIN_MILLIS) return
+        lookedFor[set] = now
         scope.launch {
             if (fetch(set, 0, SERVER) { serverGet(open, "$set/$it") } || session() !== open) return@launch
-            fetch(set, 0, PUBLIC) { get(publicClient, PUBLIC_SETS + "$set/$it") }
+            fetchPublic(set, 0)
         }
     }
 
+    /** The sets to send from: all but the public ones nobody added here. */
+    fun offered(among: List<Held>, added: List<String>): List<Held> = among.filter { !it.fromCollection || it.set.id in added }
+
+    /** Where a picture of [offer] is, for a set that is not here. */
+    fun offerPicture(offer: StickerOffer, sticker: String): String = PUBLIC_SETS + offer.id + "/" + sticker + ".png"
+
+    fun askCollection() {
+        if (_collection.value == Collection.Asking) return
+        val before = _collection.value
+        if (before !is Collection.Here) _collection.value = Collection.Asking
+        scope.launch {
+            val list = get(publicClient, PUBLIC_SETS + "index.json")?.decodeToString()?.let(::parseStickerOffers)
+            val offers = list?.filter { o -> sets.value.none { it.set.id == o.id && !it.fromCollection } }
+            _collection.value = if (offers != null) Collection.Here(offers) else before as? Collection.Here ?: Collection.Failed
+            for (o in offers.orEmpty()) {
+                if (sets.value.any { it.set.id == o.id && it.rev != o.rev }) fetchPublic(o.id, o.rev)
+            }
+        }
+    }
+
+    fun add(offer: StickerOffer) {
+        if (offer.id in _added.value) return
+        keepAdded(_added.value + offer.id)
+        if (sets.value.any { it.set.id == offer.id }) return
+        scope.launch { if (!fetchPublic(offer.id, offer.rev)) remove(offer.id) }
+    }
+
+    /** Its pictures stay: messages show them. */
+    fun remove(set: String) = keepAdded(_added.value - set)
+
+    private fun keepAdded(now: List<String>) {
+        prefs.edit { putString(ADDED, now.joinToString(" ")) }
+        _added.value = now
+    }
+
+    private suspend fun fetchPublic(set: String, rev: Int): Boolean = fetch(set, rev, PUBLIC) { get(publicClient, PUBLIC_SETS + "$set/$it") }
+
+    /** The stickers are opened: a new set on the server needs no restart. The question is tiny, and asked once in a while. */
+    fun refreshIfDue() {
+        val open = session() ?: return
+        if (askedAt != 0L && SystemClock.elapsedRealtime() - askedAt < ASK_GAP_MILLIS) return
+        scope.launch { refreshFromServer(open) }
+    }
+
     private suspend fun refreshFromServer(open: TalkSession) {
+        askedAt = SystemClock.elapsedRealtime()
         val offered = serverGet(open, "index.json")?.decodeToString()?.let(::parseStickerIndex) ?: return
         val gone = withContext(Dispatchers.IO) {
             disk.withLock {
@@ -137,6 +211,7 @@ class StickerStore(context: Context, private val scope: CoroutineScope, private 
 
     private suspend fun forgetServerSets() {
         lookedFor.clear()
+        askedAt = 0L
         withContext(Dispatchers.IO) { disk.withLock { File(root, SERVER).deleteRecursively() } }
         reload()
     }
@@ -195,10 +270,10 @@ class StickerStore(context: Context, private val scope: CoroutineScope, private 
                 if (!isStickerId(dir.name)) continue
                 try {
                     val set = parseStickerSet(File(dir, "set.json").readText())?.takeIf { it.id == dir.name } ?: continue
-                    val held = Held(set, "file://${dir.path}/", File(dir, "rev").readText().trim().toIntOrNull() ?: 0, own = false)
+                    val held = Held(set, "file://${dir.path}/", File(dir, "rev").readText().trim().toIntOrNull() ?: 0, own = false, fromCollection = kind == PUBLIC)
                     val have = out[set.id]
                     // The first one stays, unless a set of the app has grown since this version was made.
-                    if (have == null || (have.own && set.stickers.size > have.set.stickers.size)) out[set.id] = held
+                    if (have == null || (have.own && set.stickers.size > have.set.stickers.size)) out[set.id] = if (have == null) held else Held(set, held.base, held.rev, own = true)
                 } catch (_: IOException) {
                     continue
                 }
@@ -239,10 +314,13 @@ class StickerStore(context: Context, private val scope: CoroutineScope, private 
         const val SERVER = "server"
         const val PUBLIC = "public"
         const val RECENT = "recent"
+        const val ADDED = "added"
         const val KEEP_RECENT = 16
         const val MAX_LOOKS = 20
+        const val LOOK_AGAIN_MILLIS = 5 * 60_000L
         const val MAX_BYTES = 200L * 1024
         const val MAX_SIDE = 1024
         const val START_DELAY_MILLIS = 4_000L
+        const val ASK_GAP_MILLIS = 30_000L
     }
 }
