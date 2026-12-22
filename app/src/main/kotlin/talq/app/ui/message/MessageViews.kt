@@ -1,10 +1,5 @@
 package talq.app.ui.message
 
-import talq.core.model.place
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -27,11 +22,13 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -49,9 +46,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import talq.app.appContainer
-import talq.core.model.stickerOf
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -70,6 +64,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -79,27 +77,33 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
+import talq.app.appContainer
 import talq.app.theme.AvatarFills
 import talq.app.theme.TalqTheme
+import talq.app.theme.ZoomedDialog
 import talq.app.ui.adaptive.LocalTwoPane
 import talq.app.ui.chat.SelectMark
 import talq.app.ui.common.Avatar
+import talq.app.ui.common.BUBBLE_PREVIEW_PX
 import talq.app.ui.common.UiLocale
 import talq.app.ui.common.clockPattern
 import talq.app.ui.common.onSecondaryClick
 import talq.app.ui.common.rememberPicture
-import talq.app.ui.common.BUBBLE_PREVIEW_PX
 import talq.app.ui.common.thumbnailKey
 import talq.app.ui.common.userMessage
 import talq.core.TalkError
 import talq.core.model.ChatMessage
 import talq.core.model.RichObject
 import talq.core.model.isSelectableMessage
+import talq.core.model.place
+import talq.core.model.stickerOf
 import talq.core.repo.OutboxMessage
 import talq.core.repo.OutboxStatus
 import talq.core.repo.OutboxStop
@@ -236,9 +240,12 @@ fun MessageRow(
                 val sticker = if (m.deleted || m.parameters.isNotEmpty()) null else stickerPicture(m.referenceId, m.message)
                 MessageLane(m, mine, item.startsGroup, item.endsGroup, showSender, session) {
                     // A sticker stands on the chat's own ground; what it answers keeps its bubble above it.
+                    var large by remember { mutableStateOf(false) }
+                    if (large && sticker != null) StickerZoom(sticker, onDismiss = { large = false })
                     if (sticker != null) Column(
                         modifier = Modifier.combinedClickable(
-                            interactionSource = null, indication = null, onClick = {}, onLongClick = onLongPress,
+                            interactionSource = null, indication = null, onClickLabel = "View large", onClick = { large = true },
+                            onLongClick = onLongPress,
                         ),
                         horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
                     ) {
@@ -362,6 +369,30 @@ internal fun StickerPicture(sticker: ShownSticker, modifier: Modifier = Modifier
         contentDescription = "Sticker: ${sticker.name}",
         modifier = modifier.padding(vertical = 3.dp).size(160.dp),
     )
+}
+
+/** A sticker of the chat, large over the darkened screen; a tap anywhere closes it. */
+@Composable
+private fun StickerZoom(sticker: ShownSticker, onDismiss: () -> Unit) {
+    ZoomedDialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(
+            Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClickLabel = "Close", onClick = onDismiss).padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            AsyncImage(
+                model = sticker.picture,
+                contentDescription = "Sticker: ${sticker.name}",
+                modifier = Modifier.weight(1f, fill = false).sizeIn(maxWidth = 340.dp, maxHeight = 340.dp).aspectRatio(1f),
+            )
+            Text(
+                sticker.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+        }
+    }
 }
 
 /** What [m] says, as a bubble shows it: running text and code blocks (one emoji alone, large); nothing for a file alone. */

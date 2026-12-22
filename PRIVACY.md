@@ -227,7 +227,7 @@ Nextcloud's own web page shows a map from OpenStreetMap around it.
   offers sets of its own. When a sticker of a set you do not have arrives, the app looks for that set on your
   server and then in the public collection (`https://raw.githubusercontent.com/kalinbogatzevski/talq-stickers/`), and
   keeps it on the phone. The second is an anonymous request: it carries nothing of your account, but it names the set.
-  "Add stickers" asks the public collection for its list in the same way, only when you open it. GitHub, which hosts it, may log your IP address. No sticker is ever loaded from an address in a message.
+  The page with all stickers asks the public collection for its list, and for the sets you look at or search in, in the same way, only while you use it. GitHub, which hosts it, may log your IP address. No sticker is ever loaded from an address in a message.
 - **Updates**: the public app asks nobody for updates. An app an organisation builds for itself may
   ask that organisation's own update channel whether there is a newer version.
 - Links in messages are not looked up: the app fetches no preview from a link's site. A link you tap

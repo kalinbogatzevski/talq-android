@@ -1,0 +1,4 @@
+- All stickers on one page: see a whole set before you add it, and search all of them.
+- Touch and hold a sticker to see it large before you send it.
+- Tap a sticker in a chat to see it large.
+- The sticker sets stand in rows, so none is hidden off the edge.

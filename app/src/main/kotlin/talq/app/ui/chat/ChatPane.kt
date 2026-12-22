@@ -158,6 +158,7 @@ import talq.core.model.isSelectableMessage
 import talq.core.model.messageOver
 import talq.core.repo.ChatScope
 import talq.core.repo.OutboxMessage
+import talq.core.model.StickerKey
 import talq.core.repo.OutboxStop
 import talq.core.repo.TalkSession
 import java.time.ZonedDateTime
@@ -353,6 +354,7 @@ fun ChatPane(
     val attach = remember(pickers, vm) { pickers.into(vm.trayKey) { vm.notice = it } }
     var attachOpen by remember { mutableStateOf(false) }
     var stickersOpen by rememberSaveable(token) { mutableStateOf(false) }
+    var stickerBrowser by rememberSaveable(token) { mutableStateOf(false) }
     // Polls: group and public conversations only (the server refuses one anywhere else).
     val canPoll = session.capabilities.polls && (room?.type == RoomType.GROUP || room?.type == RoomType.PUBLIC) &&
         room.takesPosts(session.capabilities, System.currentTimeMillis() / 1000)
@@ -1331,17 +1333,22 @@ fun ChatPane(
             onDismiss = { vm.confirmDelete = null },
         )
     }
-    if (stickersOpen) {
+    if (stickersOpen || stickerBrowser) {
         val stickers = context.appContainer.stickers
-        StickerSheet(
+        val send = { key: StickerKey ->
+            stickersOpen = false
+            stickerBrowser = false
+            stickers.find(key)?.let {
+                stickers.noteUsed(key)
+                vm.sendSticker(key, it.emoji)
+            }
+            Unit
+        }
+        if (stickerBrowser) StickerBrowser(stickers, onPick = send, onDismiss = { stickerBrowser = false })
+        else StickerSheet(
             store = stickers,
-            onPick = { key ->
-                stickersOpen = false
-                stickers.find(key)?.let {
-                    stickers.noteUsed(key)
-                    vm.sendSticker(key, it.emoji)
-                }
-            },
+            onPick = send,
+            onBrowse = { stickersOpen = false; stickerBrowser = true },
             onDismiss = { stickersOpen = false },
         )
     }

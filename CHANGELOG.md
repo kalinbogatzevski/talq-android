@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.28.2
+
+- **All stickers on one page**: the + among the stickers opens it: your sets, those of your server and the public ones, with
+  every sticker of a set to see before you add it, and a search over all of them. "Make your own stickers" opens the guide.
+- **A sticker large before you send it**: touch and hold it.
+- **Tap a sticker in a chat to see it large.** Another tap closes it.
+- The sets stand in rows: on a narrow phone some of them, and the +, were off the edge.
+
 ## 0.28.1
 
 - **Add stickers**: the + among the stickers shows the public sticker sets, each with a few of its stickers. "Add" puts a

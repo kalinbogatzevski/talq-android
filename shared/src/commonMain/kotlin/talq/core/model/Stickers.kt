@@ -17,7 +17,7 @@ import kotlinx.serialization.json.intOrNull
  */
 data class Sticker(val id: String, val emoji: String, val name: String)
 
-data class StickerSet(val id: String, val name: String, val stickers: List<Sticker>)
+data class StickerSet(val id: String, val name: String, val stickers: List<Sticker>, val author: String = "")
 
 /** A set of the public collection as its `index.json` tells of it; [show] are a few of its stickers' ids to look at. */
 data class StickerOffer(val id: String, val name: String, val author: String, val count: Int, val rev: Int, val show: List<String>)
@@ -86,7 +86,7 @@ fun parseStickerSet(json: String): StickerSet? {
     if (stickers.isEmpty() || stickers.size > MAX_STICKERS) return null
     if (stickers.any { !isStickerId(it.id, MAX_STICKER_ID) || it.emoji.isBlank() || it.emoji.length > 16 }) return null
     if (stickers.distinctBy { it.id }.size != stickers.size) return null
-    return StickerSet(id, name, stickers)
+    return StickerSet(id, name, stickers, o["author"].text().take(60))
 }
 
 /** A server's `index.json`: the sets it offers with their revision. Null when it is none (what is here then stays). */

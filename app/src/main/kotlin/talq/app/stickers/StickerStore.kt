@@ -171,11 +171,27 @@ class StickerStore(context: Context, private val scope: CoroutineScope, private 
         }
     }
 
-    fun add(offer: StickerOffer) {
-        if (offer.id in _added.value) return
-        keepAdded(_added.value + offer.id)
-        if (sets.value.any { it.set.id == offer.id }) return
-        scope.launch { if (!fetchPublic(offer.id, offer.rev)) remove(offer.id) }
+    private val _bringing = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Public sets on their way here. */
+    val bringing: StateFlow<Set<String>> = _bringing.asStateFlow()
+
+    /** Fetches an offered set so that all of it can be looked at; it is not added by that. */
+    fun bring(set: String) {
+        val offer = (_collection.value as? Collection.Here)?.offers?.firstOrNull { it.id == set } ?: return
+        if (set in _bringing.value || sets.value.any { it.set.id == set }) return
+        _bringing.value += set
+        scope.launch {
+            val came = fetchPublic(set, offer.rev)
+            _bringing.value -= set
+            if (!came) remove(set)
+        }
+    }
+
+    fun add(set: String) {
+        if (set in _added.value) return
+        keepAdded(_added.value + set)
+        bring(set)
     }
 
     /** Its pictures stay: messages show them. */
