@@ -12,10 +12,19 @@ class Ringback {
     private var tone: ToneGenerator? = null
 
     fun start() {
-        if (tone != null) return
+        if (tone == null) play(ToneGenerator.TONE_SUP_RINGTONE, -1)
+    }
+
+    /** The busy tone for a few seconds, in place of the ringing. */
+    fun busy() {
+        stop()
+        play(ToneGenerator.TONE_SUP_BUSY, BUSY_MS)
+    }
+
+    private fun play(type: Int, millis: Int) {
         // A phone without a free tone generator simply stays quiet.
         tone = runCatching { ToneGenerator(AudioManager.STREAM_VOICE_CALL, VOLUME) }.getOrNull()?.also {
-            runCatching { it.startTone(ToneGenerator.TONE_SUP_RINGTONE) }
+            runCatching { it.startTone(type, millis) }
         }
     }
 
@@ -28,5 +37,6 @@ class Ringback {
 
     private companion object {
         const val VOLUME = 80
+        const val BUSY_MS = 4_000
     }
 }

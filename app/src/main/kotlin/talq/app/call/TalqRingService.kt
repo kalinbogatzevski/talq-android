@@ -38,9 +38,11 @@ class TalqRingService : Service() {
             ServiceCompat.startForeground(this, CallNotifications.RING_ID, notification, TYPE_PHONE_CALL)
         } catch (e: Exception) {
             Log.w(TAG, "the ring service could not go to the foreground (${e::class.simpleName})")
+            ringer.showWithoutService()
             stopSelf()
             return START_NOT_STICKY
         }
+        ringer.shown()
         if (watching == null) {
             watching = scope.launch {
                 ringer.ringing.first { it == null }
@@ -62,12 +64,13 @@ class TalqRingService : Service() {
         private const val TAG = "TalqCall"
         private val TYPE_PHONE_CALL = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL else 0
 
-        fun start(context: Context) {
-            try {
-                ContextCompat.startForegroundService(context, Intent(context, TalqRingService::class.java))
-            } catch (e: Exception) {
-                Log.w(TAG, "the ring service did not start (${e::class.simpleName})")
-            }
+        /** False when Android refused it. Otherwise the service shows the ringing notification, and nobody else does. */
+        fun start(context: Context): Boolean = try {
+            ContextCompat.startForegroundService(context, Intent(context, TalqRingService::class.java))
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "the ring service did not start (${e::class.simpleName})")
+            false
         }
     }
 }

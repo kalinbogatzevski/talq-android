@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Notification
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import coil3.SingletonImageLoader
@@ -24,7 +25,9 @@ import talq.app.AppContainer
 import talq.app.SessionState
 import talq.app.ui.common.authorizedImage
 import talq.core.TalkError
+import talq.core.call.BusyReply
 import talq.core.call.NotificationState
+import talq.core.model.Room
 import talq.core.repo.TalkSession
 
 /**
@@ -50,8 +53,9 @@ import talq.core.repo.TalkSession
  * so the user's other devices stop ringing as well (the caller keeps ringing until it gives up:
  * there is no way to decline towards the caller).
  *
- * During a call (or while another call rings) a new call does not ring: it becomes a notice
- * "called while you were in another call".
+ * During a call (here, a regular phone call, or one in another app: [phoneInCall]), or while another call rings, a
+ * new call does not ring: it becomes a notice "called while you were in another call". During a call the caller of a
+ * one-to-one call is told too ([replyBusy]).
  */
 class CallRinger(context: Context, private val container: AppContainer) {
     /** [oneToOne]: the conversation is known to be one-to-one (null: not known yet). */
@@ -70,12 +74,18 @@ class CallRinger(context: Context, private val container: AppContainer) {
     private var avatar: Bitmap? = null
     private var deadline = 0L
 
+    /** When the ringing notification was last shown (elapsed time; 0 = not yet). */
+    private var shownAt = 0L
+
     /** The ring the user answered, until the answer is settled: a failed one becomes a missed call. */
     private var answeredRing: Ringing? = null
 
     /** The group call left as a "Join" notification, and its watch. */
     private var joinWatch: Job? = null
     private var joinNid = 0L
+
+    /** When a caller was last told "busy", per conversation. */
+    private val busyReplied = HashMap<String, Long>()
 
     /**
      * Rings for the call push [nid] in [token]. Returns false when this call is not one to ring:
@@ -88,12 +98,18 @@ class CallRinger(context: Context, private val container: AppContainer) {
         val room = container.session?.rooms?.room(token)
         val name = room?.displayName?.ifBlank { null } ?: subject.ifBlank { "Incoming call" }
         val calls = container.calls
-        if (calls.busy || (current != null && current.token != token)) {
+        val inCall = calls.busy || calls.otherAppInCall
+        if (inCall || (current != null && current.token != token)) {
             // Already in (or setting up) a call, or another one rings: no ringing over it. A group
             // call is offered as Join (calling back would start a call that rings everyone).
-            if (calls.current.value?.token != token) {
+            if (!calls.busyWith(token)) {
+                if (current?.token == token) stopRinging()
+                calls.timeline.step(if (inCall) "call push while in a call: not ringing" else "call push while another call rings")
                 if (room?.isOneToOne == false) offerJoin(Ringing(nid, token, name, "", oneToOne = false))
-                else CallNotifications.showMissed(appContext, nid, token, name, busy = true)
+                else {
+                    CallNotifications.showMissed(appContext, nid, token, name, busy = true)
+                    scope.launch { afterBusy(Ringing(nid, token, name, "", oneToOne = room?.isOneToOne), reply = inCall) }
+                }
             }
             return true
         }
@@ -104,12 +120,63 @@ class CallRinger(context: Context, private val container: AppContainer) {
         _ringing.value = ring
         avatar = null
         deadline = System.currentTimeMillis() + RING_TIMEOUT_MS
-        post(ring)
+        // Shown once, by the service: see [postAgain].
+        shownAt = 0L
+        if (!TalqRingService.start(appContext)) showWithoutService()
         calls.timeline.step("ringing")
-        TalqRingService.start(appContext)
         job = scope.launch { follow(ring) }
         refineJob = scope.launch { refine(ring) }
         return true
+    }
+
+    /**
+     * The rest of a call that did not ring because the phone is in one: a push that started the app did not know the
+     * conversation yet, so a group call becomes a "Join" now; a one-to-one caller is told ([reply]).
+     */
+    private suspend fun afterBusy(ring: Ringing, reply: Boolean) {
+        val session = container.calls.awaitAccount() ?: return
+        val room = session.rooms.room(ring.token) ?: run {
+            session.rooms.refresh()
+            session.rooms.room(ring.token)
+        } ?: return
+        if (!room.isOneToOne) {
+            if (ring.oneToOne == null) offerJoin(ring.copy(callerName = room.displayName.ifBlank { ring.callerName }, oneToOne = false))
+            return
+        }
+        if (reply) replyBusy(session, room)
+    }
+
+    /**
+     * Tells the caller in [room] that the user is on another call: one line in the chat, Talk has no busy signal. Only
+     * while the call still rings and [BusyReply.allowed]; anything not known, or not sent, is left: a late "busy" is
+     * worse than none, so it is never tried again.
+     */
+    private suspend fun replyBusy(session: TalkSession, room: Room) {
+        val token = room.token
+        val now = SystemClock.elapsedRealtime()
+        if (busyReplied[token]?.let { now - it < BusyReply.GAP_MS } == true) return
+        if (!room.takesPosts(session.capabilities, System.currentTimeMillis() / 1000)) return
+        busyReplied[token] = now
+        var sent = false
+        try {
+            val say = withTimeoutOrNull(REQUEST_WAIT_MS) {
+                val ringing = !session.capabilities.callNotificationState ||
+                    session.client.callNotificationState(token) == NotificationState.Ringing
+                ringing && (!session.capabilities.userStatus || BusyReply.allowed(session.client.ownStatus()))
+            }
+            if (say == true) {
+                // The server moves the read marker to the user's own post: nothing there was read.
+                session.unread(token).postingFromElsewhere {
+                    session.client.sendMessage(token, BusyReply.TEXT, referenceId = BusyReply.REFERENCE)
+                }
+                sent = true
+            }
+        } catch (e: TalkError) {
+            Log.w(TAG, "the busy reply was not sent (${e::class.simpleName})")
+        }
+        container.calls.timeline.step(if (sent) "the caller was told: busy" else "the caller was not told")
+        // Nothing was said: a new try of the caller may be answered.
+        if (!sent) busyReplied.remove(token)
     }
 
     /** A delete push for these server notifications: answered or dismissed elsewhere. */
@@ -188,6 +255,34 @@ class CallRinger(context: Context, private val container: AppContainer) {
     fun signedOut() {
         stopRinging()
         clearJoin()
+        busyReplied.clear()
+    }
+
+    /** The ringing notification is up (the service showed it). */
+    internal fun shown() {
+        shownAt = SystemClock.elapsedRealtime()
+    }
+
+    /** The service cannot show it: it rings all the same. */
+    internal fun showWithoutService() {
+        post(_ringing.value ?: return)
+        shown()
+    }
+
+    /**
+     * The ringing notification with what became known since. Never within [ALERT_GAP_MS] of the last one: Android mutes
+     * an app's alerts that follow each other that fast, and a muted update stops the ringtone and the vibration that
+     * run (seen on a phone set to vibrate: posted twice in 30 ms, it buzzed for 80 ms and then stayed silent).
+     */
+    private suspend fun postAgain(ring: Ringing) {
+        while (true) {
+            val wait = if (shownAt == 0L) ALERT_GAP_MS else shownAt + ALERT_GAP_MS - SystemClock.elapsedRealtime()
+            if (wait <= 0) break
+            delay(wait)
+        }
+        if (_ringing.value?.nid != ring.nid) return
+        post(_ringing.value ?: return)
+        shown()
     }
 
     /** The ringing notification as it should show now (for [TalqRingService]). */
@@ -254,7 +349,7 @@ class CallRinger(context: Context, private val container: AppContainer) {
         )
         if (named != ring) {
             _ringing.value = named
-            post(named)
+            postAgain(named)
         }
         val url = when {
             !oneToOne -> session.client.roomAvatarUrl(room.token, room.avatarVersion)
@@ -264,7 +359,7 @@ class CallRinger(context: Context, private val container: AppContainer) {
         val picture = withTimeoutOrNull(AVATAR_WAIT_MS) { loadAvatar(session, url) } ?: return
         if (_ringing.value?.nid != ring.nid) return
         avatar = picture
-        post(_ringing.value ?: return)
+        postAgain(_ringing.value ?: return)
     }
 
     private suspend fun loadAvatar(session: TalkSession, url: String): Bitmap? = try {
@@ -356,6 +451,7 @@ class CallRinger(context: Context, private val container: AppContainer) {
         private const val TAG = "TalqCall"
         const val RING_TIMEOUT_MS = 45_000L
         private const val POLL_MS = 3_000L
+        private const val ALERT_GAP_MS = 2_000L
         private const val SESSION_WAIT_MS = 40_000L
         private const val RESTORE_GAP_MS = 10_000L
         private const val AVATAR_WAIT_MS = 10_000L

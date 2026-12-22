@@ -113,6 +113,9 @@ class ChatRepository internal constructor(
      */
     private val fresh = MutableStateFlow(false)
 
+    /** On screen or followed ([start]), with the newest page read since: [state] is the chat as it is now. */
+    val current: StateFlow<Boolean> get() = fresh
+
     /** This view's load since the last [start] has answered. */
     val upToDate: StateFlow<Boolean> get() = fresh
 

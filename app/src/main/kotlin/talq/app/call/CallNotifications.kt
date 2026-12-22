@@ -101,6 +101,7 @@ object CallNotifications {
                 NotificationCompat.CallStyle.forIncomingCall(person, decline, answer)
                     .setDeclineButtonColorHint(DECLINE_COLOR),
             )
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             // A safety net: the ringer takes it down itself after 45 s.
             .setTimeoutAfter(CallRinger.RING_TIMEOUT_MS + 10_000)
             .build()

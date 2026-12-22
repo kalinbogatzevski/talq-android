@@ -21,7 +21,7 @@ object ClientRef {
     /** "TalQ desktop 1.0.3" / "TalQ Android 0.13.1", or null when the message does not say. */
     fun label(referenceId: String): String? {
         // TalQ for desktop's automatic "on another call" reply.
-        if (referenceId == "talq/busy") return "TalQ (automatic reply)"
+        if (referenceId == talq.core.call.BusyReply.REFERENCE) return "TalQ (automatic reply)"
         val m = SENT_WITH.matchEntire(referenceId) ?: return null
         val app = if (m.groupValues[1] == "android") "TalQ Android" else "TalQ desktop"
         return "$app ${m.groupValues[2]}"

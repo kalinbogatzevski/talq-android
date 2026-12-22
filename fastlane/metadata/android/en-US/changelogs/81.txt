@@ -1,0 +1,3 @@
+- A phone set to vibrate buzzes for the whole ring again.
+- No ringing over another call: while you are in a phone call or a call of another app, TalQ shows a notice instead, and in a one-to-one chat tells the caller that you are on another call.
+- When you call someone who is on another call, you hear the busy tone.

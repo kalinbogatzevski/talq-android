@@ -32,6 +32,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import talq.app.AppContainer
 import talq.app.SessionState
 import talq.core.TalkError
+import talq.core.call.BusyReply
 import talq.core.call.CallEndReason
 import talq.core.call.CallSession
 import talq.core.call.CallMode
@@ -79,7 +80,12 @@ class CallController(context: Context, private val container: AppContainer) {
         /** The account the call belongs to (for avatars and the server's address). */
         val account: TalkSession,
         internal val scope: CoroutineScope,
-    )
+    ) {
+        internal val saidBusy = MutableStateFlow(false)
+
+        /** The person being called answered that they are on another call ([BusyReply]); it goes on ringing. */
+        val peerBusy: StateFlow<Boolean> = saidBusy.asStateFlow()
+    }
 
     /** One request to place or answer a call; [launch] tells the screen which result is its own. */
     data class StartRequest(
@@ -146,6 +152,7 @@ class CallController(context: Context, private val container: AppContainer) {
     private var startCancelled = false
     private var startJob: kotlinx.coroutines.Job? = null
     private var lastRestore = 0L
+    private var endedAt = 0L
 
     /** The last call per conversation, for waiting until it has left before the next one. */
     private val previous = HashMap<String, ActiveCall>()
@@ -257,6 +264,14 @@ class CallController(context: Context, private val container: AppContainer) {
     /** True when a call is running or being set up (not just ended). */
     val busy: Boolean
         get() = _starting.value || _current.value?.let { it.session.state.value !is CallState.Ended } == true
+
+    /** The call that runs or is being set up is the one in [token]. */
+    fun busyWith(token: String): Boolean =
+        busy && (if (_starting.value) startingToken else _current.value?.token) == token
+
+    /** The phone is in a call of another app. Not judged right after a call of ours: the system may still be ending it. */
+    val otherAppInCall: Boolean
+        get() = !busy && (endedAt == 0L || SystemClock.elapsedRealtime() - endedAt > SYSTEM_END_MS) && phoneInCall(appContext)
 
     /**
      * Whether [session]'s server can do calls: calls are on for the user and the server has a
@@ -544,11 +559,13 @@ class CallController(context: Context, private val container: AppContainer) {
 
     /** Follows the call until it ends: the system's call, the proximity lock, the cleanup. */
     private fun watch(call: ActiveCall, withRingback: Boolean) {
+        val busyWatch = if (withRingback) scope.launch { watchForBusy(call) } else null
         scope.launch {
             var activeReported = false
+            var busyTone = false
             // The ringing tone is for the wait until someone answers, not for everyone leaving later.
             var answered = false
-            val (last, _, _) = combine(call.session.state, call.session.camera, telecom.endpoint) { state, camera, out ->
+            val last = combine(call.session.state, call.session.camera, telecom.endpoint, call.peerBusy) { state, camera, out, _ ->
                 Triple(state, camera, out)
             }.first { (state, camera, out) ->
                 if (state is CallState.Active && !activeReported) {
@@ -558,16 +575,47 @@ class CallController(context: Context, private val container: AppContainer) {
                 if (_current.value === call) {
                     setProximity(state !is CallState.Ended && !camera && out?.kind == AudioOutput.Kind.Earpiece)
                     if (state is CallState.Active) answered = true
-                    if (withRingback && !answered && state == CallState.WaitingForPeer) ringback.start() else ringback.stop()
+                    val waiting = withRingback && !answered && state == CallState.WaitingForPeer
+                    when {
+                        !waiting -> ringback.stop()
+                        !call.peerBusy.value -> ringback.start()
+                        !busyTone -> {
+                            busyTone = true
+                            ringback.busy()
+                        }
+                    }
                 }
                 state is CallState.Ended
-            }
+            }.first
+            busyWatch?.cancel()
             finished(call, (last as CallState.Ended).reason)
+        }
+    }
+
+    /** While a one-to-one call placed here rings, its chat is followed for the other side's "busy" ([BusyReply]). */
+    private suspend fun watchForBusy(call: ActiveCall) {
+        val peer = call.peerUserId ?: return
+        call.session.state.first { it == CallState.WaitingForPeer || it is CallState.Active || it is CallState.Ended }
+        val chat = call.account.chat(call.token)
+        chat.start()
+        try {
+            // Only once the newest page is here: what was loaded before may end in an earlier call's "busy".
+            combine(call.session.state, chat.state, chat.current) { state, seen, fresh ->
+                val said = fresh && BusyReply.answered(seen.messages, peer, call.account::isMe)
+                if (said && state !is CallState.Active && state !is CallState.Ended) {
+                    timeline.step("the other side is on another call")
+                    call.saidBusy.value = true
+                }
+                said || state is CallState.Active || state is CallState.Ended
+            }.first { it }
+        } finally {
+            chat.stop()
         }
     }
 
     private fun finished(call: ActiveCall, reason: CallEndReason) {
         Log.i(TAG, "call over: $reason")
+        endedAt = SystemClock.elapsedRealtime()
         if (_current.value === call) {
             ringback.stop()
             telecom.end(
@@ -729,6 +777,8 @@ class CallController(context: Context, private val container: AppContainer) {
     private companion object {
         const val TAG = "TalqCall"
         const val ENDED_SHOWN_MS = 2_500L
+        /** The system lets go of an ended call within 5 s ([CallTelecom.end]). */
+        const val SYSTEM_END_MS = 6_000L
         const val SIGN_OUT_WAIT_MS = 8_000L
         const val SESSION_WAIT_MS = 15_000L
         const val STATE_POLL_MS = 3_000L

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.27.0
+
+- **A phone set to vibrate buzzes for the whole ring again**: on some phones the ringing stopped after a moment, because
+  the app showed its ringing notification twice in a row.
+- **No ringing over another call**: while the phone is in a phone call, or in a call of another app, a TalQ call does
+  not ring. You get the notice "Called you while you were in another call", with "Call back". A call app that does not
+  tell Android about its calls is not noticed.
+- **The caller hears that you are busy**: in a one-to-one chat TalQ answers for you, "On another call right now — I'll
+  get back to you.", as TalQ for desktop does. Not while you are online on a computer, which rings and where you may
+  answer, nor while your status is Invisible.
+- **When you call someone who is on another call**, you hear the busy tone and the call screen says "On another call",
+  if their TalQ tells you.
+
 ## 0.26.2
 
 - **The open conversation is never hidden from the list** on a tablet: with "Unread" or any other view on, the one you

@@ -479,7 +479,9 @@ private fun InCallScreen(call: CallController.ActiveCall, onDone: () -> Unit, st
     // Answered, their sound or picture not here yet (about a second): said, not a running 0:00.
     val connecting = !call.isGroup && state is CallState.Active && peerSends &&
         receiving != MediaConnection.Connected && !cantHear
+    val peerBusy by call.peerBusy.collectAsStateWithLifecycle()
     val line = when {
+        peerBusy && state == CallState.WaitingForPeer -> "On another call"
         connecting -> if (call.incoming) "Connecting…" else "Answered · connecting…"
         else -> stateLine(state, peer?.displayName ?: call.title, now, call.isGroup) +
             if (call.isGroup && state is CallState.Active) " · $people people" else ""
