@@ -41,8 +41,8 @@ android {
         applicationId = "io.github.kalinbogatzevski.talq"
         minSdk = 26
         targetSdk = 36
-        versionCode = 86
-        versionName = "0.28.4"
+        versionCode = 87
+        versionName = "0.28.5"
         // The release's codename, shown on "About this release" and on the list's chip; it changes with each release
         // line, together with res/drawable-nodpi/release_koleda.jpg (the story is in ui/about/AboutReleaseScreen.kt).
         buildConfigField("String", "CODENAME", "\"Koleda\"")

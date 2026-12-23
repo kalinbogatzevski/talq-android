@@ -4,6 +4,7 @@ import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -80,8 +81,9 @@ data class StatusDraft(
  * The signed-in user's own status ([appContainer][talq.app.AppContainer]`.ownStatus`): read after
  * sign-in and whenever the app comes to the front, set from the profile bar. Ported from TalQ for desktop's
  * UserStatusManager (endpoints, bodies, status strings) and StatusPopover (choices, clear after),
- * WITHOUT its heartbeat, status poll and auto-away: on the phone the status only changes when the
- * user sets it, so the phone never works against the desktop's auto-away.
+ * WITHOUT its status poll and auto-away. While the app is on the screen ([setForeground]) it says so
+ * every five minutes, and the server shows the user as Online; a status they chose, and the desktop's
+ * auto-away (which is one to the server), is never changed by that. Off the screen nothing is sent.
  *
  * MAIN THREAD ONLY. One save at a time ([saving]); it runs on the container's scope, so closing the
  * sheet does not cut it between its requests. A read that was sent before a save is dropped (the
@@ -100,6 +102,8 @@ class OwnStatusController(private val scope: CoroutineScope) {
     private var session: TalkSession? = null
     private var readJob: Job? = null
     private var saveJob: Job? = null
+    private var presenceJob: Job? = null
+    private var foreground = false
 
     /** Counts saves: a read is applied only if no save started after it was sent. */
     private var writes = 0L
@@ -122,14 +126,45 @@ class OwnStatusController(private val scope: CoroutineScope) {
             supportsEmoji = caps.userStatusEmoji,
         )
         refresh()
+        keepPresent()
+    }
+
+    /** The app came to the screen or left it. */
+    fun setForeground(on: Boolean) {
+        foreground = on
+        keepPresent()
+    }
+
+    private fun keepPresent() {
+        presenceJob?.cancel()
+        presenceJob = null
+        val s = session ?: return
+        if (!foreground || !_ui.value.available) return
+        presenceJob = scope.launch {
+            while (true) {
+                readJob?.join()   // a read sent before this would show the status as it was
+                val sentAt = writes
+                try {
+                    val status = s.client.statusHeartbeat()
+                    if (status != null && session === s && sentAt == writes && !_saving.value) publish(s, status)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: TalkError) {
+                    Log.w(TAG, "presence not sent: ${e.message}")
+                }
+                delay(PRESENCE_MILLIS)
+            }
+        }
     }
 
     /** Signed out (any path): stop what runs and forget the account's status. */
     fun signedOut() {
         readJob?.cancel()
         saveJob?.cancel()
+        presenceJob?.cancel()
         readJob = null
         saveJob = null
+        presenceJob = null
         session = null
         _saving.value = false
         _ui.value = OwnStatusUi()
@@ -248,5 +283,8 @@ class OwnStatusController(private val scope: CoroutineScope) {
 
     private companion object {
         const val TAG = "OwnStatus"
+
+        /** The server takes a repeat after 7 minutes and ends an Online after 15: two tries fit in between. */
+        const val PRESENCE_MILLIS = 5 * 60_000L
     }
 }

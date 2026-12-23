@@ -122,8 +122,10 @@ Nextcloud's own web page shows a map from OpenStreetMap around it.
   "Use" beside it in Settings when it is added later); one the organisation removes stops at once. To pick one, the
   app asks each for your server's public status page, without your password. Which one is in use is kept in
   memory only; while it is not your server itself, Settings names it under your server's address.
-- **Your status** is read from the server; the app changes it only when you save it, and reading chats
-  does not show you as online. While you are in a call your server may show that by itself.
+- **Your status** is read from the server. While the app is open on the screen it tells your server so every
+  five minutes, and your server shows you as Online; about 15 minutes after you leave it that ends. A status
+  you chose yourself (Away, Busy, Do not disturb, Invisible) is not changed by this: choose Invisible to use
+  the app without being shown as Online. While you are in a call your server may show that by itself.
 - **Your picture**: when you change it, the app sends your server the photo you picked, made square and
   smaller on the phone (see above); "Remove picture" asks your server to delete it. Your server shows it to
   others like any picture set in Nextcloud. The photo is not kept on the phone.

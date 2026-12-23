@@ -460,6 +460,14 @@ class TalkClient(
         ocs(HttpMethod.Get, "apps/user_status/api/v1/predefined_statuses")
             .data.asArray().mapNotNull { it.asObject() }.mapNotNull { PredefinedStatus.fromJson(it) }
 
+    /**
+     * "The user is here": the server's own presence call. It makes them Online, and never changes an Away, Busy,
+     * Do not disturb or Invisible they chose themselves (null then: 204). Unrepeated, Online ends after 15 minutes.
+     */
+    suspend fun statusHeartbeat(): OwnStatus? =
+        ocs(HttpMethod.Put, "apps/user_status/api/v1/heartbeat", body = buildJsonObject { put("status", "online") })
+            .data.asObject()?.let { OwnStatus.fromJson(it) }
+
     /** Set the status type ([talq.core.model.StatusType]). */
     suspend fun setStatusType(statusType: String) {
         ocs(HttpMethod.Put, "$USER_STATUS/status", body = buildJsonObject { put("statusType", statusType) })

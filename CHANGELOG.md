@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.28.5
+
+- **You are shown as Online while the app is open.** About 15 minutes after you leave it, others see you as Away. A status you
+  chose yourself (Away, Busy, Do not disturb, Invisible) stays as it is.
+
 ## 0.28.4
 
 - **Nobody is shown as Offline any more**: somebody whose app is closed, or who chose Invisible, is shown as Away, as in TalQ

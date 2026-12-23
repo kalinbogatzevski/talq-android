@@ -886,6 +886,8 @@ class TalqApp : Application(), SingletonImageLoader.Factory {
                         container.settingsSync.setForeground(true)
                         // The own status may have been changed on another device meanwhile.
                         container.ownStatus.refresh()
+                        // Online while the app is open.
+                        container.ownStatus.setForeground(true)
                         // Back in front: what could not be sent may go now (desktop does the same).
                         container.session?.tryUnsent()
                         // While on another way in to the server, home is checked now.
@@ -907,6 +909,7 @@ class TalqApp : Application(), SingletonImageLoader.Factory {
                         // ... and pushes a pending change on leaving it.
                         container.folders.setForeground(false)
                         container.settingsSync.setForeground(false)
+                        container.ownStatus.setForeground(false)
                         container.entries.onBackground()
                         updateTicks?.cancel()
                         updateTicks = null
