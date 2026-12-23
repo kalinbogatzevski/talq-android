@@ -1,0 +1,1 @@
+- Nobody is shown as Offline any more: somebody whose app is closed, or who chose Invisible, is shown as Away.

@@ -99,7 +99,7 @@ private fun messageLine(status: OwnStatus): String {
     }
 }
 
-/** A painted presence disc: a colour for every state (offline, invisible and unknown in the muted ink). */
+/** A painted presence disc: a colour for every state (invisible and unknown in the muted ink). */
 @Composable
 private fun PresenceDisc(status: String, size: Dp) {
     val colors = TalqTheme.colors
@@ -110,9 +110,9 @@ private fun PresenceDisc(status: String, size: Dp) {
 /**
  * The own status in one line, under the name in the conversation list's profile bar (TalQ for
  * desktop's status pill, MainWindow::refreshStatusIndicator): a painted disc in the state's colour
- * (muted for offline and invisible), the word in that colour, then " · " and the message with its
+ * (muted for invisible), the word in that colour, then " · " and the message with its
  * emoji when one is set, cut short at the end. Until the first read only "…" (the placeholder
- * status would say Offline).
+ * status would say Away).
  */
 @Composable
 fun OwnStatusReadout(ui: OwnStatusUi, modifier: Modifier = Modifier) {

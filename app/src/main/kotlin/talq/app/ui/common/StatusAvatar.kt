@@ -49,12 +49,15 @@ import talq.core.shift.ShiftState
 // the difference, not hue (on shift and online are the same green on purpose: two greens =
 // "at work and reachable").
 
-private val DRAWN_PRESENCE = setOf("online", "away", "dnd", "busy")
+// Nobody reads as Offline (as in TalQ for desktop 1.14.1): the server says "offline" for anybody whose app
+// has been closed for a quarter of an hour, and for "invisible" too, so the two cannot be told apart.
+// Both are shown as Away.
+private val DRAWN_PRESENCE = setOf("online", "away", "dnd", "busy", "offline")
 
-/** The presence colour, or null when nothing is drawn (offline, invisible, unknown). */
+/** The presence colour, or null when nothing is drawn (the user's own "invisible", unknown). */
 fun presenceColor(status: String, colors: TalqColors): Color? = when (status) {
     "online" -> colors.online
-    "away" -> colors.amber
+    "away", "offline" -> colors.amber
     // "busy" (in a meeting or a call) is a do-not-interrupt state too.
     "dnd", "busy" -> colors.danger
     else -> null
@@ -64,12 +67,12 @@ fun presenceColor(status: String, colors: TalqColors): Color? = when (status) {
 fun presenceWord(status: String): String = when (status) {
     "" -> ""
     "online" -> "Online"
-    "away" -> "Away"
+    "away", "offline" -> "Away"
     "dnd" -> "Do not disturb"
     "busy" -> "Busy"
-    // Only the user's own status reads so; others see an invisible person as offline.
+    // Only the user's own status reads so; the server hides it from others.
     "invisible" -> "Invisible"
-    else -> "Offline"
+    else -> ""
 }
 
 /** The shift colour, or null for Unknown (which is never drawn). */
@@ -130,7 +133,7 @@ private fun shiftWord(state: ShiftState): String = when (state) {
 
 /** "Online, on shift" for a screen reader; empty when there is nothing to say. [everyState] as in [StatusAvatar]. */
 fun statusDescription(presence: String, shift: ShiftState, everyState: Boolean = false): String {
-    // Only what is drawn is read out: where offline has no dot it gets no word.
+    // Only what is drawn is read out: what has no dot gets no word.
     val shown = if (everyState || presence in DRAWN_PRESENCE) presenceWord(presence) else ""
     val work = shiftWord(shift)
     return when {
@@ -148,7 +151,7 @@ fun statusDescription(presence: String, shift: ShiftState, everyState: Boolean =
  *   reads against any picture behind it
  * @param presence the room's `status` (`online`, `away`, `dnd`, `busy`, ...)
  * @param everyState the user's own avatar, and the lists of people: the disc is drawn for every known state,
- *   offline and invisible in the muted ink (TalQ for desktop's own status dot); others show none for those
+ *   invisible in the muted ink (TalQ for desktop's own status dot)
  */
 @Composable
 fun StatusAvatar(

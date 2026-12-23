@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.28.4
+
+- **Nobody is shown as Offline any more**: somebody whose app is closed, or who chose Invisible, is shown as Away, as in TalQ
+  for desktop 1.14.1.
+
 ## 0.28.3
 
 - **The sticker sets you add follow you** to your other devices, with "Keep my settings in sync" on (TalQ for desktop 1.14.0 or
