@@ -501,6 +501,11 @@ class TalkClient(
         ocs(HttpMethod.Delete, "$USER_STATUS/message")
     }
 
+    /** End the "In a meeting" the calendar set; the user's own message, which the server set aside, comes back. */
+    suspend fun revertMeetingStatus() {
+        ocs(HttpMethod.Delete, "$USER_STATUS/revert/meeting")
+    }
+
     // ---------------------------------------------------------------- rooms (v4)
 
     suspend fun rooms(includeStatus: Boolean = false, noStatusUpdate: Boolean = true): List<Room> =

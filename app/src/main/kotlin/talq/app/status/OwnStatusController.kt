@@ -105,6 +105,9 @@ class OwnStatusController(private val scope: CoroutineScope) {
     private var presenceJob: Job? = null
     private var foreground = false
 
+    /** Online was picked, or a message set, here: it is kept as the user's choice. See [keptAsChosen]. */
+    private var onlineChosen = false
+
     /** Counts saves: a read is applied only if no save started after it was sent. */
     private var writes = 0L
 
@@ -146,7 +149,19 @@ class OwnStatusController(private val scope: CoroutineScope) {
                 val sentAt = writes
                 try {
                     val status = s.client.statusHeartbeat()
-                    if (status != null && session === s && sentAt == writes && !_saving.value) publish(s, status)
+                    if (status != null && session === s && sentAt == writes && !_saving.value) {
+                        publish(s, status)
+                        // While "In a meeting" is set the server takes no heartbeat (it takes the message for a
+                        // calendar's), and somebody who forgot it stayed Offline for months. Online is said
+                        // outright then; the message stays. A real calendar meeting reads Busy: left alone.
+                        if (status.messageId == "meeting" && (status.status == StatusType.OFFLINE || status.status == StatusType.ONLINE)) {
+                            s.client.setStatusType(StatusType.ONLINE)
+                            if (session === s && sentAt == writes) publish(s, status.copy(status = StatusType.ONLINE))
+                        } else if (keptAsChosen(status)) {
+                            s.client.setStatusType(StatusType.ONLINE)
+                            if (session === s && sentAt == writes) publish(s, status.copy(userDefined = true))
+                        }
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: TalkError) {
@@ -157,8 +172,18 @@ class OwnStatusController(private val scope: CoroutineScope) {
         }
     }
 
+    /**
+     * An Online the user picked, or one with their own message, that the server no longer takes for their choice:
+     * a heartbeat ends that after 7 minutes, and then an event that began earlier (an all-day holiday) made them
+     * "Busy, in a meeting". Said again, it wins over such an event; one that starts later still wins.
+     */
+    private fun keptAsChosen(status: OwnStatus): Boolean =
+        status.status == StatusType.ONLINE && !status.userDefined && status.messageId !in SET_BY_SERVER &&
+            (onlineChosen || status.hasMessage)
+
     /** Signed out (any path): stop what runs and forget the account's status. */
     fun signedOut() {
+        onlineChosen = false
         readJob?.cancel()
         saveJob?.cancel()
         presenceJob?.cancel()
@@ -231,15 +256,38 @@ class OwnStatusController(private val scope: CoroutineScope) {
         val before = _ui.value
         // Like desktop, what was written is applied locally; the answers' bodies are not relied on.
         var now = before.status
+        val icon = draft.icon.trim()
+        val text = draft.message.trim()
+        val sameMessage = draft.presetId == now.messageId && icon == now.icon.trim() && text == now.message.trim()
+        val inCalendarMeeting = now.status == StatusType.BUSY && now.messageId == MEETING
         val type = draft.type
+        if (type == StatusType.ONLINE && inCalendarMeeting && sameMessage) {
+            // "Online" picked over the calendar's "In a meeting": the user's own message comes back with it.
+            try {
+                s.client.revertMeetingStatus()
+            } catch (e: TalkError) {
+                Log.w(TAG, "meeting status not ended: ${e.message}")
+            }
+            s.client.setStatusType(StatusType.ONLINE)
+            onlineChosen = true
+            publish(s, s.client.ownStatus() ?: OwnStatus(status = StatusType.ONLINE, userDefined = true))
+            return
+        }
         if (type != null && (type != now.status || !before.loaded)) {
             s.client.setStatusType(type)
+            onlineChosen = type == StatusType.ONLINE
             now = now.copy(status = type, userDefined = true)
+            publish(s, now)
+        } else if (before.loaded && !sameMessage && draft.presetId != MEETING && now.messageId != CALL &&
+            (now.status == StatusType.ONLINE || now.status == StatusType.OFFLINE || inCalendarMeeting)
+        ) {
+            // A new message comes with "Online, chosen by the user", or the calendar would replace it.
+            s.client.setStatusType(StatusType.ONLINE)
+            onlineChosen = true
+            now = now.copy(status = StatusType.ONLINE, userDefined = true)
             publish(s, now)
         }
 
-        val icon = draft.icon.trim()
-        val text = draft.message.trim()
         val nowSeconds = System.currentTimeMillis() / 1000
         val clearAt = draft.clearAfter?.clearAt() ?: now.clearAt.takeIf { it > nowSeconds } ?: 0L
         when {
@@ -283,6 +331,11 @@ class OwnStatusController(private val scope: CoroutineScope) {
 
     private companion object {
         const val TAG = "OwnStatus"
+
+        /** Message ids the server sets by itself: from the calendar, and during a call. */
+        const val MEETING = "meeting"
+        const val CALL = "call"
+        val SET_BY_SERVER = setOf(MEETING, CALL, "availability", "out-of-office")
 
         /** The server takes a repeat after 7 minutes and ends an Online after 15: two tries fit in between. */
         const val PRESENCE_MILLIS = 5 * 60_000L

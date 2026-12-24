@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.28.6
+
+- Somebody who set "In a meeting" and forgot to clear it was never shown as Online again. The app now shows you as Online while
+  it is open; the message stays until you clear it.
+- **A status you set stays.** With an all-day event in the calendar, such as a public holiday, the server replaced it with
+  "In a meeting" after some minutes. A meeting that starts later is still shown. Choosing Online ends an "In a meeting" from
+  the calendar and brings your own message back.
+- Done on the keyboard now saves your status message. It only closed the keyboard.
+
 ## 0.28.5
 
 - **You are shown as Online while the app is open.** About 15 minutes after you leave it, others see you as Away. A status you

@@ -1,0 +1,3 @@
+- If you set "In a meeting" and forgot to clear it, you are shown as Online again while the app is open. The message stays until you clear it.
+- Done on the keyboard now saves your status message.
+- A status you set is no longer replaced by "In a meeting" on a day with an all-day event, such as a holiday.
