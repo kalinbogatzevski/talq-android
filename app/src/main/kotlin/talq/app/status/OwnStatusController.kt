@@ -148,7 +148,8 @@ class OwnStatusController(private val scope: CoroutineScope) {
                 readJob?.join()   // a read sent before this would show the status as it was
                 val sentAt = writes
                 try {
-                    val status = s.client.statusHeartbeat()
+                    // No answer to it = a status the server takes for chosen; the calendar's "In a meeting" is one.
+                    val status = s.client.statusHeartbeat() ?: s.client.ownStatus()
                     if (status != null && session === s && sentAt == writes && !_saving.value) {
                         publish(s, status)
                         // While "In a meeting" is set the server takes no heartbeat (it takes the message for a
@@ -160,6 +161,8 @@ class OwnStatusController(private val scope: CoroutineScope) {
                         } else if (keptAsChosen(status)) {
                             s.client.setStatusType(StatusType.ONLINE)
                             if (session === s && sentAt == writes) publish(s, status.copy(userDefined = true))
+                        } else if (status.status == StatusType.BUSY && status.messageId == MEETING) {
+                            endHolidayMeeting(s, sentAt)
                         }
                     }
                 } catch (e: CancellationException) {
@@ -180,6 +183,23 @@ class OwnStatusController(private val scope: CoroutineScope) {
     private fun keptAsChosen(status: OwnStatus): Boolean =
         status.status == StatusType.ONLINE && !status.userDefined && status.messageId !in SET_BY_SERVER &&
             (onlineChosen || status.hasMessage)
+
+    /**
+     * "Busy, in a meeting" from the calendar although nothing but an all-day entry (a public holiday) is in it: the
+     * user's own status comes back. The server looks 5 minutes ahead, so one brought back before the holiday begins is
+     * replaced once more, and the next round, [PRESENCE_MILLIS] later, settles it. An "In a meeting" the user
+     * picked has nothing set aside: the answer is empty and it stays. A calendar that cannot be read changes nothing.
+     */
+    private suspend fun endHolidayMeeting(s: TalkSession, sentAt: Long) {
+        if (!s.calendarBusy.onlyAllDayNow() || session !== s || sentAt != writes || _saving.value) return
+        val own = s.client.revertMeetingStatus() ?: return
+        if (own.status == StatusType.ONLINE) {
+            // As the user's choice, or the same entry would replace it again.
+            s.client.setStatusType(StatusType.ONLINE)
+            onlineChosen = true
+        }
+        if (session === s && sentAt == writes) publish(s, own.copy(userDefined = true))
+    }
 
     /** Signed out (any path): stop what runs and forget the account's status. */
     fun signedOut() {

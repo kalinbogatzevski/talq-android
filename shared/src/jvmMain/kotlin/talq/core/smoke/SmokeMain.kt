@@ -54,7 +54,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import talq.core.SharedItemType
+import talq.core.CalendarEvents
 import talq.core.TalkError
+import talq.core.icalUtc
 import talq.core.WebPushResult
 import talq.core.files.MemorySink
 import talq.core.files.MemorySource
@@ -94,6 +96,7 @@ import kotlin.system.exitProcess
  *                                            and removed, ONE tiny file, a chunked upload that is
  *                                            removed again, and the room marked read
  *   ./gradlew :shared:smoke --args=--search  only this: one message posted to the test room and found again
+ *   ./gradlew :shared:smoke --args=--calendar  only this: says whether the calendar holds only all-day events now
  *   ./gradlew :shared:smoke --args=--polls   only this: ONE poll in the test room, voted in and ended
  *
  * Reads ~/.talq-test.env: TALQ_TEST_SERVER, TALQ_TEST_USERA / TALQ_TEST_USERA_PASS and
@@ -108,7 +111,7 @@ object SmokeMain {
         val write = "--write" in args
         val call = "--call" in args
         val code = try {
-            runBlocking { if ("--hands" in args) handsShow(args.last()) else if ("--polls" in args) pollChecks() else if ("--search" in args) searchChecks() else run(write, call) }
+            runBlocking { if ("--hands" in args) handsShow(args.last()) else if ("--polls" in args) pollChecks() else if ("--search" in args) searchChecks() else if ("--calendar" in args) calendarCheck() else run(write, call) }
             if (failures == 0) 0 else 1
         } catch (e: Throwable) {
             println("SMOKE ABORTED: ${e::class.simpleName}: ${e.message}")
@@ -131,6 +134,23 @@ object SmokeMain {
     }
 
     /** One message with awkward characters, found in its room and among all; the pages of a common word. */
+    /** Read-only: the calendar's "In a meeting" told from an all-day entry, on the test account's own calendars. */
+    private suspend fun calendarCheck() {
+        val zone = "BEGIN:VTIMEZONE\r\nBEGIN:STANDARD\r\nDTSTART:19701025T040000\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n"
+        fun of(start: String, more: String = "") = CalendarEvents().apply { add(zone + "BEGIN:VEVENT\r\nDTSTART$start\r\n${more}END:VEVENT\r\n") }
+        check("a holiday is all day", of(";VALUE=DATE:20261225").let { it.allDay && !it.timed })
+        check("a meeting has a time", of(";VALUE=DATE-TIME;TZID=Europe/\r\n Sofia:20261225T100000").let { it.timed && !it.allDay })
+        check("a transparent event does not count", of(";VALUE=DATE:20261225", "TRANSP:TRANSPARENT\r\n").let { !it.allDay && !it.timed })
+        check("UTC as iCalendar writes it", icalUtc(kotlin.time.Instant.parse("2026-12-25T08:50:04.44Z")) == "20261225T085004Z")
+        val env = env()
+        val a = TalkSession.open(Credentials(env.getValue("TALQ_TEST_SERVER"), env.getValue("TALQ_TEST_USERA"), env.getValue("TALQ_TEST_USERA_PASS")))
+        try {
+            println("only all-day events now: ${a.calendarBusy.onlyAllDayNow()}")
+        } finally {
+            a.close()
+        }
+    }
+
     private suspend fun searchChecks() {
         val env = env()
         val token = env.getValue("TALQ_TEST_TOKEN")

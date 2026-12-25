@@ -1,0 +1,2 @@
+- A public holiday no longer shows you as "In a meeting": while the app is open, your own status comes back.
+- A meeting with a time is still shown.

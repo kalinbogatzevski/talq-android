@@ -502,9 +502,9 @@ class TalkClient(
     }
 
     /** End the "In a meeting" the calendar set; the user's own message, which the server set aside, comes back. */
-    suspend fun revertMeetingStatus() {
+    suspend fun revertMeetingStatus(): OwnStatus? =
         ocs(HttpMethod.Delete, "$USER_STATUS/revert/meeting")
-    }
+            .data.asObject()?.takeIf { "status" in it }?.let { OwnStatus.fromJson(it) }
 
     // ---------------------------------------------------------------- rooms (v4)
 

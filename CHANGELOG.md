@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.28.7
+
+- **A public holiday no longer shows you as "In a meeting".** The next holiday in the calendar began at midnight and replaced
+  the status you had set. While the app is open it looks at the calendar: with only all-day entries in it, your own status
+  comes back. A meeting with a time is still shown.
+
 ## 0.28.6
 
 - Somebody who set "In a meeting" and forgot to clear it was never shown as Online again. The app now shows you as Online while

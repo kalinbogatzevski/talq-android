@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import talq.core.CalendarBusy
 import talq.core.TalkClient
 import talq.core.TalkError
 import talq.core.TalkFiles
@@ -76,6 +77,9 @@ class TalkSession private constructor(
      * account that never turns folder sync on never builds it.
      */
     val folderDav: FolderDav by lazy { FolderDav(client, user.userId) }
+
+    /** Tells the calendar's "In a meeting" from an all-day entry. */
+    val calendarBusy: CalendarBusy by lazy { CalendarBusy(client, user.userId) }
 
     private val fileOutboxes = MutableStateFlow<Map<String, FileOutbox>>(emptyMap())
 
