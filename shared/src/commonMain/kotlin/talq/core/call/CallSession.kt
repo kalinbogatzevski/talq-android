@@ -59,7 +59,9 @@ import kotlin.concurrent.Volatile
  *
  * A dropped signaling socket that resumes the same session changes nothing. A NEW session
  * (the old one was lost) means joining the call again (silently), a new publisher and new
- * `requestoffer`s; so does media that failed. 45 s without getting back ends the call.
+ * `requestoffer`s; so does media that failed. 45 s without getting back ends the call; in a group
+ * call 2 minutes without the signaling (a tunnel), then 45 s more for the media. The call is not
+ * joined again when nobody is in it any more: that would start a new one.
  *
  * One-to-one rules (only in [CallMode.OneToOne]): 60 s without the other person ends an outgoing
  * call; the other person's session leaving waits 28 s for them to come back; a hang-up hint ends
@@ -168,6 +170,7 @@ class CallSession(
         data object JoinOk : Input
         data class JoinError(val error: TalkError) : Input
         data object ReenteredRoom : Input
+        data object Rejoin : Input
         data class JoinListed(val peers: List<CallPeer>) : Input
         data class OfferRetry(val sid: String, val generation: Int) : Input
         data class ScreenRetry(val sid: String, val generation: Int) : Input
@@ -223,6 +226,9 @@ class CallSession(
     private var lastJoinSilent = false
     private var reenteredRoom = false
     private var awaitingRoomAck = false
+
+    /** The signaling session was lost: the call is joined again (from the lost session to the confirmed join). */
+    private var rejoining = false
     private var signalingUp = true
     private var reconnecting = false
     private var pubState = MediaConnection.New
@@ -433,7 +439,8 @@ class CallSession(
             Input.NetworkChanged -> moveToNewNetwork()
             Input.JoinOk -> joinConfirmed("the server answered")
             is Input.JoinError -> joinError(input.error)
-            Input.ReenteredRoom -> postJoin(lastJoinSilent)
+            Input.ReenteredRoom -> if (rejoining) rejoin() else postJoin(lastJoinSilent)
+            Input.Rejoin -> if (rejoining) postJoin(silent = true)
             is Input.JoinListed -> joinListed(input.peers)
             is Input.OfferRetry -> offerRetry(input.sid, input.generation)
             is Input.ScreenRetry -> screenRetry(input.sid, input.generation)
@@ -544,9 +551,24 @@ class CallSession(
         }
     }
 
+    /** Back in the room with a new session: into the call again, unless a group call ended meanwhile. */
+    private fun rejoin() {
+        if (oneToOne != null) return postJoin(silent = true)
+        val own = ncSession
+        callScope?.launch {
+            val others = try {
+                client.callPeers(token).any { it.ncSessionId != own }
+            } catch (e: TalkError) {
+                true // not known: the join is silent, and being alone ends the call soon
+            }
+            inbox.send(if (others) Input.Rejoin else Input.End(CallEndReason.Alone, "the call was over when the connection came back"))
+        }
+    }
+
     private suspend fun joinConfirmed(how: String) {
         if (joined) return
         joined = true
+        rejoining = false
         cancelTimer(TimerKind.JoinDeadline)
         cancelTimer(TimerKind.JoinCheck)
         log("in the call ($how)")
@@ -1497,7 +1519,7 @@ class CallSession(
             is HpbInbound.RoomAck -> if (awaitingRoomAck && e.roomId == token) {
                 awaitingRoomAck = false
                 log("back in the room; joining the call again")
-                postJoin(silent = true)
+                rejoin()
             }
             is HpbInbound.Error -> hpbError(e)
             is HpbInbound.ForceMute -> if (e.peerId == ownId && micOn) {
@@ -1520,6 +1542,14 @@ class CallSession(
      */
     private suspend fun hpbError(e: HpbInbound.Error) {
         log("signaling error: ${e.code}")
+        if (awaitingRoomAck) {
+            // The conversation's session on the server ran out while this phone was away: a new one.
+            awaitingRoomAck = false
+            reenteredRoom = true
+            log("the room was refused; entering the conversation again")
+            reenterRoom()
+            return
+        }
         if (e.message.contains("publish", ignoreCase = true) && pubSid != null && !pubAnswered) {
             if (pubRestart) {
                 // The restart of a publisher the server had accepted: not a refusal of this user's sending.
@@ -1673,6 +1703,8 @@ class CallSession(
         when (st) {
             is HpbState.Ready -> {
                 signalingUp = true
+                // Back after an outage: the media gets its own time, however late it is.
+                if (reconnecting && oneToOne == null) startTimer(TimerKind.Reconnect, RECONNECT_MS)
                 // Every call goes through the media server: without one, an offer to our own
                 // session is dropped without an answer.
                 if (st.features.isNotEmpty() && "mcu" !in st.features) {
@@ -1686,8 +1718,16 @@ class CallSession(
                 }
             }
             HpbState.Resuming, HpbState.Connecting -> if (inRoom) {
+                val wasUp = signalingUp
                 signalingUp = false
                 signalingDropped = true
+                // A join that was on its way is lost with the connection.
+                if (rejoining) {
+                    cancelTimer(TimerKind.JoinDeadline)
+                    cancelTimer(TimerKind.JoinCheck)
+                }
+                // Reconnecting already (the media went first): from now on it is an outage.
+                if (reconnecting && wasUp) startTimer(TimerKind.Reconnect, reconnectWindow())
                 enterReconnecting("the signaling connection dropped")
             }
             is HpbState.Failed -> end(CallEndReason.Failed, "signaling failed")
@@ -1701,6 +1741,17 @@ class CallSession(
      * is built again at once instead of waiting for ICE to give up.
      */
     private suspend fun resumed() {
+        if (rejoining && !joined) {
+            // Dropped again on the way back in: whatever was under way may be lost.
+            signalingDropped = false
+            if (awaitingRoomAck) {
+                awaitingRoomAck = false
+                reenterRoom()
+            } else {
+                rejoin()
+            }
+            return
+        }
         if (signalingDropped && joined && networkMoved) {
             signalingDropped = false
             moveToNewNetwork()
@@ -1729,6 +1780,9 @@ class CallSession(
         enterReconnecting("the signaling session was lost")
         inCall.clear()
         joined = false
+        rejoining = true
+        reenteredRoom = false
+        lastJoinSilent = true
         pubSid = null
         // Refusals of the old session's offers never reach the new one.
         supersededOffers = 0
@@ -1874,8 +1928,11 @@ class CallSession(
         reconnecting = true
         log("reconnecting: $why")
         setState(CallState.Reconnecting)
-        startTimer(TimerKind.Reconnect, RECONNECT_MS)
+        startTimer(TimerKind.Reconnect, reconnectWindow())
     }
+
+    /** A group call goes on without this phone, so an outage may last; one other person gives up after 28 s. */
+    private fun reconnectWindow(): Long = if (oneToOne == null && !signalingUp) OUTAGE_MS else RECONNECT_MS
 
     private fun refreshState() {
         if (reconnecting && signalingUp && joined && mediaUp()) {
@@ -2239,6 +2296,9 @@ class CallSession(
         const val MAX_OFFER_REQUESTS = 60
         /** Long enough for a 30 s loss of network plus getting back in (resume or a new session). */
         const val RECONNECT_MS = 45_000L
+
+        /** A group call without the signaling (a tunnel, a dead spot). */
+        const val OUTAGE_MS = 120_000L
         const val LEAVE_ATTEMPTS = 3
         const val LEAVE_RETRY_MS = 2_000L
         const val LATE_JOIN_MS = 100_000L

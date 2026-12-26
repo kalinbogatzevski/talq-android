@@ -1,16 +1,12 @@
 package talq.app.call
 
-import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
-import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -23,9 +19,12 @@ import talq.app.appContainer
  * records while it rings). Started from the call push, which allows a start from the background;
  * where Android refuses it anyway, the ring still shows, just without that guarantee. It stops
  * itself when the ringing ends.
+ *
+ * Answered from a car, a headset or a watch, with no call screen in front ([CallController.offScreen]), it stays and
+ * carries the call: Android lets no new call service start then. It goes once the call is over or its screen is opened
+ * ([TalqCallService] takes over).
  */
-class TalqRingService : Service() {
-    private val scope = MainScope()
+class TalqRingService : CallHolderService(CallNotifications.RING_ID) {
     private var watching: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -42,10 +41,18 @@ class TalqRingService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        running = true
         ringer.shown()
         if (watching == null) {
             watching = scope.launch {
                 ringer.ringing.first { it == null }
+                val calls = appContainer.calls
+                if (calls.offScreen.value) {
+                    foreground(CallNotifications.connecting(this@TalqRingService), camera = false)
+                    val carrying = launch { follow() }
+                    calls.offScreen.first { !it }
+                    carrying.cancel()
+                }
                 stopSelf()
             }
         }
@@ -53,6 +60,7 @@ class TalqRingService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
         scope.cancel()
         // A new ring may already show under the same id: leave it to that ring then.
         val ringingAgain = appContainer.ringer.ringing.value != null
@@ -61,8 +69,9 @@ class TalqRingService : Service() {
     }
 
     companion object {
-        private const val TAG = "TalqCall"
-        private val TYPE_PHONE_CALL = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL else 0
+        /** In the foreground now. */
+        var running = false
+            private set
 
         /** False when Android refused it. Otherwise the service shows the ringing notification, and nobody else does. */
         fun start(context: Context): Boolean = try {

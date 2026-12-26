@@ -33,6 +33,10 @@ data class AudioOutput(val id: String, val name: String, val kind: Kind) {
  * Where the system refuses the call, the call still runs: the audio mode is then set here and
  * the output is earpiece or speaker only.
  *
+ * An incoming call is told to the system while it still rings ([ring]), so a car, a headset or a
+ * watch can answer or decline it ([RingListener]); the running call then takes that same system
+ * call over ([begin]). A ring the system refuses, or lets go of, rings on in the app alone.
+ *
  * Main thread.
  */
 class CallTelecom(context: Context, private val scope: CoroutineScope) {
@@ -48,6 +52,25 @@ class CallTelecom(context: Context, private val scope: CoroutineScope) {
         fun onSystemMute(muted: Boolean)
     }
 
+    /** What the system tells a call that rings ([ring]), until [begin] takes it over. */
+    interface RingListener {
+        /** Answered outside the app. False: it can't be answered any more. */
+        fun onSystemAnswer(): Boolean
+
+        /** Declined outside the app. */
+        fun onSystemDecline()
+
+        /** Hung up outside the app after it was answered, before the call ran. */
+        fun onSystemHangUp()
+    }
+
+    /** The system call of a call that rings, or was answered and does not run yet. */
+    private class Ring(val token: String, val listener: RingListener) {
+        var answered = false
+        var muted = false
+        var held = false
+    }
+
     private val appContext = context.applicationContext
     private val manager by lazy { CallsManager(appContext) }
     private var registered = false
@@ -59,6 +82,7 @@ class CallTelecom(context: Context, private val scope: CoroutineScope) {
     val endpoint: StateFlow<AudioOutput?> = _endpoint.asStateFlow()
 
     private sealed interface Cmd {
+        data object Answer : Cmd
         data object Active : Cmd
         data class Route(val endpoint: CallEndpointCompat) : Cmd
         data class End(val cause: Int) : Cmd
@@ -69,11 +93,48 @@ class CallTelecom(context: Context, private val scope: CoroutineScope) {
     private var available: List<CallEndpointCompat> = emptyList()
     private var fallback = false
     private var savedMode = AudioManager.MODE_NORMAL
+    private var ring: Ring? = null
+    private var callListener: Listener? = null
+
+    /** A call from [name] rings: the system gets to know it. Without video, which can follow in the call. */
+    fun ring(name: String, token: String, listener: RingListener) {
+        if (ring != null || commands != null) return
+        ring = Ring(token, listener)
+        add(name, token, incoming = true, video = false)
+    }
+
+    /** Answered in the app: the system's call stops ringing now, not only once the call runs. */
+    fun answerRing(token: String) {
+        val r = ring?.takeIf { it.token == token && !it.answered } ?: return
+        r.answered = true
+        commands?.trySend(Cmd.Answer)
+    }
+
+    /** The ring in [token] is over and no call took it over. */
+    fun endRing(token: String, cause: Int) {
+        if (ring?.token == token) end(cause)
+    }
 
     fun begin(peerName: String, token: String, incoming: Boolean, video: Boolean, listener: Listener) {
+        val rang = ring?.takeIf { incoming && it.token == token }
+        if (rang != null) {
+            answerRing(token)
+            ring = null
+            callListener = listener
+            // What the car or headset did between the answer and now.
+            if (rang.muted) listener.onSystemMute(true)
+            if (rang.held) listener.onHold(true)
+            return
+        }
         end(DisconnectCause.LOCAL)
+        callListener = listener
+        add(peerName, token, incoming, video)
+    }
+
+    private fun add(peerName: String, token: String, incoming: Boolean, video: Boolean) {
         _endpoints.value = emptyList()
         _endpoint.value = null
+        val rings = ring != null
         val cmds = Channel<Cmd>(Channel.UNLIMITED)
         commands = cmds
         val callType = if (video) CallAttributesCompat.CALL_TYPE_VIDEO_CALL else CallAttributesCompat.CALL_TYPE_AUDIO_CALL
@@ -90,10 +151,18 @@ class CallTelecom(context: Context, private val scope: CoroutineScope) {
                 register()
                 manager.addCall(
                     attributes,
-                    onAnswer = { /* Answered on a watch or in a car: this side has answered already. */ },
-                    onDisconnect = { listener.onSystemHangUp() },
-                    onSetActive = { listener.onHold(false) },
-                    onSetInactive = { listener.onHold(true) },
+                    // Told only of what is done outside the app (a car, a headset, a watch, the system).
+                    onAnswer = {
+                        val r = ring
+                        if (commands === cmds && r != null && !r.answered) {
+                            r.answered = true
+                            // The system ends its call when this throws.
+                            if (!r.listener.onSystemAnswer()) throw IllegalStateException("no longer ringing")
+                        }
+                    },
+                    onDisconnect = { cause -> if (commands === cmds) disconnected(cause) },
+                    onSetActive = { if (commands === cmds) held(false) },
+                    onSetInactive = { if (commands === cmds) held(true) },
                 ) {
                     // Not a suspend block: everything that waits runs in a child. The flows never
                     // end on their own, so they are cancelled with the call, or addCall never returns.
@@ -130,18 +199,21 @@ class CallTelecom(context: Context, private val scope: CoroutineScope) {
                         isMuted.collect { muted ->
                             if (muted != last) {
                                 last = muted
-                                listener.onSystemMute(muted)
+                                if (commands === cmds) ring?.let { it.muted = muted } ?: callListener?.onSystemMute(muted)
                             }
                         }
                     }
                     launch {
-                        if (incoming) report("answer", answer(callType))
+                        if (incoming && !rings) report("answer", answer(callType))
                         for (cmd in cmds) {
                             when (cmd) {
+                                Cmd.Answer -> report("answer", answer(callType))
                                 Cmd.Active -> report("set active", setActive())
                                 is Cmd.Route -> report("route", requestEndpointChange(cmd.endpoint))
                                 is Cmd.End -> {
-                                    report("disconnect", disconnect(DisconnectCause(cmd.cause)))
+                                    // Android 14 throws for any other cause than these.
+                                    val cause = if (cmd.cause in CAUSES) cmd.cause else DisconnectCause.LOCAL
+                                    report("disconnect", disconnect(DisconnectCause(cause)))
                                     break
                                 }
                             }
@@ -155,12 +227,34 @@ class CallTelecom(context: Context, private val scope: CoroutineScope) {
                 throw e
             } catch (e: Exception) {
                 // Only for a call that is still this one (the refusal can come seconds later).
-                if (commands === cmds) {
+                if (commands === cmds && ring != null) {
+                    // It rings on in the app; the call then asks the system again.
+                    Log.w(TAG, "the system did not take the ringing call (${e::class.simpleName})")
+                    ring = null
+                    commands = null
+                    cmds.close()
+                } else if (commands === cmds) {
                     Log.w(TAG, "the system did not take the call (${e::class.simpleName}); routing audio here")
                     startFallback(video)
                 }
             }
         }
+    }
+
+    /** The system's call was ended outside the app, or by the system. */
+    private fun disconnected(cause: DisconnectCause) {
+        val r = ring
+        when {
+            r == null -> callListener?.onSystemHangUp()
+            r.answered -> r.listener.onSystemHangUp()
+            cause.code == DisconnectCause.REJECTED || cause.code == DisconnectCause.LOCAL -> r.listener.onSystemDecline()
+            // Not the user's doing: it rings on in the app.
+            else -> end(DisconnectCause.LOCAL)
+        }
+    }
+
+    private fun held(on: Boolean) {
+        ring?.let { it.held = on } ?: callListener?.onHold(on)
     }
 
     /** The media flows: the system may now treat the call as running. */
@@ -179,6 +273,8 @@ class CallTelecom(context: Context, private val scope: CoroutineScope) {
     /** Ends the system's call ([cause]: a [DisconnectCause] code). Safe to call twice. */
     fun end(cause: Int) {
         if (fallback) stopFallback()
+        ring = null
+        callListener = null
         val cmds = commands ?: return
         commands = null
         cmds.trySend(Cmd.End(cause))
@@ -249,5 +345,6 @@ class CallTelecom(context: Context, private val scope: CoroutineScope) {
     private companion object {
         const val TAG = "TalqCall"
         const val END_GRACE_MS = 5_000L
+        val CAUSES = setOf(DisconnectCause.LOCAL, DisconnectCause.REMOTE, DisconnectCause.REJECTED, DisconnectCause.MISSED)
     }
 }

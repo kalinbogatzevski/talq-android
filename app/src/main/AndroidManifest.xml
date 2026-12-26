@@ -74,6 +74,12 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.TalQ">
+        <!-- Android Auto: new messages read out in the car, with an answer by voice. It takes the MessagingStyle
+             notifications and their Reply and Mark as read actions; without this line it leaves the app out. -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
         <!-- singleTask: a notification tap or the return from the sign-in tab lands in the
              one existing instance (onNewIntent) instead of stacking a second one. -->
         <activity
@@ -162,11 +168,12 @@
             android:exported="false"
             android:foregroundServiceType="phoneCall|microphone|camera|mediaProjection" />
 
-        <!-- Keeps the app running while a call rings (its notification is the ringing one). -->
+        <!-- Keeps the app running while a call rings (its notification is the ringing one); answered
+             from a car or a headset, it carries the call until the call screen is opened. -->
         <service
             android:name=".call.TalqRingService"
             android:exported="false"
-            android:foregroundServiceType="phoneCall" />
+            android:foregroundServiceType="phoneCall|microphone" />
 
         <!-- Decline and Hang up from the call notifications. -->
         <receiver

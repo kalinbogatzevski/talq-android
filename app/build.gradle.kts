@@ -41,8 +41,10 @@ android {
         applicationId = "io.github.kalinbogatzevski.talq"
         minSdk = 26
         targetSdk = 36
-        versionCode = 89
-        versionName = "0.28.7"
+        versionCode = 94
+        versionName = "0.29.4"
+        // The build with the car's screen says so in its name ("0.29.5-car"): it goes out beside a build without it.
+        if (providers.gradleProperty("talq.car").orNull == "true") versionNameSuffix = "-car"
         // The release's codename, shown on "About this release" and on the list's chip; it changes with each release
         // line, together with res/drawable-nodpi/release_koleda.jpg (the story is in ui/about/AboutReleaseScreen.kt).
         buildConfigField("String", "CODENAME", "\"Koleda\"")
@@ -123,6 +125,14 @@ android {
         for (type in listOf("debug", "release")) sourceSets.getByName(type).res.directories.add("src/beside/res")
         sourceSets.getByName("debug").manifest.srcFile("src/beside/AndroidManifest.xml")
     }
+    // -Ptalq.car=true: with TalQ's screen for Android Auto (src/car), so the car shows its calls. For Google Play's
+    // internal and closed tests only: Google refuses such an app in open testing and production.
+    if (providers.gradleProperty("talq.car").orNull == "true") {
+        val release = sourceSets.getByName("release")
+        release.manifest.srcFile("src/car/AndroidManifest.xml")
+        release.res.directories.add("src/car/res")
+        release.kotlin.directories.add("src/car/kotlin")
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -155,6 +165,7 @@ androidComponents {
         val whatsNew = tasks.register<WhatsNewTask>("whatsNew${variant.name.replaceFirstChar { it.uppercase() }}") {
             changelog.set(rootProject.layout.projectDirectory.file("CHANGELOG.md"))
             version.set(android.defaultConfig.versionName ?: "")
+            car.set(providers.gradleProperty("talq.car").orNull == "true")
         }
         variant.sources.assets?.addGeneratedSourceDirectory(whatsNew, WhatsNewTask::outputDir)
     }
@@ -169,6 +180,10 @@ abstract class WhatsNewTask : DefaultTask() {
     @get:Input
     abstract val version: Property<String>
 
+    /** Built with the car's screen: only then the points that begin with "Test version only" are told. */
+    @get:Input
+    abstract val car: Property<Boolean>
+
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
 
@@ -176,7 +191,11 @@ abstract class WhatsNewTask : DefaultTask() {
     fun write() {
         val lines = changelog.get().asFile.readLines()
         val start = lines.indexOfFirst { it.trim() == "## ${version.get()}" }
-        val text = if (start < 0) "" else lines.drop(start + 1).takeWhile { !it.startsWith("## ") }.joinToString("\n").trim()
+        var told = true
+        val text = if (start < 0) "" else lines.drop(start + 1).takeWhile { !it.startsWith("## ") }.filter { line ->
+            if (line.startsWith("- ")) told = car.get() || !line.startsWith("- Test version only")
+            told
+        }.joinToString("\n").trim()
         val dir = outputDir.get().asFile
         dir.mkdirs()
         dir.resolve("whats_new.md").writeText(text)
@@ -219,4 +238,8 @@ dependencies {
     implementation(libs.media3.transformer)
     implementation(libs.media3.effect)
     debugImplementation(libs.compose.ui.tooling)
+    if (providers.gradleProperty("talq.car").orNull == "true") {
+        releaseImplementation(libs.car.app)
+        releaseImplementation(libs.car.app.projected)
+    }
 }

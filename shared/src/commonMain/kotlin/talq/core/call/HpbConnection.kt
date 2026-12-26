@@ -343,6 +343,8 @@ class HpbConnection(
             }
             delay(
                 when {
+                    // Not ever longer waits yet: a phone out of a tunnel should be back in its call at once.
+                    resumeId == null && since.elapsedNow().inWholeMilliseconds < QUICK_RETRY_MS -> backoffMillis(failures).coerceAtMost(4_000L)
                     resumeId == null -> backoffMillis(failures)
                     failures == 1 -> RESUME_DELAY_MS
                     else -> RESUME_RETRY_MS
@@ -440,6 +442,7 @@ class HpbConnection(
         const val RESUME_DELAY_MS = 250L
         const val RESUME_RETRY_MS = 1_000L
         const val RESUME_WINDOW_MS = 45_000L
+        const val QUICK_RETRY_MS = 150_000L
 
         /** 2 s, 4 s, 8 s ... up to 60 s. */
         fun backoffMillis(failures: Int): Long {

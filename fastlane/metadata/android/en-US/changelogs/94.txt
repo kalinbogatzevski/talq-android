@@ -1,0 +1,4 @@
+- Android Auto: new messages appear on the car's screen; the car reads them out and you answer by voice.
+- Answer or decline a call with a headset button or a watch.
+- A group call survives up to 2 minutes without network, such as a tunnel.
+- A call muted from a headset stays muted when a regular phone call interrupts it.

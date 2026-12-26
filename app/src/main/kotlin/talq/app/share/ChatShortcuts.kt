@@ -319,11 +319,21 @@ class ChatShortcuts(context: Context, private val sounds: SoundStore) {
      * (or the initial) has those and the avatar's colour the rest.
      */
     private fun icon(name: String, picture: Bitmap?): IconCompat {
-        val bitmap = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
+        return IconCompat.createWithAdaptiveBitmap(drawn(name, picture, ICON_PX))
+    }
+
+    /** [room]'s picture as a square, or its initial: from the app's cache alone, as in the share sheet. */
+    suspend fun pictureOf(session: TalkSession, room: Room): Bitmap = withContext(Dispatchers.IO) {
+        drawn(room.displayName, cachedPicture(session, chatOf(room)), PICTURE_PX)
+    }
+
+    /** The picture (or the initial) in the middle of [size] pixels of the avatar's colour. */
+    private fun drawn(name: String, picture: Bitmap?, size: Int): Bitmap {
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.drawColor(avatarFill(name).toArgb())
         if (picture != null) {
-            val edge = (ICON_PX - PICTURE_PX) / 2f
+            val edge = (size - PICTURE_PX) / 2f
             val middle = RectF(edge, edge, edge + PICTURE_PX, edge + PICTURE_PX)
             val side = minOf(picture.width, picture.height)
             val left = (picture.width - side) / 2
@@ -337,10 +347,10 @@ class ChatShortcuts(context: Context, private val sounds: SoundStore) {
                 textAlign = Paint.Align.CENTER
                 textSize = PICTURE_PX * 0.42f
             }
-            val baseline = ICON_PX / 2f - (paint.ascent() + paint.descent()) / 2f
-            canvas.drawText(avatarInitial(name), ICON_PX / 2f, baseline, paint)
+            val baseline = size / 2f - (paint.ascent() + paint.descent()) / 2f
+            canvas.drawText(avatarInitial(name), size / 2f, baseline, paint)
         }
-        return IconCompat.createWithAdaptiveBitmap(bitmap)
+        return bitmap
     }
 
     companion object {

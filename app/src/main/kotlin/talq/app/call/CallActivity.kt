@@ -118,6 +118,17 @@ class CallActivity : ComponentActivity() {
         else appContainer.appLock.callInWindow(inPip)
     }
 
+    override fun onResume() {
+        super.onResume()
+        inFront = true
+        appContainer.calls.screenInFront()
+    }
+
+    override fun onPause() {
+        inFront = false
+        super.onPause()
+    }
+
     override fun onDestroy() {
         if (inPip) appContainer.appLock.callInWindow(false)
         super.onDestroy()
@@ -199,6 +210,10 @@ class CallActivity : ComponentActivity() {
     }
 
     companion object {
+        /** A call screen is in front (Android lets the call's service start then). */
+        var inFront = false
+            private set
+
         private const val ACTION_OUTGOING = "talq.app.call.OUTGOING"
         private const val ACTION_ANSWER = "talq.app.call.ANSWER"
         private const val ACTION_RING = "talq.app.call.RING"

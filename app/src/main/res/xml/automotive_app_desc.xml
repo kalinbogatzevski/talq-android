@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android Auto: the car shows and reads out the message notifications (push/TalqNotifications.kt). No screens of our own there. -->
+<automotiveApp>
+    <uses name="notification" />
+</automotiveApp>

@@ -136,6 +136,7 @@ fun CallRoot(request: CallActivity.Request, onRequest: (CallActivity.Request) ->
             is CallActivity.Request.Ring -> RingScreen(
                 request,
                 onAnswer = { onRequest(CallActivity.Request.Answer(request.token, request.nid, System.nanoTime())) },
+                onAnswered = { onRequest(CallActivity.Request.Show) },
                 onDone = onDone,
             )
             is CallActivity.Request.Outgoing, is CallActivity.Request.Answer -> Starter(request, onRequest, onDone)
@@ -157,14 +158,17 @@ fun CallRoot(request: CallActivity.Request, onRequest: (CallActivity.Request) ->
 // ---------------------------------------------------------------- ringing
 
 @Composable
-private fun RingScreen(request: CallActivity.Request.Ring, onAnswer: () -> Unit, onDone: () -> Unit) {
+private fun RingScreen(request: CallActivity.Request.Ring, onAnswer: () -> Unit, onAnswered: () -> Unit, onDone: () -> Unit) {
     val container = LocalContext.current.appContainer
     val colors = TalqTheme.colors
     val ringing by container.ringer.ringing.collectAsStateWithLifecycle()
     val ring = ringing?.takeIf { it.nid == request.nid }
     KeepScreenOn()
     // Stopped ringing (the caller gave up, answered elsewhere, declined from the shade): close.
-    LaunchedEffect(ring == null) { if (ring == null) onDone() }
+    // Answered from a car or a headset: this screen goes on with the call.
+    LaunchedEffect(ring == null) {
+        if (ring == null) { if (container.calls.busyWith(request.token)) onAnswered() else onDone() }
+    }
     if (ring == null) return
     val session = container.session
     val compact = landscape()

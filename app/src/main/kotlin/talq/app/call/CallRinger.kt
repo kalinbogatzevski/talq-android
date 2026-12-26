@@ -4,7 +4,9 @@ import android.annotation.SuppressLint
 import android.app.Notification
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.SystemClock
+import android.telecom.DisconnectCause
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import coil3.SingletonImageLoader
@@ -52,6 +54,9 @@ import talq.core.repo.TalkSession
  * could not be reached all that time. Decline stops it and dismisses the server's notification,
  * so the user's other devices stop ringing as well (the caller keeps ringing until it gives up:
  * there is no way to decline towards the caller).
+ *
+ * Once the conversation is known the system is told too ([CallController.ringInSystem]): a car, a headset or a watch
+ * can then answer ([answerOutside]) or decline, without the phone being touched.
  *
  * During a call (here, a regular phone call, or one in another app: [phoneInCall]), or while another call rings, a
  * new call does not ring: it becomes a notice "called while you were in another call". During a call the caller of a
@@ -198,7 +203,7 @@ class CallRinger(context: Context, private val container: AppContainer) {
      */
     fun decline(nid: Long, done: () -> Unit = {}) {
         val ring = _ringing.value?.takeIf { it.nid == nid }
-        if (ring != null) stopRinging()
+        if (ring != null) stopRinging(cause = DisconnectCause.REJECTED)
         // A group call: declined here only. Dismissing the server's notification would reach this
         // phone too (a delete push) and take the Join notification down with it.
         if (ring?.oneToOne == false) {
@@ -228,6 +233,24 @@ class CallRinger(context: Context, private val container: AppContainer) {
         }
     }
 
+    /** Answered from a car, a headset or a watch: the call starts without a call screen. False: it does not ring any more. */
+    fun answerOutside(nid: Long): Boolean {
+        val ring = _ringing.value?.takeIf { it.nid == nid } ?: return false
+        // Before Android 14 the call gets the microphone only with its screen in front (the system lets it open then).
+        if (Build.VERSION.SDK_INT < 34 && !CallActivity.inFront) {
+            try {
+                appContext.startActivity(CallActivity.showIntent(appContext))
+            } catch (e: Exception) {
+                Log.w(TAG, "the call screen did not open (${e::class.simpleName})")
+            }
+        }
+        answered(nid)
+        container.calls.begin(
+            CallController.StartRequest(System.nanoTime(), ring.token, video = false, incoming = true, nid = nid, recordingConsent = false),
+        )
+        return true
+    }
+
     /**
      * The answer [nid] went through ([answered]) or not; a failed or cancelled one is a missed
      * call (a group call: offered as "Join" while it runs).
@@ -235,7 +258,10 @@ class CallRinger(context: Context, private val container: AppContainer) {
     fun answerSettled(nid: Long, answered: Boolean) {
         val ring = answeredRing?.takeIf { it.nid == nid } ?: return
         answeredRing = null
-        if (!answered) container.calls.unprepare(ring.token)
+        if (!answered) {
+            container.calls.unprepare(ring.token)
+            container.calls.ringOver(ring.token, DisconnectCause.LOCAL)
+        }
         when {
             answered -> Unit
             ring.oneToOne == false -> offerJoin(ring)
@@ -351,6 +377,7 @@ class CallRinger(context: Context, private val container: AppContainer) {
             _ringing.value = named
             postAgain(named)
         }
+        container.calls.ringInSystem(ring.nid, ring.token, named.callerName)
         val url = when {
             !oneToOne -> session.client.roomAvatarUrl(room.token, room.avatarVersion)
             room.partnerUserId.isNotEmpty() -> session.client.userAvatarUrl(room.partnerUserId, 256)
@@ -376,7 +403,7 @@ class CallRinger(context: Context, private val container: AppContainer) {
 
     private fun missed(ring: Ringing) {
         val now = _ringing.value?.takeIf { it.nid == ring.nid } ?: ring
-        stopRinging()
+        stopRinging(cause = DisconnectCause.MISSED)
         // A group call may still be running: offer it, don't call it missed.
         if (now.oneToOne == false) offerJoin(now) else CallNotifications.showMissed(appContext, now.nid, now.token, now.callerName, busy = false)
     }
@@ -416,12 +443,15 @@ class CallRinger(context: Context, private val container: AppContainer) {
         joinNid = 0L
     }
 
-    /** [keepPrep]: answered, the call takes the signaling made ready while it rang. */
-    private fun stopRinging(keepPrep: Boolean = false) {
+    /** [keepPrep]: answered, the call takes over the signaling made ready while it rang, and the system's call; else that ends with [cause]. */
+    private fun stopRinging(keepPrep: Boolean = false, cause: Int = DisconnectCause.REMOTE) {
         val ring = _ringing.value
         _ringing.value = null
         if (ring != null) container.calls.timeline.step(if (keepPrep) "ringing stopped: answered" else "ringing stopped")
-        if (ring != null && !keepPrep) container.calls.unprepare(ring.token)
+        if (ring != null && !keepPrep) {
+            container.calls.unprepare(ring.token)
+            container.calls.ringOver(ring.token, cause)
+        }
         job?.cancel()
         job = null
         refineJob?.cancel()

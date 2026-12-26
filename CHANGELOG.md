@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.29.4
+
+- **Android Auto**: new messages appear on the car's screen. The car reads them out, and you answer by voice.
+- **Answer or decline a call without touching the phone**: with a headset button or a watch. The call starts without video;
+  the camera can be switched on in the app.
+- **A group call survives a longer loss of network**, such as a tunnel: for up to 2 minutes instead of 45 seconds. If everybody
+  has left meanwhile, the call ends instead of starting anew.
+- A call muted from a headset stays muted when a regular phone call puts it on hold and it comes back.
+- Test version only: calls show on the car's screen in Android Auto, to answer, hold, mute or hang up, and TalQ there lists your
+  latest chats; a tap calls. A group asks first, as a call there rings everyone.
+
 ## 0.28.7
 
 - **A public holiday no longer shows you as "In a meeting".** The next holiday in the calendar began at midnight and replaced

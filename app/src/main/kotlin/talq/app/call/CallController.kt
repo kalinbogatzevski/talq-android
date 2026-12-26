@@ -148,6 +148,9 @@ class CallController(context: Context, private val container: AppContainer) {
     private var proximity: PowerManager.WakeLock? = null
     private var held = false
     private var heldMicrophone = false
+
+    /** What the user last chose, at once: the session's own state follows a moment later. */
+    private var micWanted = true
     private var startingToken: String? = null
     private var startCancelled = false
     private var startJob: kotlinx.coroutines.Job? = null
@@ -325,6 +328,49 @@ class CallController(context: Context, private val container: AppContainer) {
         }
     }
 
+    private val _offScreen = MutableStateFlow(false)
+
+    /**
+     * The call was answered from a car, a headset or a watch and no call screen has been in front since: the ring's
+     * service carries it on ([TalqRingService]), because Android lets no new call service start from the background.
+     */
+    val offScreen: StateFlow<Boolean> = _offScreen.asStateFlow()
+
+    /** The call screen is in front: the call's own service takes over from the ring's. */
+    fun screenInFront() {
+        if (!_offScreen.value) return
+        if (busy) TalqCallService.start(appContext)
+        _offScreen.value = false
+    }
+
+    /**
+     * Tells the system about the call [nid] that rings, so it can be answered from a car, a headset or a watch. Not when
+     * an answer has to ask something on the phone first (the microphone, the consent to a recording).
+     */
+    fun ringInSystem(nid: Long, token: String, name: String) {
+        val session = container.session ?: return
+        if (!CallActivity.granted(appContext, android.Manifest.permission.RECORD_AUDIO) || recordingConsentNeeded(session, token)) return
+        telecom.ring(name, token, object : CallTelecom.RingListener {
+            override fun onSystemAnswer(): Boolean {
+                timeline.step("answered outside the app")
+                return container.ringer.answerOutside(nid)
+            }
+
+            override fun onSystemDecline() {
+                timeline.step("declined outside the app")
+                container.ringer.decline(nid)
+            }
+
+            override fun onSystemHangUp() {
+                cancelStart()
+                hangUp()
+            }
+        })
+    }
+
+    /** It stopped ringing and is not being answered here ([cause]: a [DisconnectCause] code). */
+    fun ringOver(token: String, cause: Int) = telecom.endRing(token, cause)
+
     /** Places or answers a call for [r]; the outcome arrives in [lastStart]. */
     fun begin(r: StartRequest) {
         _current.value?.let { running ->
@@ -355,7 +401,10 @@ class CallController(context: Context, private val container: AppContainer) {
         startCancelled = false
         // Now, while the call screen is surely in front: a microphone service can only be
         // started from the foreground. It stops itself if this start comes to nothing.
-        TalqCallService.start(appContext)
+        // Answered in a car, there may be no call screen: the ring's service stays then.
+        if (r.incoming && !CallActivity.inFront && TalqRingService.running) _offScreen.value = true
+        else TalqCallService.start(appContext)
+        if (r.incoming) telecom.answerRing(r.token)
         startJob = scope.launch {
             val result = try {
                 start(r)
@@ -375,7 +424,10 @@ class CallController(context: Context, private val container: AppContainer) {
             val answered = result == StartResult.Started || result == StartResult.Running ||
                 (result is StartResult.Gone && result.answeredElsewhere)
             container.ringer.answerSettled(r.nid, answered)
+            // Nothing took the system's ringing call over (after Started there is none left).
+            telecom.endRing(r.token, DisconnectCause.REMOTE)
         }
+        if (!busy) _offScreen.value = false
         _lastStart.value = r.launch to result
     }
 
@@ -523,15 +575,18 @@ class CallController(context: Context, private val container: AppContainer) {
         previous[r.token] = call
         held = false
         heldMicrophone = false
+        micWanted = true
         telecom.begin(title, r.token, r.incoming, r.video, object : CallTelecom.Listener {
             override fun onSystemHangUp() = hangUp()
 
             override fun onHold(held: Boolean) = hold(call, held)
 
             override fun onSystemMute(muted: Boolean) {
-                if (_current.value === call && call.session.microphone.value == muted) {
-                    call.scope.launch { call.session.setMicrophone(!muted) }
-                }
+                if (_current.value !== call) return
+                micWanted = !muted
+                // On hold the microphone stays off; it comes back with the call, unless muted.
+                if (held) heldMicrophone = !muted
+                if (muted || !held) call.scope.launch { call.session.setMicrophone(!muted) }
             }
         })
         // The caller hears ringing until the other person answers: one-to-one calls placed here
@@ -617,6 +672,7 @@ class CallController(context: Context, private val container: AppContainer) {
         Log.i(TAG, "call over: $reason")
         endedAt = SystemClock.elapsedRealtime()
         if (_current.value === call) {
+            _offScreen.value = false
             ringback.stop()
             telecom.end(
                 when (reason) {
@@ -648,6 +704,7 @@ class CallController(context: Context, private val container: AppContainer) {
     fun setMicrophone(on: Boolean) {
         val call = _current.value ?: return
         heldMicrophone = false
+        micWanted = on
         if (on && held) resume(call)
         call.scope.launch { call.session.setMicrophone(on) }
     }
@@ -709,7 +766,7 @@ class CallController(context: Context, private val container: AppContainer) {
             held = true
             call.engine.setRemoteAudio(false)
             if (call.session.microphone.value) {
-                heldMicrophone = true
+                heldMicrophone = micWanted
                 call.scope.launch { call.session.setMicrophone(false) }
             }
         } else {
