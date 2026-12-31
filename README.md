@@ -27,6 +27,15 @@ An install from Play and one from the releases page update each other. Bugs and 
 **New versions a few days sooner:** [join the beta](https://play.google.com/apps/testing/io.github.kalinbogatzevski.talq)
 on Google Play. Anyone can, and can leave the same way. Betas come as normal updates; now and then one has a rough edge.
 
+**TalQ on your car's screen (test).** Calls and chats on the screen of Android Auto: your conversations read out, answers by
+voice, voice messages, and your calls. Google allows this kind of app to testers only for now. To take part:
+
+1. Join the group [talq-testers](https://groups.google.com/g/talq-testers).
+2. [Become a tester](https://play.google.com/apps/testing/io.github.kalinbogatzevski.talq) with the same Google account.
+3. Install or update TalQ from Google Play. Its version ends in "-car".
+
+Leaving the group ends the test; then install TalQ from Google Play again.
+
 <sub>Google Play and the Google Play logo are trademarks of Google LLC.</sub>
 
 ## What it does
