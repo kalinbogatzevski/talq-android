@@ -29,6 +29,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -40,6 +43,8 @@ import talq.app.badge.UnreadBadge
 import talq.app.badge.runSilencedUnread
 import talq.app.call.CallController
 import talq.app.call.CallRinger
+import talq.app.data.Account
+import talq.app.data.Accounts
 import talq.app.data.AppearanceStore
 import talq.app.data.KeystoreCredentialStore
 import talq.app.data.ListSortStore
@@ -130,6 +135,17 @@ class AppContainer(context: Context) {
 
     val credentialStore = KeystoreCredentialStore(appContext)
 
+    /** The accounts of this phone (see [Accounts]). */
+    val accounts = Accounts(appContext)
+
+    private val _slot = MutableStateFlow(accounts.current)
+
+    /** Whose account is on the screen, by its place on this phone ("" = the first one's; one being added has its own already). */
+    val slot: StateFlow<String> = _slot.asStateFlow()
+
+    /** The accounts that are not on the screen: their messages and calls (see [OtherAccounts]). */
+    val others = OtherAccounts(this)
+
     /** The tab last open in each conversation (see [RoomTabStore]). */
     val roomTabs = RoomTabStore(appContext, scope)
 
@@ -146,7 +162,7 @@ class AppContainer(context: Context) {
     val messages = MessageStore(appContext)
 
     /** Files on their way into chats (see [UploadManager]). */
-    val uploads = UploadManager(appContext, scope) { session }
+    val uploads = UploadManager(appContext, scope, { key -> accounts.withKey(key) != null }) { session }
 
     /** The sticker sets: the app's own, the server's, and those a message named (see [talq.app.stickers.StickerStore]). */
     val stickers = talq.app.stickers.StickerStore(appContext, scope) { session }
@@ -193,6 +209,9 @@ class AppContainer(context: Context) {
 
     /** The app lock (the phone's own lock guards the app's screens). */
     val appLock = talq.app.lock.AppLock(appContext, scope)
+
+    /** The release's picture as the app opens (see [talq.app.ui.about.Opening]). */
+    val opening = talq.app.ui.about.Opening(appContext)
 
     /** "What's new", once after an update. */
     val whatsNew = talq.app.whatsnew.WhatsNew(appContext, scope)
@@ -289,6 +308,19 @@ class AppContainer(context: Context) {
     /** The open session, or null when nobody is signed in (or it is still loading). */
     val session: TalkSession? get() = (_sessionState.value as? SessionState.SignedIn)?.session
 
+    /**
+     * [sessionState] for what belongs to the first account alone (settings sync, the ERP pairing): with another one on the
+     * screen nobody is signed in, as far as they are concerned.
+     */
+    private val firstState: StateFlow<SessionState> = _sessionState
+        .map { if (_slot.value.isNotEmpty() && it is SessionState.SignedIn) SessionState.SignedOut else it }
+        .stateIn(scope, SharingStarted.Eagerly, SessionState.Loading)
+
+    private val _addingBeside = MutableStateFlow<Account?>(null)
+
+    /** An account is being added: the one that was on the screen before, to go back to. */
+    val addingBeside: StateFlow<Account?> = _addingBeside.asStateFlow()
+
     private val _saved = MutableStateFlow<SavedStart?>(null)
 
     /** What the list shows until the session's own first list is there; null when nothing was kept, and from then on. */
@@ -299,7 +331,7 @@ class AppContainer(context: Context) {
     private var savedRead = false
 
     /** The stored account as it was read at start; null when nobody is signed in. */
-    private val startAccount = CompletableDeferred<Credentials?>()
+    private var startAccount = CompletableDeferred<Credentials?>()
 
     /** The check of the stored account that runs now. */
     private var check: Job? = null
@@ -335,9 +367,11 @@ class AppContainer(context: Context) {
         scope.launch { gate.run(sessionState) }
         scope.launch { badge.run(sessionState) }
         scope.launch { shortcuts.run(sessionState) }
-        scope.launch { shift.run(sessionState) }
+        accounts.sweep()
+        useStores()
+        scope.launch { shift.run(firstState) }
         scope.launch { folders.run(sessionState) }
-        scope.launch { settingsSync.run(sessionState) }
+        scope.launch { settingsSync.run(firstState) }
         scope.launch { ownStatus.run(sessionState) }
         scope.launch { ownPicture.run(sessionState) }
         scope.launch { drafts.run(sessionState) }
@@ -379,18 +413,21 @@ class AppContainer(context: Context) {
     fun showSaved() {
         if (savedAsked || hasList) return
         savedAsked = true
+        val whose = _slot.value
+        val start = startAccount
         scope.launch {
             val kept = async { savedList.read() }
-            val account = startAccount.await()
+            val account = start.await()
             val list = kept.await()
-            if (account != null && list != null && list.isOf(account)) show(account, list)
+            if (whose != _slot.value) return@launch
+            if (account != null && list != null && list.isOf(account)) show(account, list, whose)
             savedRead = true
         }
     }
 
-    private suspend fun show(credentials: Credentials, list: SavedList) {
+    private suspend fun show(credentials: Credentials, list: SavedList, whose: String) {
         val account = ComposerDrafts.accountOf(list.server, list.user.userId)
-        fun wanted(): Boolean = when (val state = _sessionState.value) {
+        fun wanted(): Boolean = if (whose != _slot.value) false else when (val state = _sessionState.value) {
             SessionState.SignedOut -> false
             // A push started the app: its session may have its own list by now.
             is SessionState.SignedIn -> ComposerDrafts.accountOf(state.session) == account && !state.session.rooms.state.value.loaded
@@ -426,22 +463,194 @@ class AppContainer(context: Context) {
         talq.app.diag.DiagStore.clearLastPush(appContext)
         calls.timeline.clear()
         callLog.clear()
-        uploads.clearAll()
         voice.stop()
         received.clearAll()
+        clearImages()
+        notifyNotices.clear()
+        pendingDeepLink.value = null
+        val key = accounts.of(_slot.value)?.key.orEmpty()
+        val first = _slot.value.isEmpty()
+        if (accounts.others(_slot.value).isNotEmpty() && key.isNotEmpty()) {
+            // Only this one's: the other accounts of the phone stay as they are.
+            uploads.forget(key)
+            playedVoice.forget(key)
+            transcriptLanguages.forget(key)
+            notifyLevels.forget(key)
+            debugLog.forget(key)
+            roomTabs.forget(key)
+            drafts.forget(key)
+            // Both belong to the first account.
+            if (first) {
+                shift.signedOut()
+                settingsSync.forgetSidecars()
+            }
+            return
+        }
+        uploads.clearAll()
         playedVoice.clear()
         transcriptLanguages.clear()
-        clearImages()
         shift.signedOut()
         // A way out of an account: the next sign-in, to any account, starts settings sync with a first contact.
         settingsSync.forgetSidecars()
         notifyLevels.clear()
-        notifyNotices.clear()
         debugLog.signedOut()
         roomTabs.clearAll()
         // Unsent text is the account's: never shown to whoever signs in next (as on desktop).
         drafts.clear()
-        pendingDeepLink.value = null
+    }
+
+    /** What is kept in one place for one account at a time follows the one on the screen. Under [mutex], but for the start. */
+    private fun useStores() {
+        val slot = _slot.value
+        savedList.use(slot)
+        unsent.use(slot)
+        messages.use(slot)
+        callLog.use(slot)
+    }
+
+    /** Who [session] is, for the list of accounts and for what is filed under its key. */
+    internal fun remember(slot: String, session: TalkSession) {
+        accounts.put(Account(slot, session.credentials.server, session.credentials.loginName, session.user.userId, session.user.displayName))
+    }
+
+    // ------------------------------------------------------------------ several accounts
+
+    /**
+     * A sign-in, a sign-out or the clearing of a refused account runs: the account on the screen ([slot]) stays the one it is
+     * until that is over, or its end would hit another account. Main thread.
+     */
+    private var settling = 0
+
+    private suspend fun <T> settle(block: suspend () -> T): T {
+        settling++
+        try {
+            return block()
+        } finally {
+            settling--
+        }
+    }
+
+    /** Why the account on the screen cannot be left just now, or null. */
+    private fun staysHere(): String? = when {
+        calls.busy -> "Not during a call"
+        voiceMessages.state.value is RecordingState.Recording -> "Finish the voice message first"
+        uploads.pending.value.any { it.state.active } -> "Wait until your files are sent"
+        _loggingOut.value -> "Logging out…"
+        else -> null
+    }
+
+    /**
+     * The account in [to] comes on the screen; the one there now stays signed in. Null: it does; else why not, in a few words.
+     * From here on [session] is null until the other one is open. [force]: also with files on their way (a call was answered).
+     */
+    fun changeTo(to: String, force: Boolean = false): String? {
+        if (to == _slot.value && _addingBeside.value == null) return null
+        if (accounts.of(to) == null) return "This account is signed out"
+        // Also when forced.
+        if (settling > 0) return "Wait a moment and try again"
+        if (!force) staysHere()?.let { return it }
+        if (_addingBeside.value != null) scope.launch {
+            // Given up for this one: the browser's answer is not waited for any more.
+            runCatching { credentialStore.dropPendingSignIn() }
+        }
+        leave(to)
+        accounts.current = to
+        accounts.adding = null
+        _addingBeside.value = null
+        _sessionState.value = SessionState.Loading
+        scope.launch {
+            mutex.withLock { putAside() }
+            if (_slot.value != to) return@launch
+            showSaved()
+            restore()
+        }
+        return null
+    }
+
+    /** One more account: the sign-in screen comes, the account there now stays signed in. Null, or why not. */
+    fun addAccount(): String? {
+        if (accounts.all.value.size >= Accounts.MOST) return "At most ${Accounts.MOST} accounts"
+        if (settling > 0) return "Wait a moment and try again"
+        staysHere()?.let { return it }
+        val beside = accounts.of(_slot.value) ?: return "Wait until the account is open"
+        val new = accounts.newSlot()
+        leave(new)
+        accounts.adding = new
+        _addingBeside.value = beside
+        _signOutNote.value = null
+        _sessionState.value = SessionState.SignedOut
+        scope.launch { mutex.withLock { putAside() } }
+        return null
+    }
+
+    /** No account is added after all. */
+    fun cancelAdding() {
+        val back = _addingBeside.value ?: return
+        val unused = _slot.value
+        if (changeTo(back.slot) == null) scope.launch { mutex.withLock { accounts.forgetFiles(unused) } }
+    }
+
+    /** What [leave] took off the screen and [putAside] has yet to close. */
+    private val outgoing = ArrayList<TalkSession>()
+
+    private fun leave(to: String) {
+        session?.let { outgoing += it }
+        check?.cancel()
+        changed = true
+        calls.accountLeft()
+        ringer.accountLeft()
+        // Only when a call was answered in the other account: what was recorded waits in its conversation.
+        voiceMessages.accountLeft()
+        _slot.value = to
+        dropSaved()
+        savedAsked = false
+        savedRead = false
+        startAccount = CompletableDeferred()
+    }
+
+    /** The account that left the screen stops working; nothing of it is deleted. Under [mutex]. */
+    private suspend fun putAside() {
+        val gone = outgoing.toList()
+        outgoing.clear()
+        folders.signedOut()
+        settingsSync.putAside()
+        typing.abort()
+        callHistory.signedOut()
+        voice.stop()
+        uploads.putAside()
+        entries.clear()
+        gone.forEach { it.close() }
+        useStores()
+    }
+
+    /** Another account was on the screen before in this process: what comes late may be meant for that one. */
+    private var changed = false
+
+    /** The account on the screen is gone: the next one takes its place, or nobody is signed in. Under [mutex]. */
+    private fun next() {
+        changed = true
+        others.close(_slot.value)
+        accounts.remove(_slot.value)
+        val next = accounts.all.value.firstOrNull()
+        _slot.value = next?.slot ?: ""
+        accounts.current = _slot.value
+        useStores()
+        savedAsked = false
+        savedRead = false
+        startAccount = CompletableDeferred()
+        if (next == null) {
+            _sessionState.value = SessionState.SignedOut
+            dropSaved()
+            return
+        }
+        // There is no sign-in screen now that could say it.
+        _signOutNote.value?.let { android.widget.Toast.makeText(appContext, it, android.widget.Toast.LENGTH_LONG).show() }
+        _signOutNote.value = null
+        pushRegistrar.onNextAccount()
+        _sessionState.value = SessionState.Loading
+        dropSaved()
+        showSaved()
+        restore()
     }
 
     /** The phone's end of push: its subscription, and the notifications that are up. */
@@ -475,6 +684,8 @@ class AppContainer(context: Context) {
                 // Opened, or signed out, while this waited (a sign-out takes its time).
                 if (_sessionState.value is SessionState.SignedIn || _sessionState.value is SessionState.SignedOut) return@withLock
                 if (!quiet || _sessionState.value !is SessionState.Unreachable) _sessionState.value = SessionState.Loading
+                val mine = _slot.value
+                if (goOnAdding()) return@withLock
                 var unreadable = false
                 val stored = try {
                     // Nobody is signed in (that was read for sure): nothing unsent may wait for the next account.
@@ -487,8 +698,18 @@ class AppContainer(context: Context) {
                     unreadable = true
                     null
                 }
+                if (mine != _slot.value) return@withLock
                 startAccount.complete(stored)
                 if (stored == null) {
+                    if (!unreadable && accounts.others(mine).isNotEmpty()) {
+                        // Its password cannot be read any more; the other accounts are still there.
+                        settle {
+                            dropPush()
+                            forgetAccount()
+                            next()
+                        }
+                        return@withLock
+                    }
                     // Nobody is signed in, for sure: no file picked or sent for an account stays on the phone.
                     if (!unreadable) uploads.clearAll()
                     _sessionState.value = SessionState.SignedOut
@@ -498,9 +719,14 @@ class AppContainer(context: Context) {
                 val route = entries.routeFor(stored)
                 try {
                     check = currentCoroutineContext().job
-                    val session = openSession(stored, route)
+                    // A call or a message may have opened it already: only by its server's own address, so not where it has other ways in.
+                    val ready = others.take(mine)
+                    if (route != null) ready?.close()
+                    val session = ready?.takeIf { route == null } ?: openSession(stored, route)
                     withContext(NonCancellable) { opened(session) }
                 } catch (e: TalkError.Unauthorized) {
+                    // Of an account that has left the screen since: it shows when that one is opened again.
+                    if (mine != _slot.value) return@withLock
                     if (route?.mayActOn401() == false) {
                         // A 401 through a door (D10): nothing is wiped until home or a second way in says the same. The
                         // entry watch probes once per hold-down, then signs out (entryRefused) or tries again (entryChanged).
@@ -511,7 +737,7 @@ class AppContainer(context: Context) {
                     }
                 } catch (e: TalkError) {
                     Log.w(TAG, "the server was not reached at start: ${e.technical()}")
-                    _sessionState.value = SessionState.Unreachable(e)
+                    if (mine == _slot.value) _sessionState.value = SessionState.Unreachable(e)
                 } finally {
                     check = null
                 }
@@ -520,13 +746,36 @@ class AppContainer(context: Context) {
     }
 
     /** The stored account was refused by the server: everything of it goes, push too. Under [mutex]. */
-    private suspend fun wipeStored() {
+    private suspend fun wipeStored() = settle {
         dropPush()
         clearStored()
         entries.clear()
         forgetAccount()
+        next()
+    }
+
+    /** The app was ended while an account was being added in the browser: the sign-in screen goes on with it. Under [mutex]. */
+    private suspend fun goOnAdding(): Boolean {
+        val slot = accounts.adding ?: return false
+        if (_addingBeside.value != null) return false
+        val waits = try {
+            credentialStore.pendingSignIn()?.let { it.remainingMillis(System.currentTimeMillis()) > 0L } == true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        val beside = accounts.of(_slot.value)
+        if (!waits || beside == null) {
+            accounts.adding = null
+            return false
+        }
+        startAccount.complete(null)
+        _slot.value = slot
+        useStores()
+        _addingBeside.value = beside
         _sessionState.value = SessionState.SignedOut
-        dropSaved()
+        return true
     }
 
     /** Not on the main thread, where the first frame is being drawn: making the HTTP client takes a moment. */
@@ -560,12 +809,14 @@ class AppContainer(context: Context) {
      */
     suspend fun keepText(account: String, text: UnsentText): Boolean {
         if (_sessionState.value is SessionState.SignedIn || signedOutForSure()) return false
-        return unsent.add(account, text)
+        // Only into its own file.
+        if (accounts.of(_slot.value)?.key != account) return false
+        return unsent.add(_slot.value, account, text)
     }
 
     /** No account is stored (not merely unreadable just now): nothing of one may be written any more. */
     private suspend fun signedOutForSure(): Boolean = _sessionState.value is SessionState.SignedOut && try {
-        credentialStore.load() == null
+        credentialStore.load(_slot.value) == null
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
@@ -573,13 +824,16 @@ class AppContainer(context: Context) {
     }
 
     /** Reads the stored account; a Keystore that is merely busy gets a second chance. */
-    private suspend fun loadStored(): Credentials? = try {
-        credentialStore.load()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        delay(STORAGE_RETRY_MS)
-        credentialStore.load()
+    private suspend fun loadStored(): Credentials? {
+        val slot = _slot.value
+        return try {
+            credentialStore.load(slot)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            delay(STORAGE_RETRY_MS)
+            credentialStore.load(slot)
+        }
     }
 
     /**
@@ -587,7 +841,15 @@ class AppContainer(context: Context) {
      * Throws [TalkError], or [CredentialStorageException] when the phone could not store the
      * account; nothing is stored when it does.
      */
-    suspend fun signIn(credentials: Credentials): TalkSession = mutex.withLock {
+    suspend fun signIn(credentials: Credentials): TalkSession = mutex.withLock { settle { signInNow(credentials) } }
+
+    private suspend fun signInNow(credentials: Credentials): TalkSession {
+        if (_sessionState.value !is SessionState.SignedOut) {
+            // The sign-in screen is gone: another account came on the screen while the browser was asked. Nothing of that one is
+            // touched, and the app password nobody will use does not stay on the server.
+            scope.launch { signOff(credentials) }
+            throw CancellationException("the sign-in was given up")
+        }
         val session = try {
             // A fresh sign-in has just reached the server's own address through the Login Flow: no race (rule 17).
             TalkSession.open(credentials, entries.routeFor(credentials), race = false)
@@ -602,8 +864,12 @@ class AppContainer(context: Context) {
             entries.clear()
             throw TalkError.NotFound("Talk is not installed on this server")
         }
+        // Signed in on this phone already: that one is opened, with the new password.
+        val known = accounts.withKey(NotificationGate.accountKey(session))?.slot
+        val slot = known ?: _slot.value
+        val old = if (known == null) null else runCatching { credentialStore.load(known) }.getOrNull()
         try {
-            credentialStore.save(session.credentials)
+            credentialStore.save(slot, session.credentials)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -618,14 +884,37 @@ class AppContainer(context: Context) {
         // Nothing of another account may be left: a sign-out cut short, or a start that could not read the stored one
         // (its files are kept then, and wait for it).
         val before = notifyLevels.account
-        if (before.isNotEmpty() && before != NotificationGate.accountKey(session)) {
+        val here = accounts.of(slot)
+        val left = if (here != null) here.key else before.takeIf { accounts.all.value.isEmpty() }.orEmpty()
+        if (left.isNotEmpty() && left != NotificationGate.accountKey(session)) {
             dropPush()
             forgetAccount()
         }
+        others.close(slot)
+        if (old != null && old.appPassword != session.credentials.appPassword) scope.launch { signOff(old) }
+        _slot.value = slot
+        accounts.current = slot
+        accounts.adding = null
+        _addingBeside.value = null
+        useStores()
         savedList.clear()
         messages.clear()
         opened(session)
-        session
+        return session
+    }
+
+    /** The app password of [old], which nothing here uses any more, goes on the server too. */
+    private suspend fun signOff(old: Credentials) = withContext(Dispatchers.Default) {
+        val client = TalkClient(old, newTalkHttpClient(route = null), null)
+        try {
+            withTimeoutOrNull(REVOKE_MILLIS) { client.signOff(pushMillis = REVOKE_MILLIS / 2) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "an unused app password was not revoked (${e::class.simpleName})")
+        } finally {
+            client.close()
+        }
     }
 
     /**
@@ -635,7 +924,7 @@ class AppContainer(context: Context) {
     suspend fun logout() {
         _loggingOut.value = true
         try {
-            signOut()
+            settle { signOut() }
         } finally {
             _loggingOut.value = false
         }
@@ -655,7 +944,7 @@ class AppContainer(context: Context) {
             // below is left (which can take seconds), nothing goes out on a dead password, nothing
             // is uploaded at sign-out. It sends nothing itself. The folder files stay on the device.
             folders.signedOut()
-            settingsSync.signedOut()
+            if (_slot.value.isEmpty()) settingsSync.signedOut()
             ownStatus.signedOut()
             ownPicture.signedOut()
             typing.signedOut()
@@ -681,8 +970,7 @@ class AppContainer(context: Context) {
         forgetAccount()
         // By the name the server's list of devices has for it, in every build.
         _signOutNote.value = if (revoked) null else "Remove ${TalqCore.NAME} under Security, Devices & sessions."
-        _sessionState.value = SessionState.SignedOut
-        dropSaved()
+        next()
     }
 
     /**
@@ -716,10 +1004,11 @@ class AppContainer(context: Context) {
     }
 
     /** Pictures and avatars of the account that the image loader kept (memory and disk). */
-    private fun clearImages() {
+    private suspend fun clearImages() {
         val loader = SingletonImageLoader.get(appContext)
         loader.memoryCache?.clear()
-        scope.launch(Dispatchers.IO) {
+        // Waited for: the next account's list would load its pictures into a cache that is being emptied, and show none.
+        withContext(Dispatchers.IO) {
             try {
                 loader.diskCache?.clear()
             } catch (e: Exception) {
@@ -737,15 +1026,17 @@ class AppContainer(context: Context) {
      */
     private fun unauthorized(confirmed: Boolean) {
         scope.launch {
-            mutex.withLock {
-                val session = session ?: return@withLock
+            mutex.withLock { settle {
+                val session = session ?: return@settle
                 // With other ways in (D10): only a 401 through home, or a door's that home or a second way in confirmed,
                 // signs out. While a door's 401 waits for its check, an owner's 401 is not acted on; the entry watch
                 // probes and comes back here itself when it is real.
-                if (!confirmed && session.client.route?.mayActOn401() == false) return@withLock
+                if (!confirmed && session.client.route?.mayActOn401() == false) return@settle
+                // The answer may have been meant for an account that has left the screen since: this one is asked itself.
+                if ((changed || accounts.all.value.size > 1) && !refused(session)) return@settle
                 // First, before the session closes: the folder sync stops and sends nothing more.
                 folders.signedOut()
-                settingsSync.signedOut()
+                if (_slot.value.isEmpty()) settingsSync.signedOut()
                 ownStatus.signedOut()
                 ownPicture.signedOut()
                 typing.abort()
@@ -760,10 +1051,18 @@ class AppContainer(context: Context) {
                 entries.clear()
                 forgetAccount()
                 session.close()
-                _sessionState.value = SessionState.SignedOut
-                dropSaved()
-            }
+                next()
+            } }
         }
+    }
+
+    private suspend fun refused(session: TalkSession): Boolean = try {
+        withTimeoutOrNull(REVOKE_MILLIS) { session.client.currentUser() }
+        false
+    } catch (_: TalkError.Unauthorized) {
+        true
+    } catch (_: TalkError) {
+        false
     }
 
     /**
@@ -794,7 +1093,7 @@ class AppContainer(context: Context) {
     /** Signing out must end signed out even when the storage misbehaves. */
     private suspend fun clearStored() {
         try {
-            credentialStore.clear()
+            credentialStore.clear(_slot.value)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -803,6 +1102,8 @@ class AppContainer(context: Context) {
     }
 
     private suspend fun opened(session: TalkSession) {
+        val mine = _slot.value
+        remember(mine, session)
         // Before anything asks the server for topics: every level it reports is kept.
         val account = NotificationGate.accountKey(session)
         // Voice messages older than this account's first run with played marks count as played (no dot on each).
@@ -818,6 +1119,11 @@ class AppContainer(context: Context) {
         session.keepUnsent(keeper, kept)
         session.keepMessages(messages.open(ComposerDrafts.accountOf(session)))
         savedList.open(session)
+        // Another account was asked for meanwhile: its turn comes as soon as this is over.
+        if (mine != _slot.value) {
+            session.close()
+            return
+        }
         _sessionState.value = SessionState.SignedIn(session)
         // From the first answer on: the list, and what the server can do, as they are now.
         session.launch { savedList.keep(session) }

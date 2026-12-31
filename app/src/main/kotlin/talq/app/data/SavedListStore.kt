@@ -26,7 +26,10 @@ import talq.core.repo.TalkSession
  * next start) or the app leaves the screen ([leaving]), and only when something of it changed.
  */
 class SavedListStore(context: Context) {
-    private val file = File(context.applicationContext.filesDir, "list.sealed")
+    private val appContext = context.applicationContext
+
+    @Volatile
+    private var file = fileOf("")
     private val sealed = SealedText("talq.list.v1", MAX_BYTES, MAX_PLAIN_BYTES)
     private val lock = Any()
 
@@ -34,6 +37,15 @@ class SavedListStore(context: Context) {
     private var current: TalkSession? = null
 
     private val left = MutableStateFlow(0)
+
+    private fun fileOf(slot: String) = File(Accounts.dirOf(appContext, slot), "list.sealed")
+
+    /** The account in [slot] is the one from here on; what is kept of the one before stays as it is. */
+    fun use(slot: String) = synchronized(lock) {
+        current = null
+        file = fileOf(slot)
+        file.parentFile?.mkdirs()
+    }
 
     /** What an earlier run of the app kept; null when there is nothing, or nothing that can be read. */
     suspend fun read(): SavedList? = withContext(Dispatchers.IO) {

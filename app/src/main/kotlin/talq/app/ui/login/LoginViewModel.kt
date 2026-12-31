@@ -22,7 +22,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import talq.app.AppContainer
 import talq.app.CredentialStorageException
-import talq.app.fixedServer
 import talq.core.TalkClient
 import talq.core.TalkError
 import talq.core.auth.LOGIN_FLOW_MILLIS
@@ -85,7 +84,7 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
         // only: there is no address to type or pick, and the remembered one is not read. Leaving the
         // organisation brings the remembered address back.
         viewModelScope.launch {
-            container.organisation.state.map { it?.server }.distinctUntilChanged().collect { orgServer ->
+            container.organisation.state.map { orgServerNow() }.distinctUntilChanged().collect { orgServer ->
                 if (orgServer != null) {
                     _state.update { it.copy(serverUrl = orgServer, error = null) }
                 } else {
@@ -115,8 +114,8 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
         // "Log in" was tapped meanwhile: that one counts, and is kept in its place.
         if (_state.value.busy) return
         val remaining = pending.remainingMillis(System.currentTimeMillis())
-        val fixed = container.fixedServer
-        val orgServer = container.organisation.state.value?.server
+        val fixed = orgServerNow()
+        val orgServer = orgServerNow()
         if (remaining == 0L || pending.orgServer != orgServer || (fixed != null && !sameServer(fixed, pending.serverUrl))) {
             forget()
             return
@@ -132,6 +131,9 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
             }
         }
     }
+
+    /** The organisation's server, the only one there is to sign in to; null without one, and for a further account, which may be anywhere. */
+    private fun orgServerNow(): String? = if (container.addingBeside.value != null) null else container.organisation.state.value?.server
 
     private suspend fun keep(pending: PendingSignIn) {
         try {
@@ -160,7 +162,7 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
         LoginFlow(url, deviceName = "$appName for Android", entries = container.entries.signInPoints(url))
 
     fun onServerUrlChange(value: String) {
-        if (container.fixedServer != null) return
+        if (orgServerNow() != null) return
         _state.update { it.copy(serverUrl = value, error = null) }
     }
 
@@ -202,7 +204,7 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
 
     /** The address to sign in to, or null with the reason on the screen. */
     private fun serverToUse(): String? {
-        val fixed = container.fixedServer
+        val fixed = orgServerNow()
         val url = normalize(fixed ?: _state.value.serverUrl)
         if (url == null) {
             val empty = _state.value.serverUrl.isBlank()
@@ -220,7 +222,7 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
     }
 
     private suspend fun rememberServer(url: String) {
-        if (container.fixedServer != null) return
+        if (orgServerNow() != null) return
         try {
             container.credentialStore.rememberServerUrl(url)
         } catch (e: CancellationException) {
@@ -264,9 +266,9 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
 
     fun login() {
         if (_state.value.busy) return
-        val fixed = container.fixedServer
+        val fixed = orgServerNow()
         // In organisation mode every address of the sign-in must stay on this server (see signIn).
-        val orgServer = container.organisation.state.value?.server
+        val orgServer = orgServerNow()
         val url = serverToUse() ?: return
         _state.update { it.copy(serverUrl = url, phase = LoginPhase.Contacting, error = null) }
         job = viewModelScope.launch {
@@ -341,7 +343,7 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
     /** The server at [serverUrl], where this sign-in started, gave [credentials]: open the account. */
     private suspend fun openAccount(credentials: Credentials, serverUrl: String, browserOnTop: Boolean) {
         // An organisation applied while this sign-in ran (a link, the transfer): its server only.
-        val orgNow = container.organisation.state.value?.server
+        val orgNow = orgServerNow()
         if (orgNow != null && !sameServer(orgNow, serverUrl)) {
             fail(NOT_THE_ORGANISATION, browserOnTop)
             return
@@ -407,7 +409,7 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
         else -> startError(e)
     }
 
-    private fun startError(e: TalkError): String = if (container.fixedServer != null) fixedServerStartError(e) else when (e) {
+    private fun startError(e: TalkError): String = if (orgServerNow() != null) fixedServerStartError(e) else when (e) {
         is TalkError.Network -> when (e.cause) {
             is UnknownHostException -> "Can't find that server. Check the address and your connection."
             is SSLException -> "Couldn't make a secure connection to that server."

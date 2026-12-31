@@ -56,6 +56,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -76,7 +77,14 @@ fun LoginScreen() {
     val appName = appName()
     // Organisation mode: its logo, name, welcome line and fixed server.
     val organisation by container.organisation.state.collectAsStateWithLifecycle()
-    val org = organisation
+    // One more account beside the ones here: on any server, and back is the way out.
+    val beside by container.addingBeside.collectAsStateWithLifecycle()
+    val org = organisation.takeIf { beside == null }
+    fun back() {
+        model.cancel()
+        container.cancelAdding()
+    }
+    BackHandler(enabled = beside != null && state.phase != LoginPhase.Finishing) { back() }
     val orgLogo = org?.let { rememberOrgLogo(it.logo, it.issued) }
     // A refreshed brand file with other addresses: shown here (signed out) and taken only by a tap.
     val addressChange by container.organisation.addressChange.collectAsStateWithLifecycle()
@@ -132,7 +140,7 @@ fun LoginScreen() {
                     )
                     Spacer(Modifier.height(20.dp))
                 }
-                Text(org?.name ?: appName, style = MaterialTheme.typography.displaySmall)
+                Text(if (beside != null) "Add an account" else org?.name ?: appName, style = MaterialTheme.typography.displaySmall)
                 // Which version this is, before anything else is asked (a tester's first question).
                 Text(
                     "$appName for Android ${BuildConfig.VERSION_NAME}",
@@ -142,7 +150,8 @@ fun LoginScreen() {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     org?.welcome
-                        ?: if (org != null) "Sign in to open your conversations."
+                        ?: if (beside != null) "The other accounts stay signed in: their messages and calls still arrive."
+                        else if (org != null) "Sign in to open your conversations."
                         else "Sign in to your Nextcloud server to open your conversations.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -238,7 +247,11 @@ fun LoginScreen() {
                     TextButton(onClick = { model.usePassword(!state.byPassword) }, modifier = Modifier.fillMaxWidth()) {
                         Text(if (state.byPassword) "Log in with the browser" else "Log in with a password")
                     }
-                    if (org == null) {
+                    if (beside != null) {
+                        TextButton(onClick = { back() }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Back to " + beside?.shownName.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    } else if (org == null) {
                         TextButton(onClick = { codeModel.open = true }, modifier = Modifier.fillMaxWidth()) {
                             Text("Use with an organisation")
                         }

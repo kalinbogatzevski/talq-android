@@ -18,7 +18,7 @@ class TalqPushService : PushService() {
         get() = applicationContext.appContainer.pushRegistrar as? UnifiedPushRegistrar
 
     override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
-        registrar?.onNewEndpoint(endpoint)
+        registrar?.onNewEndpoint(endpoint, instance)
     }
 
     override fun onMessage(message: PushMessage, instance: String) {
@@ -27,14 +27,14 @@ class TalqPushService : PushService() {
             Log.w("TalqPush", "dropping a push that could not be decrypted")
             return
         }
-        registrar?.onMessage(message.content)
+        registrar?.onMessage(message.content, instance)
     }
 
     override fun onRegistrationFailed(reason: FailedReason, instance: String) {
-        registrar?.onRegistrationFailed(reason)
+        registrar?.onRegistrationFailed(reason, instance)
     }
 
     override fun onUnregistered(instance: String) {
-        registrar?.onUnregistered()
+        registrar?.onUnregistered(instance)
     }
 }

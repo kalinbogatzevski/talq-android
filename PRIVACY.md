@@ -245,6 +245,8 @@ Nextcloud's own web page shows a map from OpenStreetMap around it.
 - The app asks your server to forget this phone's push subscription and revokes the app password. If
   the server cannot be reached at that moment, the sign-in screen says so: remove "TalQ for Android"
   under Security, Devices & sessions in your Nextcloud.
+- With several accounts on the phone, all this is about the one you sign out of: the others stay signed in, with what is
+  kept for them.
 - It deletes from the phone: the account, the saved conversation list and messages, messages and files
   not sent yet, drafts, downloaded files, cached pictures, the loudness summaries of voice messages and audio files,
   which voice messages were played, the transcription languages chosen, the app's notifications, the push

@@ -18,7 +18,7 @@ class CallActionReceiver : BroadcastReceiver() {
             ACTION_DECLINE -> {
                 // Kept alive until the server's notification is dismissed (that can start the app).
                 val pending = goAsync()
-                container.ringer.decline(intent.getLongExtra(EXTRA_NID, 0L)) { pending.finish() }
+                container.ringer.decline(intent.getLongExtra(EXTRA_NID, 0L), intent.getStringExtra(CallActivity.EXTRA_SLOT)) { pending.finish() }
             }
             ACTION_HANG_UP -> {
                 // "Connecting…": nothing is placed; a running call is hung up.
@@ -36,10 +36,10 @@ class CallActionReceiver : BroadcastReceiver() {
         private const val EXTRA_NID = "talq.call.nid"
         private const val EXTRA_TOKEN = "talq.call.token"
 
-        fun decline(context: Context, nid: Long, token: String): PendingIntent =
+        fun decline(context: Context, nid: Long, token: String, slot: String): PendingIntent =
             PendingIntent.getBroadcast(
                 context, (nid.toInt() shl 3) or 5,
-                CallNotifications.receiverIntent(context, ACTION_DECLINE)
+                with(CallNotifications) { receiverIntent(context, ACTION_DECLINE).inAccount(slot) }
                     .putExtra(EXTRA_NID, nid)
                     .putExtra(EXTRA_TOKEN, token),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,

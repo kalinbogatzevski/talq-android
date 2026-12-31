@@ -24,7 +24,10 @@ import talq.core.repo.SavedChat
  * to the log: a decoding error quotes what it read.
  */
 class MessageStore(context: Context) {
-    private val dir = File(context.applicationContext.filesDir, "messages")
+    private val appContext = context.applicationContext
+
+    @Volatile
+    private var dir = dirOf("")
     private val sealed = SealedText("talq.messages.v1", MAX_BYTES - HEAD_BYTES, MAX_PLAIN_BYTES)
     private val lock = Any()
 
@@ -40,6 +43,17 @@ class MessageStore(context: Context) {
     /** What was read last: the open session goes on with what the screen before it has shown. */
     @Volatile
     private var last: SavedChat? = null
+
+    private fun dirOf(slot: String) = File(Accounts.dirOf(appContext, slot), "messages")
+
+    /** The account in [slot] is the one from here on; what is kept of the one before stays as it is. */
+    fun use(slot: String) = synchronized(lock) {
+        current = null
+        clears++
+        last = null
+        expiries.clear()
+        dir = dirOf(slot)
+    }
 
     /** [account] is signed in: what its session reads and writes with. */
     fun open(account: String): MessageKeeper = Keeper(account).also { synchronized(lock) { current = it } }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import talq.app.MainActivity
+import talq.app.appContainer
 
 /**
  * "Open this conversation (and topic, and message)". The contract between whatever builds a
@@ -18,6 +19,8 @@ data class DeepLink(
     val token: String,
     val threadId: Long? = null,
     val messageId: Long? = null,
+    /** The account it is in (its slot, see `talq.app.data.Accounts`); null: the one on the screen. */
+    val slot: String? = null,
 ) {
     /**
      * An intent that opens [MainActivity] at this place. Suitable for
@@ -31,9 +34,11 @@ data class DeepLink(
                 .appendPath(token)
                 .appendPath((threadId ?: 0L).toString())
                 .appendPath((messageId ?: 0L).toString())
+                .apply { if (!slot.isNullOrEmpty()) appendPath(slot) }
                 .build()
             putExtra(EXTRA_TOKEN, token)
             putExtra(EXTRA_SECRET, installSecret(context))
+            slot?.let { putExtra(EXTRA_SLOT, it) }
             threadId?.takeIf { it > 0 }?.let { putExtra(EXTRA_THREAD_ID, it) }
             messageId?.takeIf { it > 0 }?.let { putExtra(EXTRA_MESSAGE_ID, it) }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -44,6 +49,7 @@ data class DeepLink(
         const val EXTRA_TOKEN = "talq.extra.TOKEN"
         const val EXTRA_THREAD_ID = "talq.extra.THREAD_ID"
         const val EXTRA_MESSAGE_ID = "talq.extra.MESSAGE_ID"
+        private const val EXTRA_SLOT = "talq.extra.SLOT"
         private const val EXTRA_SECRET = "talq.extra.SECRET"
         private const val PREFS = "talq_deeplink"
         private const val PREF_SECRET = "secret"
@@ -72,8 +78,9 @@ data class DeepLink(
             }
         }
 
+        /** In the account on the screen now. */
         fun toIntent(context: Context, token: String, threadId: Long? = null, messageId: Long? = null): Intent =
-            DeepLink(token, threadId, messageId).toIntent(context)
+            DeepLink(token, threadId, messageId, context.appContainer.slot.value).toIntent(context)
 
         /**
          * The deep link carried by [intent], or null when it is an ordinary launch or an intent
@@ -88,6 +95,7 @@ data class DeepLink(
                 token = token,
                 threadId = intent.getLongExtra(EXTRA_THREAD_ID, 0L).takeIf { it > 0 },
                 messageId = intent.getLongExtra(EXTRA_MESSAGE_ID, 0L).takeIf { it > 0 },
+                slot = intent.getStringExtra(EXTRA_SLOT),
             )
         }
     }

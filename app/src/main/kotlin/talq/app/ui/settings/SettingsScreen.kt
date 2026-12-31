@@ -111,6 +111,7 @@ import talq.app.push.AlertState
 import talq.app.push.NotificationKind
 import talq.app.push.PushRegistrar
 import talq.app.push.TalqNotifications
+import talq.app.ui.status.AccountRows
 import talq.app.ui.update.updateHowTo
 import talq.app.update.UpdateState
 import talq.app.push.PushStatus
@@ -169,12 +170,13 @@ fun SettingsScreen(
         onPauseOrDispose { }
     }
 
+    val firstAccount = context.appContainer.slot.collectAsStateWithLifecycle().value.isEmpty()
     // Each section on its own page, the start page lists them with a search; on a wide screen the two side by side.
     val pages = listOfNotNull(
         SettingsPage(
             "account", "Account", Icons.Outlined.AccountCircle,
             session.user.displayName.ifEmpty { session.user.userId } + "\u00A0\u00B7 " + serverHost(session.client.serverUrl),
-            "account server talk version picture log out logout sign out signout profile",
+            "account accounts add another change switch server talk version picture log out logout sign out signout profile",
         ) {
                 // Your own status is set from the conversation list's header, not here. The own picture is changed both
                 // there (in the status sheet) and here: without the server's user status app there is no sheet.
@@ -210,7 +212,8 @@ fun SettingsScreen(
                     EntryOfferRow(door) { context.appContainer.organisation.acceptEntry(door) }
                 }
                 SettingRow("Talk version", session.capabilities.talkVersion.ifEmpty { "unknown" })
-
+                SubLabel("Accounts")
+                AccountRows()
 
             Spacer(Modifier.height(16.dp))
                 OutlinedButton(
@@ -334,15 +337,18 @@ fun SettingsScreen(
         ) {
             SubLabel("Folders")
             FoldersSection()
-            SubLabel("Sync")
-            SettingsSyncSection()
+            // The settings are the phone's, so they go with one account: the first.
+            if (firstAccount) {
+                SubLabel("Sync")
+                SettingsSyncSection()
+            }
         },
         SettingsPage("lock", "App lock", Icons.Outlined.Lock, "Ask for your fingerprint or screen lock", "lock fingerprint pin screen lock privacy") {
             AppLockSection()
         },
         SettingsPage("shift", "ERP pairing", Icons.Outlined.Badge, "See who is on shift, from the organisation's ERP", "shift status erp pair organisation") {
             ShiftSection(context.appContainer.shift)
-        }.takeIf { session.checked },
+        }.takeIf { session.checked && firstAccount },
         SettingsPage(
             "about", "About and help", Icons.Outlined.Info, "Diagnostics, what's new, privacy",
             "about version update codename what's new changelog diagnostics connection report help support privacy organisation",

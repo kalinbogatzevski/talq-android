@@ -54,6 +54,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -62,6 +64,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -77,12 +80,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlin.math.PI
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 import talq.app.BuildConfig
@@ -95,9 +101,13 @@ import talq.app.theme.TalqTheme
  * codename and the picture (res/drawable-nodpi/whats_new_picture.jpg, the picture What's New shows for this release line).
  */
 private const val RELEASE_STORY =
-    "Koleda (\u041a\u043e\u043b\u0435\u0434\u0430), Bulgarian Christmas, 25 December. In the night before it the " +
-        "koledari, the carol singers, go from house to house and sing for health and a good year, and are thanked " +
-        "with ring-shaped bread."
+    "Surva (\u0421\u0443\u0440\u0432\u0430), the Bulgarian New Year greeting. On 1 January children go from house to house " +
+        "with a survachka, a cornel branch decorated with popcorn, dried fruit and coloured wool, and tap everyone on the " +
+        "back with it, wishing them health and a good year: \u201cSurva, surva godina!\u201d A name for a release in which " +
+        "TalQ too can visit more than one house: several accounts, one app."
+
+private const val FESTIVAL_URL = "https://surva.org"
+private const val UNESCO_URL = "https://ich.unesco.org/en/RL/surova-folk-feast-in-pernik-region-00968"
 
 private const val SOURCE_URL = "https://github.com/kalinbogatzevski/talq-android"
 private const val RELEASES_URL = "https://github.com/kalinbogatzevski/talq-android/releases"
@@ -105,6 +115,12 @@ private const val CREDITS_URL = "https://github.com/kalinbogatzevski/talq-androi
 private const val LICENCE_URL = "https://github.com/kalinbogatzevski/talq-android/blob/main/LICENSE"
 private const val UNIVERSE_URL = "https://universe.ispcq.com"
 private const val ISPCQ_URL = "https://ispcq.com"
+
+/** Where the two years stand, in units of a 380 x 280 picture (desktop's SplashArt.h). */
+private const val PAIR_TOP = 212f
+private const val PAIR_HIGH = 38f
+private const val PAIR_SWING = 3f
+private const val PAIR_GAP = 5f
 
 /** The picture's own shape (1520 x 1120), as desktop's 380 x 280 splash. */
 private const val PICTURE_RATIO = 1520f / 1120f
@@ -166,6 +182,8 @@ fun AboutReleaseScreen(onBack: () -> Unit) {
                 Spacer(Modifier.height(24.dp))
                 HorizontalDivider(color = colors.divider)
                 Spacer(Modifier.height(8.dp))
+                LinkRow("The Surva festival in Pernik") { openLink(context, FESTIVAL_URL) }
+                LinkRow("The Surova feast on UNESCO's list") { openLink(context, UNESCO_URL) }
                 LinkRow("Open source on GitHub") { openLink(context, SOURCE_URL) }
                 LinkRow("What's new") { openLink(context, RELEASES_URL) }
                 LinkRow("Credits") { openLink(context, CREDITS_URL) }
@@ -232,7 +250,7 @@ private fun LinkRow(label: String, onClick: () -> Unit) {
  * less the bar, so the picture is seen whole; it never goes under 280 dp wide.
  */
 @Composable
-private fun ReleasePicture(appName: String, modifier: Modifier = Modifier) {
+internal fun ReleasePicture(appName: String, modifier: Modifier = Modifier) {
     val density = LocalDensity.current
     val windowHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
     val widest = ((windowHeight - 140.dp) * PICTURE_RATIO).coerceAtLeast(280.dp)
@@ -250,24 +268,24 @@ private fun ReleasePicture(appName: String, modifier: Modifier = Modifier) {
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
-        // Desktop's splash wash: centred at (190, 165) of 380 x 280, radius 175, alpha 200 -> 150 at 55 % -> 0.
+        // Desktop's splash shade, behind the name only: the picture keeps its light.
         Box(
             Modifier
                 .fillMaxSize()
                 .drawWithCache {
                     val wash = Brush.radialGradient(
-                        0.0f to Color(0xC8121210),
-                        0.55f to Color(0x96121210),
-                        1.0f to Color(0x00121210),
+                        0.0f to Color(0x5F081638),
+                        1.0f to Color(0x00081638),
                         center = Offset(size.width / 2f, size.height * (165f / 280f)),
-                        radius = size.width * (175f / 380f),
+                        radius = size.width * (120f / 380f),
                     )
                     onDrawBehind { drawRect(wash) }
                 },
         )
         Snowfall(time, Modifier.fillMaxSize())
+        YearPair(time, Modifier.fillMaxSize())
         Column(
-            Modifier.align(BiasAlignment(0f, 165f / 280f * 2f - 1f)),
+            Modifier.align(BiasAlignment(0f, 120f / 280f * 2f - 1f)),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -284,6 +302,29 @@ private fun ReleasePicture(appName: String, modifier: Modifier = Modifier) {
                 color = PictureInkSoft,
             )
         }
+    }
+}
+
+/** The old year and the new one under the version, going up and down in turn about once a second, as on desktop's splash. */
+@Composable
+private fun YearPair(time: MutableFloatState, modifier: Modifier = Modifier) {
+    val left = ImageBitmap.imageResource(R.drawable.opening_left)
+    val right = ImageBitmap.imageResource(R.drawable.opening_right)
+    Canvas(modifier) {
+        // In desktop's own coordinates, 380 x 280.
+        val unit = size.width / 380f
+        val high = PAIR_HIGH * unit
+        val lift = PAIR_SWING * unit * sin(time.floatValue * 2f * PI.toFloat() / 1.1f)
+        val top = (PAIR_TOP + PAIR_SWING) * unit
+        val leftWide = high * left.width / left.height
+        val rightWide = high * right.width / right.height
+        val x = (size.width - leftWide - PAIR_GAP * unit - rightWide) / 2f
+        fun draw(picture: ImageBitmap, at: Float, y: Float, wide: Float) = drawImage(
+            picture, dstOffset = IntOffset(at.roundToInt(), y.roundToInt()), dstSize = IntSize(wide.roundToInt(), high.roundToInt()),
+            filterQuality = FilterQuality.High,
+        )
+        draw(left, x, top - lift, leftWide)
+        draw(right, x + leftWide + PAIR_GAP * unit, top + lift, rightWide)
     }
 }
 

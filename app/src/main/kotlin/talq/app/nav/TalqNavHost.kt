@@ -86,6 +86,7 @@ fun TalqRoot(container: AppContainer) {
     val state by container.sessionState.collectAsStateWithLifecycle()
     val saved by container.saved.collectAsStateWithLifecycle()
     val loggingOut by container.loggingOut.collectAsStateWithLifecycle()
+    val slot by container.slot.collectAsStateWithLifecycle()
     val current = state
     val session = if (current is SessionState.SignedIn) current.session else saved?.session
     // Here, whatever is on screen: a photo taken while Android had ended the app is not lost with the screen it was
@@ -99,7 +100,7 @@ fun TalqRoot(container: AppContainer) {
                 LocalAttachPickers provides pickers,
                 LocalOwnPicturePicker provides picturePicker,
             ) {
-                TalqNavHost(container, session.takeIf { current !is SessionState.SignedOut })
+                AccountScreens(container, slot) { TalqNavHost(container, session.takeIf { current !is SessionState.SignedOut }) }
             }
             // Android 13+: asks once, after sign-in, whether notifications may be shown.
             if (current is SessionState.SignedIn) NotificationPermissionPrompt()

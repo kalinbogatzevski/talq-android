@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewTreeObserver
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -29,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.Instant
+import talq.app.ui.about.OpeningScreen
 import talq.app.whatsnew.WhatsNewScreen
 import talq.app.nav.DeepLink
 import talq.app.net.NetLink
@@ -106,7 +108,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // Only a fresh start carries a new deep link; a rotation would replay the old one.
-        if (savedInstanceState == null) handleDeepLink(intent)
+        if (savedInstanceState == null) {
+            handleDeepLink(intent)
+            if (intent?.action == Intent.ACTION_MAIN) appContainer.opening.opened()
+        }
         appContainer.showSaved()
         letTheMarkFinish(firstStart = savedInstanceState == null)
         setContent {
@@ -127,6 +132,7 @@ class MainActivity : ComponentActivity() {
                     }
                     // A voice message's list of transcription languages: here, so a chat row scrolled away keeps it open.
                     if (!covered) TranscriptLanguageSheetHost()
+                    OpeningScreen(appContainer.opening, covered)
                     whatsNew?.let { if (!locked) WhatsNewScreen(it, onDone = appContainer.whatsNew::dismiss) }
                     if (locked) {
                         Box(
@@ -240,7 +246,13 @@ class MainActivity : ComponentActivity() {
             if (!code.isNullOrBlank()) appContainer.organisation.pendingCode.value = code.take(40)
             return
         }
-        DeepLink.fromIntent(this, intent)?.let { appContainer.pendingDeepLink.value = it }
+        DeepLink.fromIntent(this, intent)?.let { link ->
+            // Of another account: that one comes on the screen, and the conversation opens once it is there.
+            val slot = link.slot
+            val why = if (slot == null) null else appContainer.changeTo(slot)
+            if (why == null) appContainer.pendingDeepLink.value = link
+            else Toast.makeText(this, why, Toast.LENGTH_SHORT).show()
+        }
     }
 
     companion object {

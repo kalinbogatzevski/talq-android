@@ -41,13 +41,13 @@ android {
         applicationId = "io.github.kalinbogatzevski.talq"
         minSdk = 26
         targetSdk = 36
-        versionCode = 109
-        versionName = "0.29.13"
+        versionCode = 113
+        versionName = "0.30.1"
         // The build with the car's screen says so in its name ("0.29.5-car"): it goes out beside a build without it.
         if (providers.gradleProperty("talq.car").orNull == "true") versionNameSuffix = "-car"
         // The release's codename, shown on "About this release" and on the list's chip; it changes with each release
-        // line, together with res/drawable-nodpi/release_koleda.jpg (the story is in ui/about/AboutReleaseScreen.kt).
-        buildConfigField("String", "CODENAME", "\"Koleda\"")
+        // line, together with res/drawable-nodpi/whats_new_picture.jpg (the story is in ui/about/AboutReleaseScreen.kt).
+        buildConfigField("String", "CODENAME", "\"Surva\"")
         // Calls bring libwebrtc's native library (12 MB for arm64, 7 MB for 32-bit ARM, more
         // for x86). Phones and tablets are ARM; x86 builds would only serve emulators and a few
         // Chromebooks, at three times the size.

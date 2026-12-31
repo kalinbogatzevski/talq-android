@@ -145,6 +145,19 @@ class NotifyLevelStore(context: Context) {
         if (changed) _version.update { it + 1 }
     }
 
+    /** Sign-out of one of several accounts: nothing of [account] stays behind. */
+    fun forget(account: String) {
+        if (account.isEmpty()) return
+        val mine = listOf("$account|", personKey(account, ""), sensitiveKey(account, ""))
+        synchronized(lock) {
+            val m = map()
+            val editor = prefs.edit()
+            m.keys.filter { k -> mine.any { k.startsWith(it) } }.forEach { m.remove(it); editor.remove(it) }
+            editor.apply()
+        }
+        _version.update { it + 1 }
+    }
+
     /** Sign-out: nothing of the account stays behind. */
     fun clear() {
         synchronized(lock) {

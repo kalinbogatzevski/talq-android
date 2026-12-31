@@ -64,7 +64,10 @@ import talq.core.repo.TalkSession
  */
 class CallRinger(context: Context, private val container: AppContainer) {
     /** [oneToOne]: the conversation is known to be one-to-one (null: not known yet). */
-    data class Ringing(val nid: Long, val token: String, val callerName: String, val callerUserId: String, val oneToOne: Boolean? = null)
+    data class Ringing(val nid: Long, val token: String, val callerName: String, val callerUserId: String, val oneToOne: Boolean? = null,
+        /** Whose call it is ([AppContainer.slot]), and the name of that account when it is not the one on the screen. */
+        val slot: String = "", val accountName: String = "",
+    )
 
     private val appContext = context.applicationContext
     private val scope = container.scope
@@ -88,6 +91,7 @@ class CallRinger(context: Context, private val container: AppContainer) {
     /** The group call left as a "Join" notification, and its watch. */
     private var joinWatch: Job? = null
     private var joinNid = 0L
+    private var joinSlot = ""
 
     /** When a caller was last told "busy", per conversation. */
     private val busyReplied = HashMap<String, Long>()
@@ -96,11 +100,14 @@ class CallRinger(context: Context, private val container: AppContainer) {
      * Rings for the call push [nid] in [token]. Returns false when this call is not one to ring:
      * the caller shows the push as an ordinary notification then (no conversation named).
      */
-    fun ring(nid: Long, token: String, subject: String): Boolean {
+    fun ring(nid: Long, token: String, subject: String, slot: String = container.slot.value): Boolean {
         if (token.isEmpty()) return true
+        // A call for an account that is not on the screen rings the same; answering it brings that account there.
+        val other = slot != container.slot.value
+        val accountName = if (other) container.accounts.of(slot)?.shownName.orEmpty() else ""
         val current = _ringing.value
         if (current?.nid == nid) return true
-        val room = container.session?.rooms?.room(token)
+        val room = if (other) null else container.session?.rooms?.room(token)
         val name = room?.displayName?.ifBlank { null } ?: subject.ifBlank { "Incoming call" }
         val calls = container.calls
         val inCall = calls.busy || calls.otherAppInCall
@@ -110,11 +117,11 @@ class CallRinger(context: Context, private val container: AppContainer) {
             if (!calls.busyWith(token)) {
                 if (current?.token == token) stopRinging()
                 calls.timeline.step(if (inCall) "call push while in a call: not ringing" else "call push while another call rings")
-                container.callLog.add(token, CallLog.Kind.MISSED)
-                if (room?.isOneToOne == false) offerJoin(Ringing(nid, token, name, "", oneToOne = false))
+                logMissed(token, slot)
+                if (room?.isOneToOne == false) offerJoin(Ringing(nid, token, name, "", oneToOne = false, slot = slot))
                 else {
-                    CallNotifications.showMissed(appContext, nid, token, name, busy = true)
-                    scope.launch { afterBusy(Ringing(nid, token, name, "", oneToOne = room?.isOneToOne), reply = inCall) }
+                    CallNotifications.showMissed(appContext, nid, token, name, busy = true, slot = slot)
+                    scope.launch { afterBusy(Ringing(nid, token, name, "", oneToOne = room?.isOneToOne, slot = slot, accountName = accountName), reply = inCall) }
                 }
             }
             return true
@@ -122,7 +129,7 @@ class CallRinger(context: Context, private val container: AppContainer) {
         stopRinging()
         if (joinNid != 0L) clearJoin()
         calls.timeline.begin("call push", token)
-        val ring = Ringing(nid, token, name, room?.partnerUserId.orEmpty(), oneToOne = room?.isOneToOne)
+        val ring = Ringing(nid, token, name, room?.partnerUserId.orEmpty(), oneToOne = room?.isOneToOne, slot = slot, accountName = accountName)
         _ringing.value = ring
         avatar = null
         deadline = System.currentTimeMillis() + RING_TIMEOUT_MS
@@ -140,7 +147,7 @@ class CallRinger(context: Context, private val container: AppContainer) {
      * conversation yet, so a group call becomes a "Join" now; a one-to-one caller is told ([reply]).
      */
     private suspend fun afterBusy(ring: Ringing, reply: Boolean) {
-        val session = container.calls.awaitAccount() ?: return
+        val session = sessionFor(ring) ?: return
         val room = session.rooms.room(ring.token) ?: run {
             session.rooms.refresh()
             session.rooms.room(ring.token)
@@ -186,27 +193,29 @@ class CallRinger(context: Context, private val container: AppContainer) {
     }
 
     /** A delete push for these server notifications: answered or dismissed elsewhere. */
-    fun stop(nids: Collection<Long>) {
-        if (_ringing.value?.let { it.nid in nids } == true) {
+    fun stop(nids: Collection<Long>, slot: String) {
+        if (_ringing.value?.let { it.nid in nids && it.slot == slot } == true) {
             container.calls.timeline.step("ringing stopped: its notification was taken back")
             stopRinging()
         }
-        nids.forEach { CallNotifications.cancel(appContext, it) }
+        nids.forEach { CallNotifications.cancel(appContext, it, slot) }
     }
 
     /** Everything was dismissed on the server. */
-    fun stopAll() = stopRinging()
+    fun stopAll(slot: String) {
+        if (_ringing.value?.slot == slot) stopRinging()
+    }
 
     /**
      * Declined here: stop, and take the server's notification down for the user's other
      * devices. A group call is declined here only and stays offered as a "Join" notification
      * while it runs. [done] runs once that is over (the notification button keeps the app up till then).
      */
-    fun decline(nid: Long, done: () -> Unit = {}) {
+    fun decline(nid: Long, slot: String? = null, done: () -> Unit = {}) {
         val ring = _ringing.value?.takeIf { it.nid == nid }
         if (ring != null) {
             stopRinging(cause = DisconnectCause.REJECTED)
-            container.callLog.add(ring.token, CallLog.Kind.DECLINED)
+            if (ring.slot == container.slot.value) container.callLog.add(ring.token, CallLog.Kind.DECLINED)
         }
         // A group call: declined here only. Dismissing the server's notification would reach this
         // phone too (a delete push) and take the Join notification down with it.
@@ -218,7 +227,9 @@ class CallRinger(context: Context, private val container: AppContainer) {
         scope.launch {
             try {
                 // A decline can start the app (the ring outlived it): wait for the account.
-                val session = container.calls.awaitAccount() ?: return@launch
+                val whose = ring?.slot ?: slot
+                val session = (if (whose == null || whose == container.slot.value) container.calls.awaitAccount() else container.others.session(whose))
+                    ?: return@launch
                 withTimeoutOrNull(REQUEST_WAIT_MS) { session.client.dismissNotification(nid) }
             } catch (e: TalkError) {
                 Log.w(TAG, "dismissing the call notification failed (${e::class.simpleName})")
@@ -228,13 +239,17 @@ class CallRinger(context: Context, private val container: AppContainer) {
         }
     }
 
-    /** Answered here: stop ringing (the call screen joins the call). */
-    fun answered(nid: Long) {
+    /** Answered here: stop ringing (the call screen joins the call). False: its account cannot come on the screen just now. */
+    fun answered(nid: Long): Boolean {
         val ring = _ringing.value?.takeIf { it.nid == nid }
         if (ring != null) {
             answeredRing = ring
             stopRinging(keepPrep = true)
+            // The call is set up with the account on the screen, so its own comes there first (files on their way go on after a
+            // Retry). Refused only while a sign-in or sign-out runs: never answered as somebody else then.
+            if (ring.slot != container.slot.value && container.changeTo(ring.slot, force = true) != null) return false
         }
+        return true
     }
 
     /** Answered from a car, a headset or a watch: the call starts without a call screen. False: it does not ring any more. */
@@ -248,7 +263,10 @@ class CallRinger(context: Context, private val container: AppContainer) {
                 Log.w(TAG, "the call screen did not open (${e::class.simpleName})")
             }
         }
-        answered(nid)
+        if (!answered(nid)) {
+            answerSettled(nid, answered = false)
+            return false
+        }
         container.calls.begin(
             CallController.StartRequest(System.nanoTime(), ring.token, video = false, incoming = true, nid = nid, recordingConsent = false),
         )
@@ -265,14 +283,28 @@ class CallRinger(context: Context, private val container: AppContainer) {
         if (!answered) {
             container.calls.unprepare(ring.token)
             container.calls.ringOver(ring.token, DisconnectCause.LOCAL)
-            container.callLog.add(ring.token, CallLog.Kind.MISSED)
+            logMissed(ring.token, ring.slot)
         }
         when {
             answered -> Unit
             ring.oneToOne == false -> offerJoin(ring)
-            else -> CallNotifications.showMissed(appContext, ring.nid, ring.token, ring.callerName, busy = false)
+            else -> CallNotifications.showMissed(appContext, ring.nid, ring.token, ring.callerName, busy = false, slot = ring.slot)
         }
     }
+
+    private fun logMissed(token: String, slot: String) {
+        if (slot == container.slot.value) container.callLog.add(token, CallLog.Kind.MISSED) else container.callLog.addMissed(slot, token)
+    }
+
+    /** The session of [ring]'s account: the one on the screen (waited for), or one opened for it. */
+    private suspend fun sessionFor(ring: Ringing): TalkSession? =
+        if (ring.slot == container.slot.value) container.calls.awaitAccount() else container.others.session(ring.slot)
+
+    /** A call rings in the account in [slot], or is offered in it. */
+    fun uses(slot: String): Boolean = _ringing.value?.slot == slot || (joinNid != 0L && joinSlot == slot)
+
+    /** Another account comes on the screen: a call that rings goes on ringing, in its own account. */
+    fun accountLeft() = busyReplied.clear()
 
     /**
      * A call is being placed: a call ringing meanwhile becomes a missed call, unless it rings in
@@ -284,8 +316,9 @@ class CallRinger(context: Context, private val container: AppContainer) {
     }
 
     fun signedOut() {
-        stopRinging()
-        clearJoin()
+        // A call that rings in another account of the phone goes on ringing.
+        if (_ringing.value?.slot == container.slot.value) stopRinging()
+        if (joinSlot == container.slot.value) clearJoin()
         busyReplied.clear()
     }
 
@@ -326,11 +359,14 @@ class CallRinger(context: Context, private val container: AppContainer) {
         while (_ringing.value?.nid == ring.nid) {
             val now = System.currentTimeMillis()
             if (now >= deadline) return missed(ring)
-            val current = container.session
-            if (session != null && current !== session) return stopRinging() // signed out meanwhile
+            val here = ring.slot == container.slot.value
+            // The account on the screen may change while it rings: then the session does, and the call goes on ringing.
+            val current = if (here) container.session else container.others.session(ring.slot)
+            if (here && session != null && container.sessionState.value is SessionState.SignedOut) return stopRinging() // signed out meanwhile
+            if (container.accounts.of(ring.slot) == null && session != null) return stopRinging()
             session = current
             when {
-                current == null -> if (container.sessionState.value is SessionState.Unreachable && now - lastRestore > RESTORE_GAP_MS) {
+                current == null -> if (here && container.sessionState.value is SessionState.Unreachable && now - lastRestore > RESTORE_GAP_MS) {
                     lastRestore = now
                     container.restoreIfUnreachable()
                 }
@@ -350,7 +386,7 @@ class CallRinger(context: Context, private val container: AppContainer) {
                         // A group call that is over leaves nothing (the server tells of missed group calls itself).
                         NotificationState.Missed -> return if (_ringing.value?.oneToOne == false) {
                             stopRinging()
-                            container.callLog.add(ring.token, CallLog.Kind.MISSED)
+                            logMissed(ring.token, ring.slot)
                         } else {
                             missed(ring)
                         }
@@ -365,9 +401,10 @@ class CallRinger(context: Context, private val container: AppContainer) {
 
     /** The caller's name from the conversation list, and their picture (a group call: the conversation's). */
     private suspend fun refine(ring: Ringing) {
-        val session = awaitSession() ?: return
+        val here = ring.slot == container.slot.value
+        val session = (if (here) awaitSession() else container.others.session(ring.slot)) ?: return
         // While it rings, the call's signaling gets ready: an answer then only joins.
-        if (_ringing.value?.nid == ring.nid) container.calls.prepare(ring.token, connect = true)
+        if (here && _ringing.value?.nid == ring.nid) container.calls.prepare(ring.token, connect = true)
         // Tried again while it rings: a cold start may have no network for a moment.
         var room = session.rooms.room(ring.token)
         while (room == null) {
@@ -414,9 +451,9 @@ class CallRinger(context: Context, private val container: AppContainer) {
     private fun missed(ring: Ringing) {
         val now = _ringing.value?.takeIf { it.nid == ring.nid } ?: ring
         stopRinging(cause = DisconnectCause.MISSED)
-        container.callLog.add(now.token, CallLog.Kind.MISSED)
+        logMissed(now.token, now.slot)
         // A group call may still be running: offer it, don't call it missed.
-        if (now.oneToOne == false) offerJoin(now) else CallNotifications.showMissed(appContext, now.nid, now.token, now.callerName, busy = false)
+        if (now.oneToOne == false) offerJoin(now) else CallNotifications.showMissed(appContext, now.nid, now.token, now.callerName, busy = false, slot = now.slot)
     }
 
     /**
@@ -427,13 +464,15 @@ class CallRinger(context: Context, private val container: AppContainer) {
     private fun offerJoin(ring: Ringing) {
         clearJoin()
         joinNid = ring.nid
-        CallNotifications.showGroupJoin(appContext, ring.nid, ring.token, ring.callerName, JOIN_KEEP_MS)
+        joinSlot = ring.slot
+        CallNotifications.showGroupJoin(appContext, ring.nid, ring.token, ring.callerName, JOIN_KEEP_MS, ring.slot)
         joinWatch = scope.launch {
             val until = System.currentTimeMillis() + JOIN_KEEP_MS
             while (System.currentTimeMillis() < until) {
                 delay(JOIN_POLL_MS)
                 if (container.calls.current.value?.token == ring.token) break
-                val session = container.session ?: break
+                val session = (if (ring.slot == container.slot.value) container.session else container.others.session(ring.slot)) ?: continue
+                if (container.accounts.of(ring.slot) == null) break
                 if (!session.capabilities.callNotificationState) continue
                 val state = try {
                     withTimeoutOrNull(REQUEST_WAIT_MS) { session.client.callNotificationState(ring.token) }
@@ -442,7 +481,7 @@ class CallRinger(context: Context, private val container: AppContainer) {
                 }
                 if (state == NotificationState.Missed || state == NotificationState.Gone || state == NotificationState.Forbidden) break
             }
-            CallNotifications.cancel(appContext, ring.nid)
+            CallNotifications.cancel(appContext, ring.nid, ring.slot)
             if (joinNid == ring.nid) joinNid = 0L
         }
     }
@@ -450,7 +489,7 @@ class CallRinger(context: Context, private val container: AppContainer) {
     private fun clearJoin() {
         joinWatch?.cancel()
         joinWatch = null
-        if (joinNid != 0L) CallNotifications.cancel(appContext, joinNid)
+        if (joinNid != 0L) CallNotifications.cancel(appContext, joinNid, joinSlot)
         joinNid = 0L
     }
 

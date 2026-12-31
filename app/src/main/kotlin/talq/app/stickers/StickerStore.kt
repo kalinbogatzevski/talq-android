@@ -108,6 +108,11 @@ class StickerStore(context: Context, private val scope: CoroutineScope, private 
         state.collectLatest { now ->
             when (now) {
                 is SessionState.SignedIn -> {
+                    // A server's own sets are for its people: not offered in an account on another one.
+                    val server = now.session.credentials.server
+                    val before = prefs.getString(SERVER_OF, null)
+                    if (before != null && before != server) forgetServerSets()
+                    prefs.edit { putString(SERVER_OF, server) }
                     delay(START_DELAY_MILLIS)   // the conversations first
                     refreshFromServer(now.session)
                 }
@@ -351,6 +356,9 @@ class StickerStore(context: Context, private val scope: CoroutineScope, private 
         const val SERVER = "server"
         const val PUBLIC = "public"
         const val RECENT = "recent"
+
+        /** Whose the sets in [SERVER] are. */
+        const val SERVER_OF = "server_of"
         const val ADDED = "added"
         const val REMOVED = "removed"
         const val KEEP_REMOVED = 60

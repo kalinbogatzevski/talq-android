@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import talq.app.data.Accounts
 import talq.core.call.CallScan
 import talq.core.call.PastCall
 
@@ -19,7 +20,8 @@ class CallLog(context: Context) {
     /** [at]: when it began, milliseconds, UTC. [id]: the message it was read from, 0 = known from this phone only. [seconds]: how long, 0 = not known. */
     data class Entry(val token: String, val kind: Kind, val at: Long, val id: Long = 0L, val seconds: Long = 0L)
 
-    private val prefs = context.applicationContext.getSharedPreferences("call_log", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private var prefs = prefsOf("")
     private val _entries = MutableStateFlow(read())
     val entries: StateFlow<List<Entry>> = _entries.asStateFlow()
 
@@ -28,11 +30,31 @@ class CallLog(context: Context) {
     /** When the list was last looked at (milliseconds, UTC): missed calls after that are new. */
     val lookedAt: StateFlow<Long> = _lookedAt.asStateFlow()
 
-    private val readUpTo = HashMap<String, Long>().apply {
+    private val readUpTo = HashMap<String, Long>().also { fillReadUpTo(it) }
+
+    private fun fillReadUpTo(into: HashMap<String, Long>) {
         for (line in prefs.getString(KEY_READ, null).orEmpty().lines()) {
             val id = line.substringAfter(' ', "").toLongOrNull() ?: continue
-            put(line.substringBefore(' '), id)
+            into[line.substringBefore(' ')] = id
         }
+    }
+
+    private fun prefsOf(slot: String) = appContext.getSharedPreferences(Accounts.prefsOf("call_log", slot), Context.MODE_PRIVATE)
+
+    /** The calls of the account in [slot] from here on. */
+    fun use(slot: String) {
+        prefs = prefsOf(slot)
+        readUpTo.clear()
+        fillReadUpTo(readUpTo)
+        _lookedAt.value = prefs.getLong(KEY_LOOKED, 0L)
+        _entries.value = read()
+    }
+
+    /** A missed call of the account in [slot], which is not the one shown. */
+    fun addMissed(slot: String, token: String) {
+        val other = prefsOf(slot)
+        val line = "${System.currentTimeMillis()} ${Kind.MISSED.name} $token 0 0"
+        other.edit().putString(KEY, (listOf(line) + other.getString(KEY, null).orEmpty().lines().filter { it.isNotEmpty() }).take(MAX).joinToString("\n")).apply()
     }
 
     /** Up to which message [token] was read; 0 = never. */

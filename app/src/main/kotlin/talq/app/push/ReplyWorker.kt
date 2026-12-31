@@ -30,7 +30,7 @@ class ReplyWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         val token = inputData.getString(KEY_TOKEN)
         val ref = inputData.getString(KEY_REF)
         if (token == null || ref == null) return@withContext Result.success()
-        val done = applicationContext.appContainer.messageActions.settle(token, ref, inputData.getLong(KEY_NID, 0L))
+        val done = applicationContext.appContainer.messageActions.settle(token, ref, inputData.getLong(KEY_NID, 0L), inputData.getString(KEY_SLOT).orEmpty())
         // It is kept as unsent either way: opening the app tries it again.
         if (done || runAttemptCount >= MAX_RUNS) Result.success() else Result.retry()
     }
@@ -40,12 +40,13 @@ class ReplyWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         private const val KEY_TOKEN = "token"
         private const val KEY_REF = "ref"
         private const val KEY_NID = "nid"
+        private const val KEY_SLOT = "slot"
         private const val MAX_RUNS = 12
         private const val BACKOFF_SECONDS = 30L
 
-        fun start(context: Context, token: String, ref: String, nid: Long) {
+        fun start(context: Context, token: String, ref: String, nid: Long, slot: String) {
             val request = OneTimeWorkRequestBuilder<ReplyWorker>()
-                .setInputData(Data.Builder().putString(KEY_TOKEN, token).putString(KEY_REF, ref).putLong(KEY_NID, nid).build())
+                .setInputData(Data.Builder().putString(KEY_TOKEN, token).putString(KEY_REF, ref).putLong(KEY_NID, nid).putString(KEY_SLOT, slot).build())
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_SECONDS, TimeUnit.SECONDS)
             // Before Android 12 expedited work is a foreground service with a notification of its own.

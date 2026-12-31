@@ -7,6 +7,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import talq.app.SessionState
@@ -64,10 +65,8 @@ class NotificationGate(context: Context, private val levels: NotifyLevelStore, p
      * back on elsewhere), and any message without a known topic in a conversation that has a
      * "never" topic.
      */
-    fun quick(token: String, threadId: Long): Quick {
+    fun quick(token: String, threadId: Long, session: TalkSession? = currentSession(), account: String = account(session)): Quick {
         if (token.isEmpty()) return Quick.Show
-        val session = currentSession()
-        val account = account(session)
         if (roomLevel(session, account, token) == NotificationLevel.NEVER) return Quick.Wait
         val silenced = levels.silencedTopics(account, token)
         return when {
@@ -83,21 +82,21 @@ class NotificationGate(context: Context, private val levels: NotifyLevelStore, p
      * nothing else (Talk's `Notifier::parseChatMessage`, whatever the language); a reaction's says more, and a
      * sensitive conversation's names nobody. False = no, or not known.
      */
-    fun isDirectMessage(token: String, subject: String): Boolean {
+    fun isDirectMessage(token: String, subject: String, account: String = account()): Boolean {
         val firstLine = subject.substringBefore('\n', "")
-        return token.isNotEmpty() && firstLine.isNotEmpty() && levels.person(account(), token) == firstLine.hashCode()
+        return token.isNotEmpty() && firstLine.isNotEmpty() && levels.person(account, token) == firstLine.hashCode()
     }
 
     /** Whether [token] is marked sensitive, as the list says, else as the last one had it; null = not known. */
-    fun isSensitive(session: TalkSession?, token: String): Boolean? =
-        if (token.isEmpty()) false else session?.rooms?.room(token)?.isSensitive ?: levels.sensitive(account(session), token)
+    fun isSensitive(session: TalkSession?, token: String, account: String = account(session)): Boolean? =
+        if (token.isEmpty()) false else session?.rooms?.room(token)?.isSensitive ?: levels.sensitive(account, token)
 
     /**
      * Some topic of the conversation is stored as "never". A chat notification whose topic
      * could not be found out must then not be shown: it may be from that topic.
      */
-    fun hasSilencedTopics(session: TalkSession?, token: String): Boolean =
-        token.isNotEmpty() && levels.silencedTopics(account(session), token).isNotEmpty()
+    fun hasSilencedTopics(session: TalkSession?, token: String, account: String = account(session)): Boolean =
+        token.isNotEmpty() && levels.silencedTopics(account, token).isNotEmpty()
 
     /**
      * The full answer, once the notification's conversation and topic are known ([threadId] 0
@@ -105,9 +104,8 @@ class NotificationGate(context: Context, private val levels: NotifyLevelStore, p
      * each time (one small request, short timeout): it may have been changed on another
      * device. What the phone has stored is the fallback.
      */
-    suspend fun check(session: TalkSession?, token: String, threadId: Long): Verdict {
+    suspend fun check(session: TalkSession?, token: String, threadId: Long, account: String = account(session)): Verdict {
         if (token.isEmpty()) return Verdict(false, null)
-        val account = account(session)
         val room = roomLevel(session, account, token)
         var topic: TalkThreadInfo? = null
         var topicLevel = NotificationLevel.DEFAULT
@@ -158,16 +156,20 @@ class NotificationGate(context: Context, private val levels: NotifyLevelStore, p
             val account = accountKey(session)
             levels.account = account
             coroutineScope {
-                launch {
-                    session.rooms.rooms.collect { rooms ->
-                        if (session.rooms.state.value.loaded) {
-                            levels.putRooms(account, rooms.associate { it.token to it.notificationLevel })
-                            levels.putPeople(account, rooms.filter { it.isOneToOne }.associate { it.token to it.displayName })
-                            levels.putSensitive(account, rooms.associate { it.token to it.isSensitive })
-                        }
-                    }
-                }
+                launch { keep(session) { true } }
                 launch { levels.version.drop(1).collect { sweep() } }
+            }
+        }
+    }
+
+    /** The levels of [session]'s conversations, from every list of it that loads, while [wanted]. */
+    suspend fun keep(session: TalkSession, wanted: () -> Boolean) {
+        val account = accountKey(session)
+        session.rooms.rooms.takeWhile { wanted() }.collect { rooms ->
+            if (session.rooms.state.value.loaded) {
+                levels.putRooms(account, rooms.associate { it.token to it.notificationLevel })
+                levels.putPeople(account, rooms.filter { it.isOneToOne }.associate { it.token to it.displayName })
+                levels.putSensitive(account, rooms.associate { it.token to it.isSensitive })
             }
         }
     }

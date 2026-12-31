@@ -25,6 +25,8 @@ data class MessageTarget(
     val messageId: Long,
     val canReply: Boolean,
     val canMarkRead: Boolean,
+    /** The account's place on this phone (see `talq.app.data.Accounts`). */
+    val slot: String = "",
 )
 
 /**
@@ -61,6 +63,7 @@ class MessageActionReceiver : BroadcastReceiver() {
         private const val EXTRA_MESSAGE = "talq.message"
         private const val EXTRA_CAN_REPLY = "talq.canReply"
         private const val EXTRA_CAN_READ = "talq.canRead"
+        private const val EXTRA_SLOT = "talq.slot"
 
         /** Mutable, as it must be (the system puts the typed text into it); the intent names our own receiver. */
         fun reply(context: Context, target: MessageTarget): PendingIntent = PendingIntent.getBroadcast(
@@ -77,7 +80,7 @@ class MessageActionReceiver : BroadcastReceiver() {
         private fun intent(context: Context, action: String, target: MessageTarget): Intent =
             Intent(context, MessageActionReceiver::class.java)
                 .setAction(action)
-                .setData(Uri.Builder().scheme("talq").authority("notification").appendPath(target.nid.toString()).build())
+                .setData(Uri.Builder().scheme("talq").authority("notification").appendPath(target.nid.toString()).apply { if (target.slot.isNotEmpty()) appendPath(target.slot) }.build())
                 // The user is waiting for it.
                 .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
                 .putExtra(EXTRA_NID, target.nid)
@@ -87,6 +90,7 @@ class MessageActionReceiver : BroadcastReceiver() {
                 .putExtra(EXTRA_MESSAGE, target.messageId)
                 .putExtra(EXTRA_CAN_REPLY, target.canReply)
                 .putExtra(EXTRA_CAN_READ, target.canMarkRead)
+                .putExtra(EXTRA_SLOT, target.slot)
 
         private fun read(intent: Intent): MessageTarget? {
             val target = MessageTarget(
@@ -97,6 +101,7 @@ class MessageActionReceiver : BroadcastReceiver() {
                 messageId = intent.getLongExtra(EXTRA_MESSAGE, 0L),
                 canReply = intent.getBooleanExtra(EXTRA_CAN_REPLY, false),
                 canMarkRead = intent.getBooleanExtra(EXTRA_CAN_READ, false),
+                slot = intent.getStringExtra(EXTRA_SLOT).orEmpty(),
             )
             return target.takeIf { it.nid > 0 && it.account.isNotEmpty() && it.token.isNotEmpty() }
         }

@@ -107,7 +107,13 @@ private data class UploadRecord(
  *
  * All state changes happen on the main thread ([scope] is the container's).
  */
-class UploadManager(context: Context, private val scope: CoroutineScope, private val session: () -> TalkSession?) {
+class UploadManager(
+    context: Context,
+    private val scope: CoroutineScope,
+    /** Whether somebody with this key (`server|user`) is signed in on this phone, on the screen or not. */
+    private val signedIn: (key: String) -> Boolean = { false },
+    private val session: () -> TalkSession?,
+) {
     private val appContext = context.applicationContext
     private val store = File(appContext.filesDir, "uploads.json")
     private val json = Json { ignoreUnknownKeys = true }
@@ -132,6 +138,9 @@ class UploadManager(context: Context, private val scope: CoroutineScope, private
     private val watchers = HashMap<String, Job>()
     private var watchedSession: TalkSession? = null
 
+    /** The account whose files are shown; null until one is open (what an earlier run left is shown with the saved list). */
+    private var shown: String? = null
+
     private val _pending = MutableStateFlow<List<PendingUpload>>(emptyList())
 
     /** Every pending file of every room, oldest first. Filter by token and topic. */
@@ -151,6 +160,11 @@ class UploadManager(context: Context, private val scope: CoroutineScope, private
     }
 
     private fun account(s: TalkSession): String = s.user.userId + "@" + s.credentials.server
+
+    /** Written by an account that is still on this phone: its files wait until it is on the screen again. */
+    private fun UploadRecord.waits(): Boolean =
+        // A user id can hold an "@" itself; the server address cannot.
+        signedIn(account.substringAfterLast('@') + "|" + account.substringBeforeLast('@'))
 
     // ---- sending -------------------------------------------------------------------------
 
@@ -230,6 +244,18 @@ class UploadManager(context: Context, private val scope: CoroutineScope, private
         persist()
         reconcile(token, outbox.entries.value)
         UploadWorker.start(appContext)
+    }
+
+    /** A voice message of an account that has just left the screen: it shows as not sent, with Retry, when that one is back. */
+    fun keepForLater(session: TalkSession, token: String, threadId: Long, file: StagedFile) {
+        records.update {
+            it + UploadRecord(
+                id = java.util.UUID.randomUUID().toString(), account = account(session), token = token, threadId = threadId, path = file.path,
+                name = file.name, mimeType = file.mimeType, size = file.size, voiceMessage = true, smaller = false,
+            )
+        }
+        persist()
+        publish()
     }
 
     private fun toSend(path: String, name: String, mimeType: String, voiceMessage: Boolean, smaller: Boolean): FileToSend {
@@ -326,9 +352,11 @@ class UploadManager(context: Context, private val scope: CoroutineScope, private
     /** [session] is the one now: nothing another account left here is shown, or sent, in its name. */
     fun opened(session: TalkSession) {
         val account = account(session)
-        remove(records.value.filter { it.account != account }.mapTo(HashSet()) { it.id })
+        remove(records.value.filter { it.account != account && !it.waits() }.mapTo(HashSet()) { it.id })
         val key = ComposerDrafts.accountOf(session)
-        trays.dropWhere { it.account != key }
+        trays.dropWhere { it.account != key && !signedIn(it.account) }
+        shown = account
+        publish()
     }
 
     /**
@@ -337,7 +365,7 @@ class UploadManager(context: Context, private val scope: CoroutineScope, private
      */
     fun arrived(token: String, refs: Set<String>) {
         val done = records.value.filter {
-            it.token == token && it.referenceId.isNotEmpty() && it.referenceId in refs &&
+            (shown == null || it.account == shown) && it.token == token && it.referenceId.isNotEmpty() && it.referenceId in refs &&
                 it.referenceId !in live.value && it.referenceId !in sentHere && it.id !in resuming.value
         }
         if (done.isNotEmpty()) remove(done.mapTo(HashSet()) { it.id })
@@ -350,9 +378,9 @@ class UploadManager(context: Context, private val scope: CoroutineScope, private
      */
     suspend fun resumeInterrupted(session: TalkSession) = withContext(Dispatchers.Main.immediate) {
         val account = account(session)
-        val foreign = records.value.filter { it.account != account }
+        val foreign = records.value.filter { it.account != account && !it.waits() }
         if (foreign.isNotEmpty()) remove(foreign.map { it.id }.toSet())
-        resume(session, records.value.filter { it.referenceId !in live.value && it.referenceId !in sentHere })
+        resume(session, records.value.filter { it.account == account && it.referenceId !in live.value && it.referenceId !in sentHere })
     }
 
     private suspend fun resume(session: TalkSession, which: List<UploadRecord>) {
@@ -410,6 +438,27 @@ class UploadManager(context: Context, private val scope: CoroutineScope, private
         return withContext(Dispatchers.IO) { runCatching { Mp4Metadata.needsCleaning(file) }.getOrDefault(true) }
     }
 
+    /** Another account comes on the screen. What did not go out waits for this one's Retry; nothing is on its way now. */
+    fun putAside() {
+        watchers.values.forEach { it.cancel() }
+        watchers.clear()
+        watchedSession = null
+        live.value = emptyMap()
+        // Else a file that failed would count as sent when its account is back: its outbox is gone.
+        sentHere.clear()
+        shown = ""
+        publish()
+    }
+
+    /** One of several accounts is gone, [key] (`server|user`): nothing of it may be sent later. */
+    fun forget(key: String) {
+        putAside()
+        val account = key.substringAfter('|') + "@" + key.substringBefore('|')
+        remove(records.value.filter { it.account == account }.mapTo(HashSet()) { it.id })
+        trays.dropWhere { it.account == key }
+        notice.value = null
+    }
+
     /** The account is gone (sign-out): nothing of it may be sent later. */
     fun clearAll() {
         watchers.values.forEach { it.cancel() }
@@ -419,6 +468,7 @@ class UploadManager(context: Context, private val scope: CoroutineScope, private
         sentHere.clear()
         lost.value = emptySet()
         records.value = emptyList()
+        shown = null
         persist()
         publish()
         trays.clear()
@@ -466,7 +516,7 @@ class UploadManager(context: Context, private val scope: CoroutineScope, private
 
     private fun publish() {
         val entries = live.value
-        val fromRecords = records.value.map { r ->
+        val fromRecords = records.value.filter { shown == null || it.account == shown }.map { r ->
             val entry = entries[r.referenceId]
             val state = when {
                 entry != null -> when (val s = entry.state) {

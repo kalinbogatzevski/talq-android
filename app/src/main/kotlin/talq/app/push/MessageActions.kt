@@ -65,8 +65,9 @@ class MessageActions(context: Context, private val container: AppContainer) {
      * a chat message, or a conversation that is not in the list.
      */
     fun offered(session: TalkSession?, content: NotificationContent): MessageTarget? {
+        val other = content.slot != null && content.slot != container.slot.value
         // The topic decides where a reply goes and what is read: no guessing.
-        if (session == null || container.session !== session || !content.aboutChat || !content.topicKnown) return null
+        if (session == null || (!other && container.session !== session) || !content.aboutChat || !content.topicKnown) return null
         val room = session.rooms.room(content.token) ?: return null
         val caps = session.capabilities
         val canReply = room.takesPosts(caps, System.currentTimeMillis() / 1000)
@@ -81,6 +82,7 @@ class MessageActions(context: Context, private val container: AppContainer) {
             messageId = content.messageId,
             canReply = canReply,
             canMarkRead = canMarkRead,
+            slot = content.slot ?: container.slot.value,
         )
     }
 
@@ -105,11 +107,12 @@ class MessageActions(context: Context, private val container: AppContainer) {
         }
         container.scope.launch {
             try {
+                if (target.slot != container.slot.value) return@launch replyElsewhere(target, text)
                 val ref = handOver(target, text)
                 TalqNotifications.replying(appContext, target, ref, text, if (ref != null) SENDING else "Not sent")
                 if (ref != null) {
-                    ReplyWorker.start(appContext, target.token, ref, target.nid)
-                    settle(target.token, ref, target.nid)
+                    ReplyWorker.start(appContext, target.token, ref, target.nid, target.slot)
+                    settle(target.token, ref, target.nid, target.slot)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -118,6 +121,32 @@ class MessageActions(context: Context, private val container: AppContainer) {
             } finally {
                 finish()
             }
+        }
+    }
+
+    /**
+     * A reply in an account that is not on the screen: posted once, with no outbox behind it. When it cannot be said that it
+     * arrived, the notification keeps the text and its buttons, and the user decides.
+     */
+    private suspend fun replyElsewhere(target: MessageTarget, text: String) {
+        TalqNotifications.replying(appContext, target, "elsewhere", text, SENDING)
+        var posted = false
+        val sent = try {
+            val session = container.others.session(target.slot)
+            posted = session != null
+            withTimeoutOrNull(RECEIVER_MS - SHOWN_MS) {
+                session?.client?.sendMessage(target.token, text, threadId = target.topicId, referenceId = UnsentText.fresh(target.token, text, target.topicId, System.currentTimeMillis()).referenceId)
+            } != null
+        } catch (e: TalkError) {
+            Log.w(TAG, "reply in another account: ${e::class.simpleName}")
+            false
+        }
+        // Right after a reply the system keeps a notification it is asked to take down.
+        delay(SHOWN_MS)
+        if (sent) {
+            TalqNotifications.cancelRead(appContext, target.token, target.topicId, target.messageId, target.nid, target.slot)
+        } else {
+            TalqNotifications.ready(appContext, target, if (posted) "Not sure it was sent" else "Not sent")
         }
     }
 
@@ -143,9 +172,12 @@ class MessageActions(context: Context, private val container: AppContainer) {
      * Stay with the reply [ref] of notification [nid] until it is in the chat, or waits for the user, for a
      * minute at most. False: it still goes by itself, so come back for it later.
      */
-    suspend fun settle(token: String, ref: String, nid: Long): Boolean {
+    suspend fun settle(token: String, ref: String, nid: Long, slot: String): Boolean {
+        if (container.accounts.of(slot) == null) return true
         container.restoreIfUnreachable()
         val state = awaitState()
+        // Kept in its own account's file: it goes when that one is on the screen again.
+        if (slot != container.slot.value) return false
         val session = (state as? SessionState.SignedIn)?.session
         if (session == null) {
             // Offline this comes at once, and an update only counts once the system has taken the one before it.
@@ -199,6 +231,7 @@ class MessageActions(context: Context, private val container: AppContainer) {
                 if (container.session !== session) return@launch
                 // Right after a reply the system keeps a notification it is asked to take down.
                 delay((SHOWN_MS - (SystemClock.elapsedRealtime() - began)).coerceAtLeast(0L))
+                if (container.session !== session) return@launch
                 if (messageId == null) {
                     TalqNotifications.replyGone(appContext, nid, ref)
                 } else {
@@ -257,7 +290,7 @@ class MessageActions(context: Context, private val container: AppContainer) {
 
     /** The car read out the messages of [token] in topic [topicId] up to [messageId]. */
     suspend fun heard(session: TalkSession, token: String, topicId: Long, messageId: Long) {
-        val target = MessageTarget(0L, ComposerDrafts.accountOf(session), token, topicId, messageId, canReply = false, canMarkRead = true)
+        val target = MessageTarget(0L, ComposerDrafts.accountOf(session), token, topicId, messageId, canReply = false, canMarkRead = true, slot = container.slot.value)
         if (!session.capabilities.readMarker || !readUpTo(target)) return
         TalqNotifications.cancelRead(appContext, token, topicId, messageId)
     }
@@ -267,7 +300,7 @@ class MessageActions(context: Context, private val container: AppContainer) {
     /** Mark what the notification of [target] shows as read. [done]: the receiver may go. */
     fun markRead(target: MessageTarget, done: () -> Unit) {
         if (!marking.add(target.nid)) return done()
-        TalqNotifications.working(appContext, target.nid, "Marking as read…")
+        TalqNotifications.working(appContext, target, "Marking as read…")
         container.scope.launch {
             var read = false
             try {
@@ -286,6 +319,7 @@ class MessageActions(context: Context, private val container: AppContainer) {
                         topicId = if (everything) null else target.topicId,
                         upTo = if (everything) Long.MAX_VALUE else target.messageId,
                         nid = target.nid,
+                        slot = target.slot,
                     )
                 } else {
                     TalqNotifications.ready(appContext, target, "Not marked as read")
@@ -296,9 +330,12 @@ class MessageActions(context: Context, private val container: AppContainer) {
     }
 
     private suspend fun readUpTo(target: MessageTarget): Boolean {
-        container.restoreIfUnreachable()
-        awaitState()
-        val session = ownSession(target) ?: return false
+        val here = target.slot == container.slot.value
+        if (here) {
+            container.restoreIfUnreachable()
+            awaitState()
+        }
+        val session = (if (here) ownSession(target) else container.others.session(target.slot)) ?: return false
         if (!session.rooms.refresh()) return false
         // Not in the conversation any more: nothing there is unread.
         val room = session.rooms.room(target.token) ?: return true

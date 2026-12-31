@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.30.1
+
+"Surva", the Bulgarian New Year greeting.
+
+- **Several accounts**, up to five, on one server or on different ones. Tap your picture, then "Add an account"; a tap on another
+  one brings it on the screen. All stay signed in: messages of every account pop up with the account's name, can be answered and
+  marked as read there, and calls ring. A tap opens the conversation in the right account.
+- Settings sync and the ERP pairing belong to the first account.
+- **A new picture** when the app opens, the first time each day, with the old year and the new one. A tap ends it.
+
 ## 0.29.13
 
 - "Shift status" in Settings is now called **ERP pairing**: it is the page where this phone is paired with your organisation's ERP.

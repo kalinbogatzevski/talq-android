@@ -116,17 +116,16 @@ private fun ReleasePicture() {
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-            // Desktop's wash: centred at (190, 165) of 380 x 280, radius 175, alpha 200 -> 150 at 55 % -> 0.
+            // Desktop's shade, behind the words only.
             Box(
                 Modifier
                     .fillMaxSize()
                     .drawWithCache {
                         val wash = Brush.radialGradient(
-                            0.0f to Color(0xC8121210),
-                            0.55f to Color(0x96121210),
-                            1.0f to Color(0x00121210),
+                            0.0f to Color(0x78081638),
+                            1.0f to Color(0x00081638),
                             center = Offset(size.width / 2f, size.height * (165f / 280f)),
-                            radius = size.width * (175f / 380f),
+                            radius = size.width * (120f / 380f),
                         )
                         onDrawBehind { drawRect(wash) }
                     },
@@ -135,11 +134,11 @@ private fun ReleasePicture() {
                 Modifier.align(BiasAlignment(0f, 165f / 280f * 2f - 1f)),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("What's new", style = MaterialTheme.typography.headlineSmall, color = Color(0xFFE4E0DA))
+                Text("What's new", style = MaterialTheme.typography.headlineSmall, color = Color.White)
                 Text(
                     "${appName()} ${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color(0xFFB4AEA6),
+                    color = Color(0xFFE4E0DA),
                 )
             }
         }

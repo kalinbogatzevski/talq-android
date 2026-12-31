@@ -51,6 +51,9 @@ interface PushRegistrar {
      */
     fun onSessionLost() {}
 
+    /** After a sign-out another account of the phone takes the screen: pushes are wanted from now on, before it is open. */
+    fun onNextAccount() {}
+
     /** Start the registration again ("Try again" in settings, the network back). Does not suspend. */
     fun retry() {}
 

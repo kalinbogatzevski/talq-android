@@ -22,8 +22,10 @@ class UnsentStore(context: Context) {
     @Serializable
     private data class Kept(val account: String, val texts: List<UnsentText>)
 
-    private val file = File(context.applicationContext.filesDir, "unsent.json")
-    private val temp = File(file.path + ".tmp")
+    private val appContext = context.applicationContext
+    private var slot = ""
+    private var file = fileOf("")
+    private val temp: File get() = File(file.path + ".tmp")
     private val json = Json { ignoreUnknownKeys = true }
     private val lock = Any()
 
@@ -32,6 +34,16 @@ class UnsentStore(context: Context) {
 
     private inner class Keeper(private val account: String) : UnsentKeeper {
         override suspend fun keep(all: List<UnsentText>): Boolean = withContext(Dispatchers.IO) { write(this@Keeper, account, all) }
+    }
+
+    private fun fileOf(slot: String) = File(Accounts.dirOf(appContext, slot), "unsent.json")
+
+    /** The account in [slot] is the one from here on; what the one before left unsent waits in its own file. */
+    fun use(slot: String): Unit = synchronized(lock) {
+        current = null
+        this.slot = slot
+        file = fileOf(slot)
+        file.parentFile?.mkdirs()
     }
 
     /** [account] is signed in: its keeper, and what an earlier run of the app left unsent. */
@@ -53,12 +65,12 @@ class UnsentStore(context: Context) {
     /**
      * One more text of [account], which has no open session (a reply from a notification in a process that
      * was just started): the next [open] hands it out with the rest. False when it is not kept: a session
-     * has the file (its own writes would drop the text: it takes it itself), the file is another account's,
-     * or could not be written.
+     * has the file (its own writes would drop the text: it takes it itself), the file is another account's
+     * (also one not at [slot]'s yet, while accounts change), or could not be written.
      */
-    suspend fun add(account: String, text: UnsentText): Boolean = withContext(Dispatchers.IO) {
+    suspend fun add(slot: String, account: String, text: UnsentText): Boolean = withContext(Dispatchers.IO) {
         synchronized(lock) {
-            if (current != null) return@synchronized false
+            if (current != null || slot != this@UnsentStore.slot) return@synchronized false
             val kept = read()
             if (kept != null && kept.account != account) return@synchronized false
             save(Kept(account, kept?.texts.orEmpty() + text))

@@ -96,6 +96,9 @@ class VoiceMessages(
         var ending: Ending? = null
         var roomWatch: Job? = null
 
+        /** Its account left the screen while it ran ([accountLeft]). */
+        var aside = false
+
         /** Recorded, and nothing said yet about sending it (the car's screen asks). */
         var waiting: Recorded? = null
 
@@ -218,6 +221,13 @@ class VoiceMessages(
         if (take?.say == null) stop(onScreen)
     }
 
+    /** A call in another account was answered: the recording ends, and waits as "Not sent" in its conversation. */
+    fun accountLeft() {
+        val t = take ?: return
+        t.aside = true
+        stop(VoicePlace.NONE)
+    }
+
     /** Sign-out: nothing of the account may be sent later. Before the outgoing folder is cleared. */
     fun signedOut() {
         take?.let { discard(it, null) }
@@ -285,6 +295,11 @@ class VoiceMessages(
                 if (recorded.peakDb < SILENCE_DB) {
                     delete(file)
                     say("No sound was recorded: is the microphone off?")
+                    return
+                }
+                if (t.aside) {
+                    uploads.keepForLater(t.session, t.place.token, t.place.threadId, StagedFile(file.path, file.name, MIME, file.length()))
+                    say("Your voice message was not sent. It waits in ${nameOf(t)}.")
                     return
                 }
                 // Signed out (or into another account) meanwhile: nothing goes anywhere.

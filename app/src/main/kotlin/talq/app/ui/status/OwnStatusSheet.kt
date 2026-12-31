@@ -214,6 +214,8 @@ fun OwnStatusSheet(controller: OwnStatusController, session: TalkSession, onDism
                 }
             }
             HorizontalDivider(Modifier.padding(vertical = 6.dp), color = colors.divider)
+            AccountRows(onLeft = onDismiss)
+            HorizontalDivider(Modifier.padding(vertical = 6.dp), color = colors.divider)
             Text(
                 "Status",
                 style = MaterialTheme.typography.titleMedium,

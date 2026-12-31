@@ -105,6 +105,8 @@ data class NotificationContent(
     val kindKnown: Boolean = true,
     /** Of a conversation marked sensitive: neither its name nor its picture is shown (the server leaves the text out). */
     val sensitive: Boolean = false,
+    /** The account it is for (its slot); null: the one on the screen. */
+    val slot: String? = null,
 )
 
 /**
@@ -124,6 +126,25 @@ object TalqNotifications {
     private const val GROUP_PREFIX = "talq.room."
     private const val GROUP_OTHER = "talq.other"
     private const val ACCENT = 0xFF21E3C8.toInt()
+
+    /** Two servers number their notifications alike, and two people on one server share conversations: each account has its own. */
+    private fun itemTag(slot: String) = if (slot.isEmpty()) TAG_ITEM else "$TAG_ITEM@$slot"
+
+    private fun summaryTag(slot: String) = if (slot.isEmpty()) TAG_SUMMARY else "$TAG_SUMMARY@$slot"
+
+    private fun groupPrefix(slot: String) = if (slot.isEmpty()) GROUP_PREFIX else "talq.room@$slot."
+
+    private fun here(context: Context): String = context.appContainer.slot.value
+
+    /** Whose it is, said only on a phone with several accounts. */
+    fun accountLine(context: Context, slot: String): String? {
+        val accounts = context.appContainer.accounts
+        if (accounts.all.value.size < 2) return null
+        val account = accounts.of(slot) ?: return null
+        // Two accounts of one name are told apart by their server.
+        val same = accounts.others(slot).any { it.shownName == account.shownName }
+        return if (same) account.shownName + " · " + account.host else account.shownName
+    }
 
     /** The notifications' colour: the organisation's (organisation mode), else the app's teal. */
     fun accentColor(context: Context): Int =
@@ -158,6 +179,7 @@ object TalqNotifications {
     fun chatOpened(context: Context, token: String, bucket: Long?) {
         val open = OpenChat(token, bucket)
         openChat = open
+        val slot = here(context)
         val platform = context.getSystemService(NotificationManager::class.java) ?: return
         val active = try {
             platform.activeNotifications
@@ -166,7 +188,7 @@ object TalqNotifications {
         }
         val gone = active.filter {
             // A reminder stays: opening the conversation does not answer it.
-            it.tag == TAG_ITEM && it.notification.group == GROUP_PREFIX + token &&
+            it.tag == itemTag(slot) && it.notification.group == groupPrefix(slot) + token &&
                 !it.notification.extras.getBoolean(EXTRA_REMINDER, false) &&
                 open.covers(
                     token,
@@ -176,7 +198,7 @@ object TalqNotifications {
         }
         if (gone.isEmpty()) return
         gone.forEach { platform.cancel(it.tag, it.id) }
-        pruneSummaries(context, gone.map { it.id }.toSet())
+        pruneSummaries(context, gone.map { it.id }.toSet(), slot)
     }
 
     /**
@@ -191,19 +213,20 @@ object TalqNotifications {
         } catch (_: RuntimeException) {
             return
         }
+        val slot = here(context)
         val gone = active.filter {
             val group = it.notification.group.orEmpty()
-            it.tag == TAG_ITEM && group.startsWith(GROUP_PREFIX) &&
+            it.tag == itemTag(slot) && group.startsWith(groupPrefix(slot)) &&
                 it.notification.extras.getBoolean(EXTRA_CHAT, false) &&
                 muted(
-                    group.removePrefix(GROUP_PREFIX),
+                    group.removePrefix(groupPrefix(slot)),
                     it.notification.extras.getLong(EXTRA_TOPIC, 0L),
                     !it.notification.extras.getBoolean(EXTRA_TOPIC_UNKNOWN, false),
                 )
         }
         if (gone.isEmpty()) return
         gone.forEach { platform.cancel(it.tag, it.id) }
-        pruneSummaries(context, gone.map { it.id }.toSet())
+        pruneSummaries(context, gone.map { it.id }.toSet(), slot)
     }
 
     fun chatClosed(token: String, bucket: Long?) {
@@ -273,7 +296,8 @@ object TalqNotifications {
      * marked sensitive. Null for anything else, and below Android 11.
      */
     private fun shortcutOf(context: Context, content: NotificationContent): String? =
-        if (content.aboutChat && !content.sensitive) ChatShortcuts.heldId(context, context.appContainer.gate.account(), content.token) else null
+        // Only the chats of the account on the screen have shortcuts.
+        if (content.aboutChat && !content.sensitive && (content.slot == null || content.slot == here(context))) ChatShortcuts.heldId(context, context.appContainer.gate.account(), content.token) else null
 
     /**
      * The channel a notification of [kind] carrying [shortcut] goes through. A notification always names the alert's
@@ -395,9 +419,10 @@ object TalqNotifications {
         val manager = NotificationManagerCompat.from(context)
         if (!manager.areNotificationsEnabled()) return
         // Only what is about a message: a reminder or an invitation is not read there.
-        if (content.aboutChat && openChat?.covers(content.token, content.threadId, content.topicKnown) == true) {
+        val slot = content.slot ?: here(context)
+        if (content.aboutChat && slot == here(context) && openChat?.covers(content.token, content.threadId, content.topicKnown) == true) {
             // Being read right now. Also takes down the first, undetailed version of it.
-            cancel(context, listOf(content.nid))
+            cancel(context, listOf(content.nid), slot)
             return
         }
         // Android 11+: among the phone's conversations, with the picture of its shortcut, where it has one. Also what
@@ -407,22 +432,24 @@ object TalqNotifications {
             // Switched off by the user (the alert, or this chat's own settings made through "Chat sound"). Its first
             // version may be up on the other alert: that one goes too. A chat turned on that way under an alert that is
             // off still shows (its bundle header is then on that alert and does not show: not checked on a phone).
-            cancel(context, listOf(content.nid))
+            cancel(context, listOf(content.nid), slot)
             return
         }
 
         val channel = channelId(context, content.kind)
-        val group = if (content.token.isEmpty()) GROUP_OTHER else GROUP_PREFIX + content.token
-        val open = openIntent(context, content.token, content.threadId, content.messageId)
+        val group = if (content.token.isEmpty()) (if (slot.isEmpty()) GROUP_OTHER else "$GROUP_OTHER@$slot") else groupPrefix(slot) + content.token
+        val open = openIntent(context, content.token, content.threadId, content.messageId, slot)
         val tap = PendingIntent.getActivity(
             context, requestCode(content.nid), open,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
+        // For an account that is not on the screen the name says whose it is: many phones leave the line above it out.
+        val whose = if (slot == here(context)) "" else accountLine(context, slot)?.let { " → $it" }.orEmpty()
         val conversation = when {
             content.topicTitle.isNotEmpty() -> "${content.title} · ${content.topicTitle}"
             else -> content.title
-        }
+        } + whose
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_stat_talq)
             .setColor(accentColor(context))
@@ -434,11 +461,12 @@ object TalqNotifications {
             .setOnlyAlertOnce(alert != Alert.Now)
             .setSilent(alert == Alert.Later)
             .setContentIntent(tap)
+            .setSubText(accountLine(context, slot).takeIf { whose.isEmpty() })
             .setGroup(group)
             .setCategory(if (content.kind == NotificationKind.Call) NotificationCompat.CATEGORY_CALL else NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
-            .setNumber(badgeNumber(context, group, content.nid.toInt(), roomUnread))
+            .setNumber(badgeNumber(context, slot, group, content.nid.toInt(), roomUnread))
             .addExtras(
                 Bundle().apply {
                     putLong(EXTRA_TOPIC, content.threadId)
@@ -456,7 +484,7 @@ object TalqNotifications {
             val me = Person.Builder().setName("You").build()
             // The shortcut of a one-to-one chat names that person by its own id.
             val key = shortcut?.takeIf { !content.isGroup } ?: content.sender
-            val sender = Person.Builder().setName(content.sender).setKey(key).build()
+            val sender = Person.Builder().setName(if (content.isGroup) content.sender else content.sender + whose).setKey(key).build()
             val style = NotificationCompat.MessagingStyle(me)
                 .setGroupConversation(content.isGroup)
                 .addMessage(content.text, content.whenMillis, sender)
@@ -465,18 +493,19 @@ object TalqNotifications {
         } else {
             builder.setStyle(NotificationCompat.BigTextStyle().bigText(content.text))
         }
-        manager.notify(TAG_ITEM, content.nid.toInt(), builder.build())
+        manager.notify(itemTag(slot), content.nid.toInt(), builder.build())
 
         // The bundle header for this conversation. It never makes a sound of its own.
         val summaryTap = PendingIntent.getActivity(
-            context, group.hashCode(), openIntent(context, content.token, 0L, 0L),
+            context, group.hashCode(), openIntent(context, content.token, 0L, 0L, slot),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val under = items(context).filter { it.notification.group == group && it.id != content.nid.toInt() }
+        val under = items(context, slot).filter { it.notification.group == group && it.id != content.nid.toInt() }
         val summary = NotificationCompat.Builder(context, headerChannel(context, under, channel))
             .setSmallIcon(R.drawable.ic_stat_talq)
             .setColor(accentColor(context))
             .setContentTitle(content.title)
+            .setSubText(accountLine(context, slot))
             .setStyle(NotificationCompat.InboxStyle().setSummaryText(content.title))
             .setGroup(group)
             .setGroupSummary(true)
@@ -484,7 +513,7 @@ object TalqNotifications {
             .setAutoCancel(true)
             .setContentIntent(summaryTap)
             .build()
-        manager.notify(TAG_SUMMARY, group.hashCode(), summary)
+        manager.notify(summaryTag(slot), group.hashCode(), summary)
     }
 
     /**
@@ -509,11 +538,11 @@ object TalqNotifications {
      * notifications: what brings the conversation's notifications together to [roomUnread],
      * its unread messages. At least 1; 1 when the unread number is not known.
      */
-    private fun badgeNumber(context: Context, group: String, id: Int, roomUnread: Int): Int {
+    private fun badgeNumber(context: Context, slot: String, group: String, id: Int, roomUnread: Int): Int {
         if (roomUnread <= 1) return 1
         val others = try {
             context.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty()
-                .filter { it.tag == TAG_ITEM && it.id != id && it.notification.group == group }
+                .filter { it.tag == itemTag(slot) && it.id != id && it.notification.group == group }
                 .sumOf { maxOf(1, it.notification.number) }
         } catch (_: RuntimeException) {
             0
@@ -547,8 +576,8 @@ object TalqNotifications {
     }
 
     /** A button's work runs: [line] beside the app's name, and no buttons (a second tap has nothing to hit). */
-    fun working(context: Context, nid: Long, line: String) {
-        repost(context, nid) {
+    fun working(context: Context, target: MessageTarget, line: String) {
+        repost(context, target.nid, target.slot) {
             clearActions()
             setSubText(line)
         }
@@ -556,7 +585,7 @@ object TalqNotifications {
 
     /** The work is over and the message still there: its buttons are back, [line] says why (null = nothing to say). */
     fun ready(context: Context, target: MessageTarget, line: String?) {
-        repost(context, target.nid) {
+        repost(context, target.nid, target.slot) {
             clearActions()
             addButtons(context, target)
             setSubText(line)
@@ -568,7 +597,7 @@ object TalqNotifications {
      * it could not be kept anywhere (then the buttons stay, and the text can at least still be read here).
      */
     fun replying(context: Context, target: MessageTarget, ref: String?, text: String, line: String) {
-        repost(context, target.nid) { old ->
+        repost(context, target.nid, target.slot) { old ->
             clearActions()
             if (ref == null) addButtons(context, target) else addExtras(Bundle().apply { putString(EXTRA_REPLY, ref) })
             setSubText(line)
@@ -580,7 +609,7 @@ object TalqNotifications {
 
     /** How the reply [ref] stands, while its item is up. */
     fun replyLine(context: Context, nid: Long, ref: String, line: String) {
-        if (replyOn(shown(context, nid)) == ref) repost(context, nid) { setSubText(line) }
+        if (replyOn(shown(context, nid)) == ref) repost(context, nid, here(context)) { setSubText(line) }
     }
 
     /** The reply [ref] is not on its way any more: its item goes. */
@@ -602,30 +631,30 @@ object TalqNotifications {
      * Take down the messages of [token] that are read now: those up to message [upTo], of topic [topicId]
      * (null = of any), and item [nid] itself. A reply on its way, or not sent, stays.
      */
-    fun cancelRead(context: Context, token: String, topicId: Long?, upTo: Long, nid: Long = 0L) {
-        val read = items(context).filter {
+    fun cancelRead(context: Context, token: String, topicId: Long?, upTo: Long, nid: Long = 0L, slot: String = here(context)) {
+        val read = items(context, slot).filter {
             val extras = it.notification.extras
             it.id == nid.toInt() || (
-                it.notification.group == GROUP_PREFIX + token && extras.getBoolean(EXTRA_CHAT, false) &&
+                it.notification.group == groupPrefix(slot) + token && extras.getBoolean(EXTRA_CHAT, false) &&
                     replyOn(it.notification) == null && extras.getLong(EXTRA_MESSAGE, 0L) in 1..upTo &&
                     (topicId == null || (!extras.getBoolean(EXTRA_TOPIC_UNKNOWN, false) && extras.getLong(EXTRA_TOPIC, 0L) == topicId))
                 )
         }
         val manager = NotificationManagerCompat.from(context)
         read.forEach { manager.cancel(it.tag, it.id) }
-        pruneSummaries(context, read.map { it.id }.toSet())
+        pruneSummaries(context, read.map { it.id }.toSet(), slot)
     }
 
-    private fun items(context: Context): List<StatusBarNotification> = try {
-        context.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty().filter { it.tag == TAG_ITEM }
+    private fun items(context: Context, slot: String): List<StatusBarNotification> = try {
+        context.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty().filter { it.tag == itemTag(slot) }
     } catch (_: RuntimeException) {
         emptyList()
     }
 
     /** Whether the notification [nid] is up: not read elsewhere, swiped off or taken down meanwhile. */
-    fun isUp(context: Context, nid: Long): Boolean = shown(context, nid) != null
+    fun isUp(context: Context, nid: Long, slot: String = here(context)): Boolean = shown(context, nid, slot) != null
 
-    private fun shown(context: Context, nid: Long): Notification? = items(context).firstOrNull { it.id == nid.toInt() }?.notification
+    private fun shown(context: Context, nid: Long, slot: String = here(context)): Notification? = items(context, slot).firstOrNull { it.id == nid.toInt() }?.notification
 
     private fun replyOn(shown: Notification?): String? = shown?.extras?.getString(EXTRA_REPLY)
 
@@ -634,24 +663,33 @@ object TalqNotifications {
      * elsewhere or swiped off, it must not come back.
      */
     @SuppressLint("MissingPermission")
-    private fun repost(context: Context, nid: Long, change: NotificationCompat.Builder.(Notification) -> Unit) {
-        val old = shown(context, nid) ?: return
+    private fun repost(context: Context, nid: Long, slot: String, change: NotificationCompat.Builder.(Notification) -> Unit) {
+        val old = shown(context, nid, slot) ?: return
         val builder = NotificationCompat.Builder(context, old).setOnlyAlertOnce(true).setSilent(true)
         old.extras.getCharSequenceArray(NotificationCompat.EXTRA_REMOTE_INPUT_HISTORY)?.let { builder.setRemoteInputHistory(it) }
         builder.change(old)
-        NotificationManagerCompat.from(context).notify(TAG_ITEM, nid.toInt(), builder.build())
+        NotificationManagerCompat.from(context).notify(itemTag(slot), nid.toInt(), builder.build())
     }
 
     /** A delete push: the server notification is gone (read elsewhere, or dismissed). */
-    fun cancel(context: Context, nids: List<Long>) {
+    fun cancel(context: Context, nids: List<Long>, slot: String = here(context)) {
         val manager = NotificationManagerCompat.from(context)
         val gone = nids.map { it.toInt() }.toSet()
-        gone.forEach { manager.cancel(TAG_ITEM, it) }
-        pruneSummaries(context, gone)
+        gone.forEach { manager.cancel(itemTag(slot), it) }
+        pruneSummaries(context, gone, slot)
     }
 
-    fun cancelAll(context: Context) {
-        NotificationManagerCompat.from(context).cancelAll()
+    /** Everything of the account in [slot]; with one account on the phone everything of the app, as ever. */
+    fun cancelAll(context: Context, slot: String) {
+        val manager = NotificationManagerCompat.from(context)
+        if (context.appContainer.accounts.others(slot).isEmpty()) return manager.cancelAll()
+        val active = try {
+            context.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty()
+        } catch (_: RuntimeException) {
+            return
+        }
+        active.filter { it.tag != null && (if (slot.isEmpty()) '@' !in it.tag else it.tag.endsWith("@$slot")) }
+            .forEach { manager.cancel(it.tag, it.id) }
     }
 
     /**
@@ -659,7 +697,7 @@ object TalqNotifications {
      * has just gone moves to the channel of what is left.
      */
     @SuppressLint("MissingPermission")
-    private fun pruneSummaries(context: Context, justCancelled: Set<Int>) {
+    private fun pruneSummaries(context: Context, justCancelled: Set<Int>, slot: String) {
         val platform = context.getSystemService(NotificationManager::class.java) ?: return
         val active = try {
             platform.activeNotifications
@@ -667,9 +705,9 @@ object TalqNotifications {
             return
         }
         // Cancelling is asynchronous: what was just cancelled may still be listed.
-        val live = active.filter { it.tag == TAG_ITEM && it.id !in justCancelled }.groupBy { it.notification.group.orEmpty() }
+        val live = active.filter { it.tag == itemTag(slot) && it.id !in justCancelled }.groupBy { it.notification.group.orEmpty() }
         for (header in active) {
-            if (header.tag != TAG_SUMMARY) continue
+            if (header.tag != summaryTag(slot)) continue
             val under = live[header.notification.group.orEmpty()]
             if (under == null) {
                 platform.cancel(header.tag, header.id)
@@ -684,12 +722,12 @@ object TalqNotifications {
         }
     }
 
-    private fun openIntent(context: Context, token: String, threadId: Long, messageId: Long): Intent =
+    private fun openIntent(context: Context, token: String, threadId: Long, messageId: Long, slot: String): Intent =
         if (token.isEmpty()) {
             Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         } else {
-            DeepLink(token, threadId.takeIf { it > 0 }, messageId.takeIf { it > 0 }).toIntent(context)
+            DeepLink(token, threadId.takeIf { it > 0 }, messageId.takeIf { it > 0 }, slot).toIntent(context)
         }
 
     private fun requestCode(nid: Long): Int = nid.toInt()

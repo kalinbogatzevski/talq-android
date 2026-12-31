@@ -29,47 +29,56 @@ private val Context.accountDataStore: DataStore<Preferences> by preferencesDataS
 )
 
 /**
- * The signed-in account on disk. Server URL and login name are plain preferences; the app
+ * The signed-in accounts on disk. Server URL and login name are plain preferences; the app
  * password is AES-256-GCM encrypted with a key that never leaves the Android Keystore.
+ * Each account has a slot ([Accounts]); the first one's names are those of the versions that knew only one.
  * Also remembers the last server URL typed at login, which survives a logout.
  */
 class KeystoreCredentialStore(context: Context) : CredentialStore {
     private val store = context.applicationContext.accountDataStore
 
-    override suspend fun load(): Credentials? {
+    override suspend fun load(): Credentials? = load("")
+
+    override suspend fun save(credentials: Credentials) = save("", credentials)
+
+    override suspend fun clear() = clear("")
+
+    suspend fun load(slot: String): Credentials? {
         val prefs = store.data.first()
-        val server = prefs[SERVER] ?: return null
-        val login = prefs[LOGIN] ?: return null
-        val sealed = prefs[PASSWORD] ?: return null
+        val server = prefs[SERVER.of(slot)] ?: return null
+        val login = prefs[LOGIN.of(slot)] ?: return null
+        val sealed = prefs[PASSWORD.of(slot)] ?: return null
         val password = try {
             withContext(Dispatchers.Default) { decrypt(sealed) }
         } catch (e: UnreadableSecretException) {
             // The Keystore key is gone or is another one (restored backup, wiped keystore):
             // the blob is useless for good. Any other failure (a busy Keystore, say) is thrown
             // on and leaves the stored account alone.
-            clear()
+            clear(slot)
             return null
         }
         return Credentials(server, login, password)
     }
 
-    override suspend fun save(credentials: Credentials) {
+    suspend fun save(slot: String, credentials: Credentials) {
         val sealed = withContext(Dispatchers.Default) { encrypt(credentials.appPassword) }
         store.edit {
-            it[SERVER] = credentials.server
-            it[LOGIN] = credentials.loginName
-            it[PASSWORD] = sealed
+            it[SERVER.of(slot)] = credentials.server
+            it[LOGIN.of(slot)] = credentials.loginName
+            it[PASSWORD.of(slot)] = sealed
             it[LAST_SERVER] = credentials.server
         }
     }
 
-    override suspend fun clear() {
+    suspend fun clear(slot: String) {
         store.edit {
-            it.remove(SERVER)
-            it.remove(LOGIN)
-            it.remove(PASSWORD)
+            it.remove(SERVER.of(slot))
+            it.remove(LOGIN.of(slot))
+            it.remove(PASSWORD.of(slot))
         }
     }
+
+    private fun Preferences.Key<String>.of(slot: String) = if (slot.isEmpty()) this else stringPreferencesKey("$name@$slot")
 
     /** The server URL to prefill on the login screen, or empty. */
     suspend fun lastServerUrl(): String = store.data.first()[LAST_SERVER] ?: ""

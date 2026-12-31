@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -48,7 +49,8 @@ fun ZoomedModalBottomSheet(
     sheetState: SheetState = rememberModalBottomSheetState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismissRequest, sheetState = sheetState) {
+    // Said here: the sheet's ground is also that of an error box on the dark themes, and Material then takes the red words of that.
+    ModalBottomSheet(onDismissRequest = onDismissRequest, sheetState = sheetState, contentColor = MaterialTheme.colorScheme.onSurface) {
         val sheet = this
         InterfaceZoom { sheet.content() }
     }

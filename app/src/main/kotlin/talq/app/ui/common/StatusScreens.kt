@@ -20,10 +20,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import talq.app.appContainer
+import talq.app.ui.status.AccountRows
 import talq.core.TalkError
 
 /** What the phone itself knows is there sooner: nothing turns for so short a moment. */
@@ -74,6 +78,11 @@ fun UnreachableScreen(error: TalkError, loggingOut: Boolean, onRetry: () -> Unit
             Button(onClick = onRetry, enabled = !loggingOut) { Text("Try again") }
             Spacer(Modifier.height(4.dp))
             TextButton(onClick = onLogout, enabled = !loggingOut) { Text(if (loggingOut) "Logging out…" else "Log out") }
+            // With several accounts one server that does not answer must not hold back the others.
+            if (LocalContext.current.appContainer.accounts.all.collectAsStateWithLifecycle().value.size > 1) {
+                Spacer(Modifier.height(16.dp))
+                AccountRows()
+            }
         }
     }
 }

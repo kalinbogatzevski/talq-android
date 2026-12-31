@@ -28,6 +28,13 @@ class PlayedVoiceStore(context: Context, private val clearVoiceCache: () -> Unit
         _version.value++
     }
 
+    /** Signing out of one of several accounts. */
+    fun forget(account: String) {
+        prefs.edit().remove("cutoff:$account").remove("heard:$account").apply()
+        _version.value++
+        clearVoiceCache()
+    }
+
     fun clear() {
         prefs.edit().clear().apply()
         _version.value++

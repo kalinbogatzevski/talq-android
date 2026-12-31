@@ -1,5 +1,6 @@
 package talq.app.call
 
+import android.widget.Toast
 import androidx.lifecycle.Lifecycle
 import talq.app.R
 import kotlin.math.roundToInt
@@ -166,19 +167,30 @@ class CallActivity : ComponentActivity() {
     private fun accept(r: Request) {
         val keyguard = getSystemService(KeyguardManager::class.java)
         if (r !is Request.Outgoing || keyguard == null || !keyguard.isKeyguardLocked) {
-            request.value = r
+            take(r)
             return
         }
         request.value = Request.Unlocking
         keyguard.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
-            override fun onDismissSucceeded() {
-                request.value = r
-            }
+            override fun onDismissSucceeded() = take(r)
+
 
             override fun onDismissCancelled() = finish()
 
             override fun onDismissError() = finish()
         })
+    }
+
+    /** A call in an account that is not on the screen (from its notification): that one comes there first. */
+    private fun take(r: Request) {
+        val slot = intent?.getStringExtra(EXTRA_SLOT)
+        if (slot != null && (r is Request.Outgoing || r is Request.Answer)) {
+            appContainer.changeTo(slot, force = r is Request.Answer)?.let { why ->
+                Toast.makeText(this, why, Toast.LENGTH_SHORT).show()
+                return finish()
+            }
+        }
+        request.value = r
     }
 
     private fun showOverLockScreen() {
@@ -213,6 +225,9 @@ class CallActivity : ComponentActivity() {
         /** A call screen is in front (Android lets the call's service start then). */
         var inFront = false
             private set
+
+        /** The account a call from a notification belongs to (its slot, see `talq.app.data.Accounts`). */
+        const val EXTRA_SLOT = "talq.call.slot"
 
         private const val ACTION_OUTGOING = "talq.app.call.OUTGOING"
         private const val ACTION_ANSWER = "talq.app.call.ANSWER"

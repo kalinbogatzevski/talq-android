@@ -68,6 +68,13 @@ class RoomTabStore(context: Context, private val scope: CoroutineScope) {
         write { it.remove(longPreferencesKey(name)) }
     }
 
+    /** Sign-out of one of several accounts: its remembered tabs go. */
+    fun forget(account: String) {
+        val mine = "$account|"
+        cache.update { tabs -> tabs.orEmpty().filterKeys { !it.startsWith(mine) } }
+        write { prefs -> prefs.asMap().keys.filter { it.name.startsWith(mine) }.forEach { prefs.remove(it) } }
+    }
+
     /** Sign-out: every remembered tab goes (the keys name the account and the conversations). */
     fun clearAll() {
         cache.value = emptyMap()

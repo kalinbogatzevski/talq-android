@@ -8,6 +8,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.media.RingtoneManager
+import android.net.Uri
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -73,20 +74,20 @@ object CallNotifications {
         val person = person(ring.callerName, avatar)
         val answer = PendingIntent.getActivity(
             context, requestCode(ring.nid, 1),
-            CallActivity.answerIntent(context, ring.token, ring.nid),
+            CallActivity.answerIntent(context, ring.token, ring.nid).inAccount(ring.slot),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val ringScreen = PendingIntent.getActivity(
             context, requestCode(ring.nid, 2),
-            CallActivity.ringIntent(context, ring.token, ring.nid),
+            CallActivity.ringIntent(context, ring.token, ring.nid).inAccount(ring.slot),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val decline = CallActionReceiver.decline(context, ring.nid, ring.token)
+        val decline = CallActionReceiver.decline(context, ring.nid, ring.token, ring.slot)
         val n = NotificationCompat.Builder(context, context.appContainer.sounds.ringChannel)
             .setSmallIcon(R.drawable.ic_stat_talq)
             .setColor(TalqNotifications.accentColor(context))
             .setContentTitle(ring.callerName)
-            .setContentText(if (ring.oneToOne == false) "Group call" else "Incoming call")
+            .setContentText((if (ring.oneToOne == false) "Group call" else "Incoming call") + if (ring.accountName.isEmpty()) "" else " · ${ring.accountName}")
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -151,16 +152,16 @@ object CallNotifications {
 
     /** "You missed a call" (or, [busy], "called while you were in another call"). [callBack]: offer Call back. */
     @SuppressLint("MissingPermission")
-    fun showMissed(context: Context, nid: Long, token: String, callerName: String, busy: Boolean, callBack: Boolean = true) {
+    fun showMissed(context: Context, nid: Long, token: String, callerName: String, busy: Boolean, callBack: Boolean = true, slot: String = context.appContainer.slot.value) {
         val manager = NotificationManagerCompat.from(context)
         if (!manager.areNotificationsEnabled()) return
         ensureChannels(context)
         val open = PendingIntent.getActivity(
-            context, requestCode(nid, 3), DeepLink(token, null, null).toIntent(context),
+            context, requestCode(nid, 3), DeepLink(token, null, null, slot).toIntent(context),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val callBackIntent = PendingIntent.getActivity(
-            context, requestCode(nid, 4), CallActivity.outgoingIntent(context, token, video = false),
+            context, requestCode(nid, 4), CallActivity.outgoingIntent(context, token, video = false).inAccount(slot),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val b = NotificationCompat.Builder(context, TalqNotifications.channelId(context, NotificationKind.Call))
@@ -169,17 +170,26 @@ object CallNotifications {
             .setContentTitle(callerName)
             .setContentText(if (busy) "Called you while you were in another call" else "Missed call")
             .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+            .setSubText(TalqNotifications.accountLine(context, slot))
             .setAutoCancel(true)
             .setContentIntent(open)
         // Placing a call needs the phone unlocked (the call screen shows over the lock screen).
         if (callBack) b.addAction(NotificationCompat.Action.Builder(0, "Call back", callBackIntent).setAuthenticationRequired(true).build())
         val n = b.build()
-        manager.notify(TAG, nid.toInt(), n)
+        manager.notify(tagOf(slot), nid.toInt(), n)
     }
 
     /** Takes down a missed, busy or group call notification. */
-    fun cancel(context: Context, nid: Long) {
-        NotificationManagerCompat.from(context).cancel(TAG, nid.toInt())
+    fun cancel(context: Context, nid: Long, slot: String = context.appContainer.slot.value) {
+        NotificationManagerCompat.from(context).cancel(tagOf(slot), nid.toInt())
+    }
+
+    /** Two servers number their notifications alike: each account's have a tag of their own. */
+    private fun tagOf(slot: String) = if (slot.isEmpty()) TAG else "$TAG@$slot"
+
+    /** The address tells the intents of two accounts apart for Android (extras do not): one's button must not act in the other. */
+    internal fun Intent.inAccount(slot: String): Intent = putExtra(CallActivity.EXTRA_SLOT, slot).apply {
+        if (slot.isNotEmpty()) data = Uri.Builder().scheme("talq").authority("call").appendPath(slot).build()
     }
 
     fun cancelRing(context: Context) {
@@ -191,16 +201,16 @@ object CallNotifications {
      * places the user in it, a tap opens the chat. The ringer takes it down when the call is over.
      */
     @SuppressLint("MissingPermission")
-    fun showGroupJoin(context: Context, nid: Long, token: String, roomName: String, keepMs: Long) {
+    fun showGroupJoin(context: Context, nid: Long, token: String, roomName: String, keepMs: Long, slot: String) {
         val manager = NotificationManagerCompat.from(context)
         if (!manager.areNotificationsEnabled()) return
         ensureChannels(context)
         val open = PendingIntent.getActivity(
-            context, requestCode(nid, 3), DeepLink(token, null, null).toIntent(context),
+            context, requestCode(nid, 3), DeepLink(token, null, null, slot).toIntent(context),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val join = PendingIntent.getActivity(
-            context, requestCode(nid, 5), CallActivity.joinIntent(context, token, video = false),
+            context, requestCode(nid, 5), CallActivity.joinIntent(context, token, video = false).inAccount(slot),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = NotificationCompat.Builder(context, TalqNotifications.channelId(context, NotificationKind.Call))
@@ -208,6 +218,7 @@ object CallNotifications {
             .setColor(TalqNotifications.accentColor(context))
             .setContentTitle(roomName.ifBlank { "A conversation" })
             .setContentText("Group call in progress")
+            .setSubText(TalqNotifications.accountLine(context, slot))
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setSilent(true)
             // Also when the app's own watch is gone with its process.
@@ -217,7 +228,7 @@ object CallNotifications {
             // Joining needs the phone unlocked (the call screen shows over the lock screen).
             .addAction(NotificationCompat.Action.Builder(0, "Join", join).setAuthenticationRequired(true).build())
             .build()
-        manager.notify(TAG, nid.toInt(), n)
+        manager.notify(tagOf(slot), nid.toInt(), n)
     }
 
     private fun person(name: String, avatar: Bitmap?): Person =

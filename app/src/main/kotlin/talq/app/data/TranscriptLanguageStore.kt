@@ -47,6 +47,13 @@ class TranscriptLanguageStore(context: Context) {
         _version.value++
     }
 
+    /** Signing out of one of several accounts. */
+    fun forget(account: String) {
+        picking.value = null
+        prefs.edit().remove(recentKey(account)).apply()
+        _version.value++
+    }
+
     /** Signing out: nothing of the account's choices stays. */
     fun clear() {
         picking.value = null

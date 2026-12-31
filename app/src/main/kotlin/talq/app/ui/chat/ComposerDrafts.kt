@@ -238,6 +238,11 @@ class ComposerDrafts {
     /** [text] on one line with its mentions as names, for a list row. */
     fun preview(text: String): String = oneLine(readable(text))
 
+    /** Signed out of one of several accounts: what was typed in it goes. */
+    fun forget(account: String) {
+        entries.keys.filter { it.account == account }.forEach { entries.remove(it) }
+    }
+
     /** Signed out: everything goes, as on desktop. */
     fun clear() {
         entries.clear()

@@ -22,6 +22,7 @@ import talq.app.AppContainer
 import talq.app.appDisplayName
 import talq.app.BuildConfig
 import talq.app.SessionState
+import talq.app.data.Account
 import talq.app.ui.common.userMessage
 import talq.app.ui.message.plainPreview
 import talq.core.TalkError
@@ -161,6 +162,21 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
             watchdog?.cancel()
             _status.value = PushStatus.Registering
             setUp()
+            // The other accounts of the phone go the new way too.
+            for (other in container.accounts.others(container.slot.value)) registerOther(other.slot)
+        }
+    }
+
+    /** Gives an account that is not on the screen an address of its own at the push app in use ([onNewEndpoint] tells its server). */
+    private suspend fun registerOther(slot: String) {
+        try {
+            val vapid = (container.others.session(slot)?.client?.webPushVapidKey() as? WebPushResult.Ok)?.value ?: return
+            UnifiedPush.register(appContext, instanceOf(slot), null, vapid)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // It is registered when it is on the screen the next time.
+            Log.w(TAG, "push of another account: ${e::class.simpleName}")
         }
     }
 
@@ -237,6 +253,10 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         forgetOnPhone()
     }
 
+    override fun onNextAccount() {
+        loggingOut = false
+    }
+
     override fun onSessionLost() {
         loggingOut = true
         watchdog?.cancel()
@@ -247,25 +267,30 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         _googleOffer.value = null
         // Every key of the account (server and login name are in them), of earlier accounts too, and the
         // route: whoever signs in next starts afresh. Also with no session (a 401 at start, the saved list).
+        // With other accounts on the phone the route stays theirs: only what is this one's own goes.
+        val slot = container.slot.value
+        val alone = container.accounts.others(slot).isEmpty()
+        val key = container.accounts.of(slot)?.key.orEmpty()
         lastRoute = null
         val routeKeys = prefs.edit()
-        prefs.all.keys.filter { key ->
-            key == KEY_ROUTE || key == KEY_ROUTE_LABEL || key == KEY_ROUTE_OWNER ||
-                ACCOUNT_PREFIXES.any { key.startsWith(it) }
+        prefs.all.keys.filter { k ->
+            if (alone) k == KEY_ROUTE || k == KEY_ROUTE_LABEL || k == KEY_ROUTE_OWNER || ACCOUNT_PREFIXES.any { k.startsWith(it) }
+            else key.isNotEmpty() && ACCOUNT_PREFIXES.any { k == it + key }
         }.forEach { routeKeys.remove(it) }
+        if (!alone && key.isNotEmpty() && prefs.getString(KEY_ROUTE_OWNER, null) == key) routeKeys.remove(KEY_ROUTE_OWNER)
         routeKeys.apply()
         try {
-            UnifiedPush.unregister(appContext, INSTANCE)
+            UnifiedPush.unregister(appContext, instanceOf(slot))
         } catch (e: Exception) {
             Log.w(TAG, "distributor unregister failed", e)
         }
-        if (BuildConfig.GOOGLE_PUSH) {
+        if (BuildConfig.GOOGLE_PUSH && alone) {
             val embedded = appContext.getSharedPreferences(EMBEDDED_FCM_PREFS, Context.MODE_PRIVATE)
             val editor = embedded.edit()
             embedded.all.keys.filter { it.startsWith(EMBEDDED_FCM_VAPID_PREFIX) }.forEach { editor.remove(it) }
             editor.apply()
         }
-        TalqNotifications.cancelAll(appContext)
+        TalqNotifications.cancelAll(appContext, slot)
         _status.value = PushStatus.Unknown
     }
 
@@ -273,6 +298,8 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
 
     private suspend fun setUp() {
         val session = container.session ?: return
+        // Its own registration: another account may come on the screen while its server is asked.
+        val slot = container.slot.value
         val chosen = withContext(Dispatchers.IO) { chooseDistributor() }
         updateRoutes()
         if (!chosen) {
@@ -299,11 +326,12 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         } catch (e: TalkError) {
             return fail(PushStatus.Error(e.userMessage(), network = e is TalkError.Network))
         }
+        if (slot != container.slot.value) return
         try {
             // Passing the server's VAPID key makes the connector create the Web Push key pair
             // and decrypt incoming messages itself. The answer comes back as onNewEndpoint
             // or onRegistrationFailed.
-            UnifiedPush.register(appContext, INSTANCE, null, vapid)
+            UnifiedPush.register(appContext, instanceOf(slot), null, vapid)
         } catch (e: Exception) {
             Log.w(TAG, "UnifiedPush.register failed", e)
             return fail(PushStatus.Error("${pushApp()} refused the registration."))
@@ -366,9 +394,16 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
     // ------------------------------------------------------------------ connector callbacks
 
     /** Step 2. Also called when the distributor rotates the endpoint. */
-    fun onNewEndpoint(endpoint: PushEndpoint) {
+    fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
+        val slot = slotOf(instance)
+        if (slot != container.slot.value) {
+            container.scope.launch { otherEndpoint(slot, endpoint) }
+            return
+        }
         container.scope.launch {
             val session = awaitSession() ?: return@launch
+            // The address belongs to one account: never told to the server of the one that came on the screen meanwhile.
+            if (slot != container.slot.value) return@launch otherEndpoint(slot, endpoint)
             val keys = endpoint.pubKeySet
             if (keys == null) {
                 fail(PushStatus.Error("${pushApp()} is too old: it does not support encrypted push."))
@@ -407,8 +442,18 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         }
     }
 
-    fun onRegistrationFailed(reason: FailedReason) {
-        if (loggingOut) return
+    /** The same for an account that is not on the screen. Its server's test push comes to [onMessage]. */
+    private suspend fun otherEndpoint(slot: String, endpoint: PushEndpoint) {
+        val keys = endpoint.pubKeySet ?: return
+        try {
+            container.others.session(slot)?.client?.webPushRegister(endpoint.url, keys.pubKey, keys.auth, APP_TYPES)
+        } catch (e: TalkError) {
+            Log.w(TAG, "push of another account was not registered: ${e::class.simpleName}")
+        }
+    }
+
+    fun onRegistrationFailed(reason: FailedReason, instance: String) {
+        if (loggingOut || slotOf(instance) != container.slot.value) return
         fail(
             PushStatus.Error(
                 network = reason == FailedReason.NETWORK,
@@ -424,8 +469,9 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
     }
 
     /** The distributor dropped us (uninstalled, account removed there, ...). */
-    fun onUnregistered() {
-        if (loggingOut) return
+    fun onUnregistered(instance: String) {
+        // Another account's: it registers again when it is on the screen.
+        if (loggingOut || slotOf(instance) != container.slot.value) return
         // The connector has already forgotten the route (it unregisters before calling us), so
         // what was lost is the route last in use.
         val lost = lastRoute ?: prefs.getString(KEY_ROUTE, null)
@@ -454,7 +500,12 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
     }
 
     /** A decrypted push from the server. */
-    fun onMessage(content: ByteArray) {
+    fun onMessage(content: ByteArray, instance: String) {
+        val slot = slotOf(instance)
+        if (slot != container.slot.value) {
+            onOtherMessage(slot, content)
+            return
+        }
         // Not after a sign-out: a push still on its way must not stamp the time again.
         if (!loggingOut) talq.app.diag.DiagStore.pushReceived(appContext)
         val payload = PushPayload.parse(content)
@@ -466,7 +517,7 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         // failed for that reason gets another go now that something is happening.
         container.restoreIfUnreachable()
         when (payload) {
-            is PushPayload.Activation -> container.scope.launch { activate(payload.token) }
+            is PushPayload.Activation -> container.scope.launch { activate(payload.token, slot) }
             // The user's own debug-log room is shown nowhere: nothing about it rings or shows (its level is "never" and its
             // calls are off on the server already; a level changed elsewhere would still come).
             // A call rings like a phone call (CallRinger), in a group conversation too; a call
@@ -478,26 +529,115 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
                 container.scope.launch {
                     if (!container.ringer.ring(payload.nid, payload.objectId.substringBefore('/'), payload.subject)) {
                         showAtOnce(payload)
-                        showNotification(payload)
+                        showNotification(payload, slot)
                     }
                 }
             } else {
                 showAtOnce(payload)
-                container.scope.launch { showNotification(payload) }
+                container.scope.launch { showNotification(payload, slot) }
             }
             // Deletes mean something was read elsewhere: the number on the icon follows. A
             // ringing call whose notification goes was answered or dismissed elsewhere.
             is PushPayload.Delete -> {
                 TalqNotifications.cancel(appContext, payload.nids)
-                container.scope.launch { container.ringer.stop(payload.nids) }
+                container.scope.launch { container.ringer.stop(payload.nids, slot) }
                 recountAfterRead()
             }
             PushPayload.DeleteAll -> {
-                TalqNotifications.cancelAll(appContext)
-                container.scope.launch { container.ringer.stopAll() }
+                TalqNotifications.cancelAll(appContext, slot)
+                container.scope.launch { container.ringer.stopAll(slot) }
                 recountAfterRead()
             }
         }
+    }
+
+    // ------------------------------------------------------------------ the accounts that are not on the screen
+
+    /** The same as [onMessage] for the account in [slot], which is signed in but not on the screen. */
+    private fun onOtherMessage(slot: String, content: ByteArray) {
+        // Signed out here: its server has not heard of that yet.
+        val account = container.accounts.of(slot) ?: return
+        val payload = PushPayload.parse(content) ?: return
+        when (payload) {
+            is PushPayload.Activation -> container.scope.launch { activateOther(payload.token, slot) }
+            is PushPayload.Notify -> {
+                val token = payload.objectId.substringBefore('/')
+                if (payload.isTalk && container.debugLog.hidesToken(account.key, token)) return
+                container.scope.launch {
+                    if (payload.isTalk && payload.objectType == "call" && container.ringer.ring(payload.nid, token, payload.subject, slot)) return@launch
+                    showOther(account, payload)
+                }
+            }
+            is PushPayload.Delete -> {
+                TalqNotifications.cancel(appContext, payload.nids, slot)
+                container.scope.launch { container.ringer.stop(payload.nids, slot) }
+            }
+            PushPayload.DeleteAll -> {
+                TalqNotifications.cancelAll(appContext, slot)
+                container.scope.launch { container.ringer.stopAll(slot) }
+            }
+        }
+    }
+
+    private suspend fun activateOther(token: String, slot: String) {
+        try {
+            container.others.session(slot)?.client?.webPushActivate(token)
+        } catch (e: TalkError) {
+            Log.w(TAG, "push of another account was not activated: ${e::class.simpleName}")
+        }
+    }
+
+    /**
+     * [showNotification] for an account that is not on the screen: at once what the push says, then what its server says. The
+     * rules are the same (never means never, the user's own actions show nothing); only the number on the icon is not worked out.
+     */
+    private suspend fun showOther(account: Account, push: PushPayload.Notify) {
+        fun signedOut() = container.accounts.of(account.slot) == null
+        fun drop() = TalqNotifications.cancel(appContext, listOf(push.nid), account.slot)
+        val gate = container.gate
+        val early = describe(push, null, null, account).let { it.copy(topicKnown = it.threadId > 0 || !it.aboutChat) }
+        if (!early.aboutChat || gate.quick(early.token, early.threadId, null, account.key) == NotificationGate.Quick.Show) {
+            TalqNotifications.show(appContext, early)
+        }
+        val session = container.others.session(account.slot)
+        if (session == null) {
+            // It may have come on the screen this moment: then it is told as that one's.
+            if (account.slot == container.slot.value) showNotification(push, account.slot)
+            return
+        }
+        val reload = container.scope.launch { withTimeoutOrNull(ROOMS_TIMEOUT_MS) { session.rooms.refresh() } }
+        val detail = try {
+            withTimeoutOrNull(FETCH_TIMEOUT_MS) { session.client.notification(push.nid) }
+        } catch (_: TalkError.NotFound) {
+            return drop()
+        } catch (e: TalkError) {
+            Log.w(TAG, "notification of another account could not be fetched: ${e::class.simpleName}")
+            null
+        }
+        if (signedOut() || (detail != null && byTheUser(detail, session))) return drop()
+        reload.join()
+        var content = describe(push, detail, session, account)
+        var topicKnown = content.threadId > 0 || !session.supportsTopics
+        var message: ChatMessage? = null
+        if (!topicKnown && content.token.isNotEmpty() && content.messageId > 0) {
+            message = messageOf(session, content.token, content.messageId)
+            message?.topicId?.let {
+                topicKnown = true
+                if (it > 0) content = content.copy(threadId = it)
+            }
+        }
+        content = content.copy(
+            topicKnown = topicKnown || !content.aboutChat,
+            kind = kindOf(push, detail, session, content.token, message, named = false, account = account.key),
+        )
+        if (content.aboutChat) {
+            if (!topicKnown && gate.hasSilencedTopics(session, content.token, account.key)) return drop()
+            val verdict = gate.check(session, content.token, content.threadId, account.key)
+            if (verdict.blocked || signedOut()) return drop()
+            if (content.topicTitle.isEmpty() && !content.sensitive) content = content.copy(topicTitle = verdict.topic?.title.orEmpty())
+        }
+        val unread = session.rooms.room(content.token)?.takeIf { it.notificationLevel != NotificationLevel.NEVER }?.unreadMessages ?: 0
+        TalqNotifications.show(appContext, content, unread, container.messageActions.offered(session, content))
     }
 
     /**
@@ -550,8 +690,9 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
 
     // ------------------------------------------------------------------ step 3
 
-    private suspend fun activate(token: String) {
+    private suspend fun activate(token: String, slot: String) {
         val session = awaitSession() ?: return
+        if (slot != container.slot.value) return activateOther(token, slot)
         val result = try {
             session.client.webPushActivate(token)
         } catch (e: TalkError) {
@@ -635,12 +776,15 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         if (soundPending.remove(content.nid)) TalqNotifications.show(appContext, content, alert = Alert.Now)
     }
 
-    private suspend fun showNotification(push: PushPayload.Notify) {
+    /** [slot]: the account it is for; it was the one on the screen when it came. */
+    private suspend fun showNotification(push: PushPayload.Notify, slot: String) {
         // Any real notification proves the subscription works.
         if (_status.value != PushStatus.Active && !loggingOut) succeed()
 
         val session = awaitSession()
-        if (gone(session)) return dropped(push)
+        // Another account came on the screen meanwhile: told as that of an account behind it.
+        if (slot != container.slot.value) return container.accounts.of(slot)?.let { showOther(it, push) } ?: Unit
+        if (gone(session)) return notNow(push, slot)
         // Whether an unread message of the conversation names the user already; null = the list is not there yet.
         var namedBefore: Boolean? = null
         // The conversation's newest messages, loaded alongside (one run per room at a time): a tap
@@ -662,18 +806,18 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
             } catch (_: TalkError.NotFound) {
                 // Already read or dismissed elsewhere: nothing to show.
                 withTimeoutOrNull(ROOMS_TIMEOUT_MS) { roomsReload?.join() }
-                return dropped(push)
+                return notNow(push, slot)
             } catch (e: Exception) {
                 Log.w(TAG, "notification ${push.nid} could not be fetched", e)
             }
         }
-        if (gone(session)) return dropped(push)
+        if (gone(session)) return notNow(push, slot)
         // The user's own message or reaction (written on another device of the account) never makes a sound or a
         // card. Talk does not notify an author of their own post; this holds should a server or a bridge ever do.
         if (detail != null && session != null && byTheUser(detail, session)) {
             Log.i(TAG, "notification ${push.nid} not shown: it is about the user's own action")
             withTimeoutOrNull(ROOMS_TIMEOUT_MS) { roomsReload?.join() }
-            return dropped(push)
+            return notNow(push, slot)
         }
         // Named or one-to-one is known now; whether it answers the user, only with the message. What was taken down
         // meanwhile (muted elsewhere, read, swiped off) does not come back for its sound.
@@ -714,7 +858,7 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
             kind = kindOf(push, detail, session, content.token, message, named = message == null && named),
         )
         // The requests above take seconds; signing out meanwhile empties the stored levels.
-        if (gone(session)) return dropped(push)
+        if (gone(session)) return notNow(push, slot)
         if (content.aboutChat) {
             // Never means never: a muted conversation or topic shows nothing, whatever this is
             // about (the server still sends reactions for a muted topic).
@@ -723,17 +867,17 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
                 // topic must never fire, so this one is not shown; the icon number still counts it
                 // when it is not muted.
                 Log.i(TAG, "notification ${push.nid} not shown: its topic could not be found out and the conversation has a muted topic")
-                return dropped(push)
+                return notNow(push, slot)
             }
             val verdict = container.gate.check(session, content.token, content.threadId)
-            if (verdict.blocked || gone(session)) return dropped(push)
+            if (verdict.blocked || gone(session)) return notNow(push, slot)
             val title = verdict.topic?.title.orEmpty()
             if (content.topicTitle.isEmpty() && !content.sensitive) content = content.copy(topicTitle = title)
         }
         soundNow(content)
         // Count first (briefly), so the number this notification carries includes its message.
         if (session != null) withTimeoutOrNull(RECOUNT_TIMEOUT_MS) { container.badge.refreshNow(session) }
-        if (gone(session)) return dropped(push)
+        if (gone(session)) return notNow(push, slot)
         val roomUnread = container.badge.roomCount(content.token)
             ?: session?.rooms?.room(content.token)?.takeIf { it.notificationLevel != NotificationLevel.NEVER }?.unreadMessages
             ?: 0
@@ -752,10 +896,18 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         return actor.type == "user" && actor.raw["server"] == null && session.isMe("users", actor.id)
     }
 
-    /** Not shown after all: take the first, undetailed version down too, and count. */
-    private fun dropped(push: PushPayload.Notify) {
+    /** The account of [push] left the screen while its details were fetched: told as one behind it. Else it is not shown ([dropped]). */
+    private suspend fun notNow(push: PushPayload.Notify, slot: String) {
+        val account = if (slot == container.slot.value) null else container.accounts.of(slot)
+        if (account == null) return dropped(push, slot)
         soundPending.remove(push.nid)
-        TalqNotifications.cancel(appContext, listOf(push.nid))
+        showOther(account, push)
+    }
+
+    /** Not shown after all: take the first, undetailed version down too, and count. */
+    private fun dropped(push: PushPayload.Notify, slot: String) {
+        soundPending.remove(push.nid)
+        TalqNotifications.cancel(appContext, listOf(push.nid), slot)
         if (!loggingOut) container.badge.request()
     }
 
@@ -796,6 +948,7 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         token: String,
         message: ChatMessage?,
         named: Boolean,
+        account: String = container.gate.account(),
     ): NotificationKind {
         if (push.objectType == "call") return NotificationKind.Call
         if (!push.isTalk || push.objectType != "chat" || token.isEmpty()) return NotificationKind.Other
@@ -807,7 +960,7 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         val callType = subject["call"]?.value("call-type").orEmpty()
         val direct = when {
             // Told by the notification, else by the list; from the push alone by the name on its first line.
-            detail == null && message == null -> container.gate.isDirectMessage(token, push.subject)
+            detail == null && message == null -> container.gate.isDirectMessage(token, push.subject, account)
             callType.isNotEmpty() -> callType == "one2one"
             else -> session?.rooms?.room(token)?.isOneToOne == true
         }
@@ -825,7 +978,8 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
      * Turn the push (and, when it could be fetched, the full notification) into what to draw.
      * Without [detail] only the server's subject line is known, e.g. "Ana mentioned you in Team".
      */
-    private fun describe(push: PushPayload.Notify, detail: TalkNotification?, session: TalkSession?): NotificationContent {
+    private fun describe(push: PushPayload.Notify, detail: TalkNotification?, session: TalkSession?, other: Account? = null): NotificationContent {
+        val account = other?.key ?: container.gate.account(session)
         val isTalk = push.isTalk
         // Talk object ids: "{token}/{messageId}" and "/{threadId}" inside a topic.
         val idParts = push.objectId.split('/')
@@ -850,7 +1004,7 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         // The server names neither the conversation nor the topic of one marked sensitive (`Notifier::parseChatMessage`).
         val aboutChat = isTalk && push.objectType == "chat" && token.isNotEmpty()
         // Not known (a chat this phone has never listed): as if it were, so no topic name and no shortcut go out.
-        val sensitive = container.gate.isSensitive(session, token) ?: aboutChat
+        val sensitive = container.gate.isSensitive(session, token, account) ?: aboutChat
         val title = subjectObjects["call"]?.name?.takeIf { it.isNotEmpty() }
             ?: room?.displayName?.takeIf { it.isNotEmpty() && !sensitive }
             ?: appDisplayName(appContext)
@@ -874,7 +1028,7 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         val topicTitle =
             if (threadId > 0 && token.isNotEmpty() && !sensitive) session?.topics(token)?.topic(threadId)?.thread?.title.orEmpty() else ""
 
-        val kind = kindOf(push, detail, session, token, message = null, named = false)
+        val kind = kindOf(push, detail, session, token, message = null, named = false, account = account)
         val oneToOne = room?.type == RoomType.ONE_TO_ONE || (room == null && sender.isNotEmpty() && sender == title)
 
         return NotificationContent(
@@ -894,6 +1048,7 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
             reminder = reminder,
             kindKnown = detail != null || !aboutChat || kind == NotificationKind.Direct,
             sensitive = sensitive,
+            slot = other?.slot ?: container.slot.value,
         )
     }
 
@@ -951,8 +1106,12 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
     companion object {
         private const val TAG = "TalqPush"
 
-        /** One account, one registration. */
-        const val INSTANCE = "default"
+        /** One account, one registration: the first one's has the name it had when the app knew only one. */
+        private const val INSTANCE = "default"
+
+        fun instanceOf(slot: String): String = slot.ifEmpty { INSTANCE }
+
+        fun slotOf(instance: String): String = if (instance == INSTANCE) "" else instance
 
         /** `talk` also matches the server's `spreed` and `admin_notification_talk` apps. */
         private const val APP_TYPES = "talk"

@@ -170,7 +170,7 @@ private fun RingScreen(request: CallActivity.Request.Ring, onAnswer: () -> Unit,
         if (ring == null) { if (container.calls.busyWith(request.token)) onAnswered() else onDone() }
     }
     if (ring == null) return
-    val session = container.session
+    val session = if (ring.slot == container.slot.value) container.session else container.others.opened(ring.slot)
     val compact = landscape()
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp),
@@ -190,7 +190,7 @@ private fun RingScreen(request: CallActivity.Request.Ring, onAnswer: () -> Unit,
         }
         Text(ring.callerName, style = MaterialTheme.typography.headlineSmall, color = colors.textPrimary, textAlign = TextAlign.Center)
         Spacer(Modifier.height(6.dp))
-        Text(if (ring.oneToOne == false) "Group call" else "Incoming call", style = MaterialTheme.typography.bodyLarge, color = colors.textSecondary)
+        Text((if (ring.oneToOne == false) "Group call" else "Incoming call") + if (ring.accountName.isEmpty()) "" else " · ${ring.accountName}", style = MaterialTheme.typography.bodyLarge, color = colors.textSecondary)
         Spacer(Modifier.weight(1f))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             RoundButton(Icons.Filled.CallEnd, "Decline", colors.danger, size = 72) {
@@ -283,7 +283,10 @@ private fun Starter(request: CallActivity.Request, onRequest: (CallActivity.Requ
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { afterPermissions() }
     LaunchedEffect(request) {
-        if (request is CallActivity.Request.Answer) container.ringer.answered(request.nid)
+        if (request is CallActivity.Request.Answer && !container.ringer.answered(request.nid)) {
+            stop("The account of this call is not ready. Call back in a moment.")
+            return@LaunchedEffect
+        }
         // Opened from a notification, the app may still be signing in.
         if (calls.awaitAccount() == null) {
             stop("You are not signed in, or the server can't be reached right now.")

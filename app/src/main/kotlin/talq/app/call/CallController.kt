@@ -800,6 +800,14 @@ class CallController(context: Context, private val container: AppContainer) {
         previous.clear()
     }
 
+    /** Another account comes on the screen (never during a call): what was made ready with this one is of no use. */
+    fun accountLeft() {
+        prep?.discard()
+        prep = null
+        nodes.clear()
+        previous.clear()
+    }
+
     /** The account is gone already (401): end the call without waiting for the server. */
     fun abort() {
         prep?.discard()

@@ -117,6 +117,12 @@ class DebugLogSender(
         }
     }
 
+    /** Out of one of several accounts. */
+    fun forget(account: String) {
+        _line.value = null
+        prefs.edit().remove(account).apply()
+    }
+
     /** Every way out of an account: no token or line of it stays. */
     fun signedOut() {
         _line.value = null

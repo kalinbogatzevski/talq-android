@@ -274,6 +274,13 @@ class SettingsSyncController(
      * nothing is uploaded (a change not yet sent stays on this phone; the next sign-in is a first contact,
      * where the file wins), and the sidecar is forgotten. The switch stays as it is for that account.
      */
+    /** Another account comes on the screen: it stops, and goes on where it was when this one is back. */
+    suspend fun putAside() {
+        val running = chain
+        detach()
+        running?.join()
+    }
+
     suspend fun signedOut() {
         val running = chain
         detach()
