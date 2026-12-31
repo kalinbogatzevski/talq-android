@@ -123,6 +123,17 @@ tasks.register<JavaExec>("threadReadCheck") {
     mainClass.set("talq.core.smoke.ThreadReadCheck")
 }
 
+// The calls read from a conversation's messages (src/jvmMain/.../smoke/CallCheck.kt): no network, nothing written.
+//   ./gradlew :shared:callCheck
+tasks.register<JavaExec>("callCheck") {
+    group = "verification"
+    description = "Check the list of calls read from the call notices in a chat (offline)."
+    val main = kotlin.jvm().compilations.getByName("main")
+    dependsOn(main.compileTaskProvider)
+    classpath = files(main.output.allOutputs, main.runtimeDependencyFiles)
+    mainClass.set("talq.core.smoke.CallCheck")
+}
+
 // Organisation mode's security core: invite codes, key derivation, brand files, signatures, payload
 // rules, colour rules and the issuing tool, with throwaway keys (offline, nothing kept).
 //   ./gradlew :shared:orgCheck

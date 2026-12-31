@@ -1,5 +1,10 @@
 package talq.app.ui.login
 
+import android.os.SystemClock
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.net.URI
@@ -7,6 +12,7 @@ import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,7 +25,13 @@ import talq.app.CredentialStorageException
 import talq.app.fixedServer
 import talq.core.TalkClient
 import talq.core.TalkError
+import talq.core.auth.LOGIN_FLOW_MILLIS
 import talq.core.auth.LoginFlow
+import talq.core.auth.LoginFlowSession
+import talq.core.auth.PasswordSignIn
+import talq.core.auth.PendingSignIn
+import talq.core.model.Credentials
+import talq.app.ui.common.technical
 import talq.core.org.orgFlowAllowed
 import talq.core.org.sameServer
 
@@ -43,14 +55,27 @@ data class LoginUiState(
     val error: String? = null,
     /** Set when the sign-in page should be opened; the screen opens it and calls `browserOpened`. */
     val browserUrl: String? = null,
+    /** The user types name and password here instead of in the browser. */
+    val byPassword: Boolean = false,
+    val userName: String = "",
 ) {
     val busy: Boolean get() = phase != LoginPhase.Idle
 }
 
-/** Login Flow v2 from the phone's side: start, open the browser, poll, open the session. */
+/**
+ * Login Flow v2 from the phone's side: start, open the browser, poll, open the session.
+ *
+ * While the browser is in front Android may close this app. The sign-in is therefore kept on the device until it is
+ * answered, given up or too old, and a new screen goes on polling for it: without that the user came back to an empty
+ * sign-in page although the server had already said yes.
+ */
 class LoginViewModel(private val container: AppContainer, private val appName: String) : ViewModel() {
     private val _state = MutableStateFlow(LoginUiState())
     val state: StateFlow<LoginUiState> = _state.asStateFlow()
+
+    /** Not in the state, and kept nowhere: it is sent once. */
+    var password by mutableStateOf("")
+        private set
 
     private var job: Job? = null
     private var loginUrl: String? = null
@@ -75,11 +100,82 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
                 }
             }
         }
+        viewModelScope.launch { resume() }
     }
+
+    /** Go on with a sign-in that an earlier process, or an earlier screen, left in the browser. */
+    private suspend fun resume() {
+        val pending = try {
+            container.credentialStore.pendingSignIn()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        } ?: return
+        // "Log in" was tapped meanwhile: that one counts, and is kept in its place.
+        if (_state.value.busy) return
+        val remaining = pending.remainingMillis(System.currentTimeMillis())
+        val fixed = container.fixedServer
+        val orgServer = container.organisation.state.value?.server
+        if (remaining == 0L || pending.orgServer != orgServer || (fixed != null && !sameServer(fixed, pending.serverUrl))) {
+            forget()
+            return
+        }
+        loginUrl = pending.session.loginUrl
+        _state.update { it.copy(serverUrl = pending.serverUrl, phase = LoginPhase.WaitingForBrowser, error = null) }
+        job = viewModelScope.launch {
+            val flow = newFlow(pending.serverUrl)
+            try {
+                finish(flow, pending.session, fixed != null, orgServer, remaining)
+            } finally {
+                flow.close()
+            }
+        }
+    }
+
+    private suspend fun keep(pending: PendingSignIn) {
+        try {
+            container.credentialStore.keepPendingSignIn(pending)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The sign-in works without it as long as the app stays open.
+        }
+    }
+
+    private suspend fun forget() {
+        try {
+            container.credentialStore.dropPendingSignIn()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // It is too old in minutes.
+        }
+    }
+
+    // The server lists the app password under this name ("Devices & sessions").
+    // The organisation's other ways in to its server only map the answer back to it (the sign-in itself
+    // only ever talks to the server's own address). Never the test override's (rule 26).
+    private fun newFlow(url: String) =
+        LoginFlow(url, deviceName = "$appName for Android", entries = container.entries.signInPoints(url))
 
     fun onServerUrlChange(value: String) {
         if (container.fixedServer != null) return
         _state.update { it.copy(serverUrl = value, error = null) }
+    }
+
+    fun onUserNameChange(value: String) = _state.update { it.copy(userName = value, error = null) }
+
+    fun onPasswordChange(value: String) {
+        password = value
+        _state.update { it.copy(error = null) }
+    }
+
+    /** Type name and password here (true), or go back to the browser. */
+    fun usePassword(on: Boolean) {
+        if (_state.value.busy) return
+        password = ""
+        _state.update { it.copy(byPassword = on, error = null) }
     }
 
     fun browserOpened() {
@@ -101,13 +197,12 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
         job?.cancel()
         job = null
         _state.update { it.copy(phase = LoginPhase.Idle, browserUrl = null) }
+        viewModelScope.launch { forget() }
     }
 
-    fun login() {
-        if (_state.value.busy) return
+    /** The address to sign in to, or null with the reason on the screen. */
+    private fun serverToUse(): String? {
         val fixed = container.fixedServer
-        // In organisation mode every address of the sign-in must stay on this server (see signIn).
-        val orgServer = container.organisation.state.value?.server
         val url = normalize(fixed ?: _state.value.serverUrl)
         if (url == null) {
             val empty = _state.value.serverUrl.isBlank()
@@ -120,23 +215,63 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
                     },
                 )
             }
+        }
+        return url
+    }
+
+    private suspend fun rememberServer(url: String) {
+        if (container.fixedServer != null) return
+        try {
+            container.credentialStore.rememberServerUrl(url)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Only a convenience for the next sign-in.
+        }
+    }
+
+    /** Sign in with the name and password typed here; the server answers with an app password. */
+    fun loginWithPassword() {
+        if (_state.value.busy) return
+        val url = serverToUse() ?: return
+        val name = _state.value.userName.trim()
+        val missing = when {
+            !PasswordSignIn.isSafe(url) -> "A password is only sent over a secure connection (https)."
+            name.isEmpty() -> "Enter your user name."
+            password.isEmpty() -> "Enter your password."
+            else -> null
+        }
+        if (missing != null) {
+            _state.update { it.copy(error = missing) }
             return
         }
         _state.update { it.copy(serverUrl = url, phase = LoginPhase.Contacting, error = null) }
+        val typed = password
         job = viewModelScope.launch {
-            if (fixed == null) {
-                try {
-                    container.credentialStore.rememberServerUrl(url)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // Only a convenience for the next sign-in.
-                }
+            rememberServer(url)
+            val signIn = PasswordSignIn(url, deviceName = "$appName for Android")
+            val credentials = try {
+                signIn.signIn(name, typed)
+            } catch (e: TalkError) {
+                fail(passwordError(e))
+                return@launch
+            } finally {
+                signIn.close()
             }
-            // The server lists the app password under this name ("Devices & sessions").
-            // The organisation's other ways in to its server only map the answer back to it (the sign-in itself
-            // only ever talks to the server's own address). Never the test override's (rule 26).
-            val flow = LoginFlow(url, deviceName = "$appName for Android", entries = container.entries.signInPoints(url))
+            openAccount(credentials, url, browserOnTop = false)
+        }
+    }
+
+    fun login() {
+        if (_state.value.busy) return
+        val fixed = container.fixedServer
+        // In organisation mode every address of the sign-in must stay on this server (see signIn).
+        val orgServer = container.organisation.state.value?.server
+        val url = serverToUse() ?: return
+        _state.update { it.copy(serverUrl = url, phase = LoginPhase.Contacting, error = null) }
+        job = viewModelScope.launch {
+            rememberServer(url)
+            val flow = newFlow(url)
             try {
                 signIn(flow, fixed != null, orgServer)
             } finally {
@@ -163,10 +298,26 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
                 return
             }
             loginUrl = session.loginUrl
+            // Before the browser opens: from then on this app may be closed at any moment.
+            keep(PendingSignIn(flow.serverUrl, session, orgServer, System.currentTimeMillis()))
             _state.update { it.copy(phase = LoginPhase.WaitingForBrowser, browserUrl = session.loginUrl) }
+            finish(flow, session, fixedServer, orgServer, LOGIN_FLOW_MILLIS)
+        }
+    }
+
+    /** Wait for the user in the browser, at most [timeoutMillis], and open the account. */
+    private suspend fun finish(
+        flow: LoginFlow,
+        session: LoginFlowSession,
+        fixedServer: Boolean,
+        orgServer: String?,
+        timeoutMillis: Long,
+    ) {
+        run {
             val answered = try {
-                flow.await(session)
+                flow.await(session, timeoutMillis = timeoutMillis)
             } catch (e: TalkError) {
+                forget()
                 fail(
                     if (e is TalkError.Http && e.status == 408) "The sign-in wasn't finished in time. Try again."
                     else "The sign-in was interrupted. Try again.",
@@ -174,6 +325,8 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
                 )
                 return
             }
+            // The server gives its answer once.
+            forget()
             if (orgServer != null && !sameServer(answered.server, orgServer)) {
                 fail(NOT_THE_ORGANISATION, browserOnTop = true)
                 return
@@ -181,32 +334,60 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
             // The server names its own canonical address in the answer, and the app
             // follows it. An organisation server stays whatever the answer says.
             val credentials = if (fixedServer) answered.copy(server = flow.serverUrl) else answered
-            // An organisation applied while this sign-in ran (a link, the transfer): its server only.
-            val orgNow = container.organisation.state.value?.server
-            if (orgNow != null && !sameServer(orgNow, flow.serverUrl)) {
-                fail(NOT_THE_ORGANISATION, browserOnTop = true)
-                return
-            }
-            _state.update { it.copy(phase = LoginPhase.Finishing, browserUrl = null) }
+            openAccount(credentials, flow.serverUrl, browserOnTop = true)
+        }
+    }
+
+    /** The server at [serverUrl], where this sign-in started, gave [credentials]: open the account. */
+    private suspend fun openAccount(credentials: Credentials, serverUrl: String, browserOnTop: Boolean) {
+        // An organisation applied while this sign-in ran (a link, the transfer): its server only.
+        val orgNow = container.organisation.state.value?.server
+        if (orgNow != null && !sameServer(orgNow, serverUrl)) {
+            fail(NOT_THE_ORGANISATION, browserOnTop)
+            return
+        }
+        _state.update { it.copy(phase = LoginPhase.Finishing, browserUrl = null) }
+        // The browser tab is still on top of the app: come back to the front, which closes it. Before the account
+        // is opened: Android may refuse the network to an app that is behind another one.
+        if (browserOnTop) container.bringToFront()
+        try {
+            open(credentials)
+        } catch (e: TalkError) {
+            fail(
+                when (e) {
+                    is TalkError.NotFound -> "Signed in, but Talk isn't installed on this server."
+                    is TalkError.Network -> "Signed in, but the server stopped answering. Try again."
+                    else -> "Signed in, but the session couldn't be opened. Try again."
+                },
+                browserOnTop,
+            )
+            return
+        } catch (e: CredentialStorageException) {
+            fail("Signed in, but this phone couldn't store the account. Try again.", browserOnTop)
+            return
+        }
+        password = ""
+        _state.update { it.copy(phase = LoginPhase.Idle) }
+    }
+
+    /**
+     * Open the account the server just gave. The answer cannot be fetched a second time, so a request that does not get
+     * through at once is no reason to give it up: again every 2 s, but a server that lets each try hang is asked twice.
+     */
+    private suspend fun open(credentials: Credentials) {
+        var tries = 0
+        while (true) {
+            val started = SystemClock.elapsedRealtime()
             try {
                 container.signIn(credentials)
-            } catch (e: TalkError) {
-                fail(
-                    when (e) {
-                        is TalkError.NotFound -> "Signed in, but Talk isn't installed on this server."
-                        is TalkError.Network -> "Signed in, but the server stopped answering. Try again."
-                        else -> "Signed in, but the session couldn't be opened. Try again."
-                    },
-                    browserOnTop = true,
-                )
                 return
-            } catch (e: CredentialStorageException) {
-                fail("Signed in, but this phone couldn't store the account. Try again.", browserOnTop = true)
-                return
+            } catch (e: TalkError.Network) {
+                tries++
+                Log.w(TAG, "signed in, but the account did not open (try $tries): ${e.technical()}")
+                val hung = SystemClock.elapsedRealtime() - started > 5_000
+                if (tries >= (if (hung) 2 else 8)) throw e
+                delay(2_000)
             }
-            // The browser tab is still on top of the app: come back to the front, which closes it.
-            container.bringToFront()
-            _state.update { it.copy(phase = LoginPhase.Idle) }
         }
     }
 
@@ -214,6 +395,16 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
         _state.update { it.copy(phase = LoginPhase.Idle, browserUrl = null, error = message) }
         // Don't leave the user in the browser wondering: come back so the message is seen.
         if (browserOnTop) container.bringToFront()
+    }
+
+    private fun passwordError(e: TalkError): String = when {
+        // The server does not say which of the two it is.
+        e is TalkError.Unauthorized -> "Wrong user name or password. With two-factor sign-in, log in with the browser " +
+            "or type an app password here."
+        e is TalkError.Forbidden -> "This server doesn't allow logging in this way. Log in with the browser."
+        e is TalkError.Http && e.status == 429 -> "Too many tries. Wait a few minutes and try again."
+        e is TalkError.Http && e.status in 300..399 -> "This address leads to another one. Log in with the browser."
+        else -> startError(e)
     }
 
     private fun startError(e: TalkError): String = if (container.fixedServer != null) fixedServerStartError(e) else when (e) {
@@ -238,6 +429,8 @@ class LoginViewModel(private val container: AppContainer, private val appName: S
     }
 
     private companion object {
+        const val TAG = "Login"
+
         /** "cloud.example.com " -> "https://cloud.example.com"; null when it can't be a server address. */
         fun normalize(input: String): String? {
             val typed = input.trim()

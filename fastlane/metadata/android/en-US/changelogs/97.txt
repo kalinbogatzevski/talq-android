@@ -1,0 +1,3 @@
+- New: "Caller names on a watch or in the car" (Settings, Notifications, Calls). For a watch that shows "Unknown number" when TalQ rings: it then shows who is calling. Off until you turn it on; it asks for access to your contacts to add one temporary, hidden contact, and never reads yours.
+- A watch or a headset no longer shows a meaningless number for a TalQ call.
+- Test version: also has TalQ's own screen for Android Auto.

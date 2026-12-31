@@ -8,6 +8,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -28,8 +29,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -40,11 +46,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -169,7 +180,7 @@ fun LoginScreen() {
                         }
                         Spacer(Modifier.height(8.dp))
                     }
-                    state.error?.let { message ->
+                    state.error?.takeIf { !state.byPassword }?.let { message ->
                         Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                     }
                 } else OutlinedTextField(
@@ -180,16 +191,18 @@ fun LoginScreen() {
                     singleLine = true,
                     label = { Text("Server address") },
                     placeholder = { Text("cloud.example.com") },
-                    isError = state.error != null,
-                    supportingText = state.error?.let { message -> { Text(message) } },
+                    isError = state.error != null && !state.byPassword,
+                    supportingText = state.error?.takeIf { !state.byPassword }?.let { message -> { Text(message) } },
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.None,
                         autoCorrectEnabled = false,
                         keyboardType = KeyboardType.Uri,
-                        imeAction = ImeAction.Go,
+                        imeAction = if (state.byPassword) ImeAction.Next else ImeAction.Go,
                     ),
                     keyboardActions = KeyboardActions(onGo = { model.login() }),
                 )
+                // Also in organisation mode, where the server is fixed.
+                if (state.byPassword) PasswordFields(model, state)
                 Spacer(Modifier.height(16.dp))
                 if (state.busy) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -218,7 +231,13 @@ fun LoginScreen() {
                         }
                     }
                 } else {
-                    Button(onClick = model::login, modifier = Modifier.fillMaxWidth()) { Text("Log in") }
+                    Button(
+                        onClick = { if (state.byPassword) model.loginWithPassword() else model.login() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Log in") }
+                    TextButton(onClick = { model.usePassword(!state.byPassword) }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (state.byPassword) "Log in with the browser" else "Log in with a password")
+                    }
                     if (org == null) {
                         TextButton(onClick = { codeModel.open = true }, modifier = Modifier.fillMaxWidth()) {
                             Text("Use with an organisation")
@@ -230,8 +249,13 @@ fun LoginScreen() {
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "Your browser opens for the sign-in. $appName never sees your password; " +
-                            "the server gives it an app password you can revoke at any time.",
+                        if (state.byPassword) {
+                            "$appName sends your password to your server once and doesn't keep it; " +
+                                "the server gives it an app password you can revoke at any time."
+                        } else {
+                            "Your browser opens for the sign-in. $appName never sees your password; " +
+                                "the server gives it an app password you can revoke at any time."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = TalqTheme.colors.textMuted,
                     )
@@ -239,6 +263,54 @@ fun LoginScreen() {
             }
         }
     }
+}
+
+/** Name and password for a sign-in without the browser. */
+@Composable
+private fun PasswordFields(model: LoginViewModel, state: LoginUiState) {
+    var shown by remember { mutableStateOf(false) }
+    BackHandler(enabled = !state.busy) { model.usePassword(false) }
+    Spacer(Modifier.height(8.dp))
+    OutlinedTextField(
+        value = state.userName,
+        onValueChange = model::onUserNameChange,
+        modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Username },
+        enabled = !state.busy,
+        singleLine = true,
+        label = { Text("User name or e-mail") },
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.None,
+            autoCorrectEnabled = false,
+            imeAction = ImeAction.Next,
+        ),
+    )
+    Spacer(Modifier.height(8.dp))
+    OutlinedTextField(
+        value = model.password,
+        onValueChange = model::onPasswordChange,
+        modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Password },
+        enabled = !state.busy,
+        singleLine = true,
+        label = { Text("Password") },
+        isError = state.error != null,
+        supportingText = state.error?.let { message -> { Text(message) } },
+        visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            IconButton(onClick = { shown = !shown }) {
+                Icon(
+                    if (shown) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                    contentDescription = if (shown) "Hide password" else "Show password",
+                )
+            }
+        },
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.None,
+            autoCorrectEnabled = false,
+            keyboardType = KeyboardType.Password,
+            imeAction = ImeAction.Go,
+        ),
+        keyboardActions = KeyboardActions(onGo = { model.loginWithPassword() }),
+    )
 }
 
 /** Custom Tab if a browser supports it, else any browser. False when the phone has none. */

@@ -1,5 +1,6 @@
 package talq.app
 
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -26,6 +27,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.time.Duration
+import java.time.Instant
 import talq.app.whatsnew.WhatsNewScreen
 import talq.app.nav.DeepLink
 import talq.app.net.NetLink
@@ -105,6 +108,7 @@ class MainActivity : ComponentActivity() {
         // Only a fresh start carries a new deep link; a rotation would replay the old one.
         if (savedInstanceState == null) handleDeepLink(intent)
         appContainer.showSaved()
+        letTheMarkFinish(firstStart = savedInstanceState == null)
         setContent {
             TalqAppTheme(appContainer) {
                 ThemedSystemBars(this, TalqTheme.colors.isLight)
@@ -166,8 +170,31 @@ class MainActivity : ComponentActivity() {
         })
     }
 
+    /**
+     * Android drops its start picture at the app's first frame, which would cut the animation off half drawn. It stays for
+     * what is left of it and a moment more, while the app loads behind it, then goes at once (the mark is on a surface of
+     * its own that ignores a fade). The app lock waits for it.
+     */
+    private fun letTheMarkFinish(firstStart: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val lock = appContainer.appLock
+        if (firstStart) lock.splash(true)
+        splashScreen.setOnExitAnimationListener { view ->
+            val end = view.iconAnimationStart?.let { start -> view.iconAnimationDuration?.let(start::plus) }
+            val left = end?.let { Duration.between(Instant.now(), it).toMillis() }?.coerceIn(0L, SPLASH_MOST_MILLIS)
+            // Animations are off on this phone: the mark stands there finished.
+            val wait = if (left == null || !ValueAnimator.areAnimatorsEnabled()) 0L else left + SPLASH_HOLD_MILLIS
+            view.postDelayed({
+                view.remove()
+                lock.splash(false)
+            }, wait)
+        }
+    }
+
     override fun onStop() {
         super.onStop()
+        // Left under its animation: the lock never waits for that on the way back.
+        appContainer.appLock.splash(false)
         appContainer.appLock.screenGone()
     }
 
@@ -224,6 +251,8 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_ORG_CODE = "talq.organisation.code"
 
         private const val FIRST_FRAME_MILLIS = 300L
+        private const val SPLASH_MOST_MILLIS = 1_000L
+        private const val SPLASH_HOLD_MILLIS = 300L
     }
 }
 

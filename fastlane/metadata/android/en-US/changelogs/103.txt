@@ -1,0 +1,3 @@
+A new opening: the TalQ mark draws itself, about a second, when the app starts (Android 12 and later). With the app lock on, the phone asks to unlock after it.
+
+Calls shows the calls of your account, made or answered on any device.

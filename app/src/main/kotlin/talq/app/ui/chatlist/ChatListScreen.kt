@@ -200,6 +200,8 @@ private const val LEAVING_MILLIS = 1_000L
 fun ChatListScreen(
     session: TalkSession,
     search: MutableState<String>,
+    /** Calls are shown instead of the conversations (CallsPage.kt); held by the caller like [search]. */
+    calls: MutableState<Boolean>,
     newChat: NewConversationModel,
     /** [draftTab]: the tab that holds the row's "Not sent:" or "Draft:" text (a `RoomTab` key or KEY_NEW_TOPIC); null without one. */
     onOpenRoom: (token: String, draftTab: Long?) -> Unit,
@@ -568,6 +570,17 @@ fun ChatListScreen(
         }
     }
 
+    // Under the list: Chats or Calls (CallsPage.kt). Among the icons there is no room for it.
+    var showCalls by calls
+    val tabs = !rail && session.capabilities.callsEnabled
+    val callsShown = tabs && showCalls
+    val callEntries by container.callLog.entries.collectAsStateWithLifecycle()
+    val callsLookedAt by container.callLog.lookedAt.collectAsStateWithLifecycle()
+    val missedCalls = remember(callEntries, callsLookedAt, rooms) { newMissedCalls(callEntries, callsLookedAt, rooms) }
+    BackHandler(enabled = callsShown && !beside) { showCalls = false }
+    // A phone held sideways: one row for all of the header, the conversations need the height.
+    val short = pane == null && LocalConfiguration.current.screenHeightDp < TWO_PANE_MIN_HEIGHT_DP
+
     val setStatus: (() -> Unit)? = if (!statusUi.available) null else ({
         // Not read yet (or the presets are missing): ask again while the sheet opens.
         if (!statusUi.loaded || statusUi.predefined.isEmpty()) ownStatus.refresh()
@@ -604,6 +617,7 @@ fun ChatListScreen(
                     val again = pane.over && id == litFolder && !searching
                     container.appearance.setShownFolder(id)
                     query = ""
+                    showCalls = false
                     listState.requestScrollToItem(0)
                     if (again) pane.onClose() else pane.onOpen()
                 },
@@ -632,8 +646,6 @@ fun ChatListScreen(
                     silent = notifyShown,
                 )
             } else Column {
-                // A phone held sideways: one row for all of it, the conversations need the height.
-                val short = pane == null && LocalConfiguration.current.screenHeightDp < TWO_PANE_MIN_HEIGHT_DP
                 if (inStrip) {
                     // Whose conversations these are. The user's own picture and the settings are on the strip.
                     Row(
@@ -642,7 +654,7 @@ fun ChatListScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            stripSections.firstOrNull { !everyFolder && it.section.stripId == litFolder }?.section?.let { if (it is FolderSection.InFolder) it.folder.name else OTHER_SECTION_NAME } ?: "All chats",
+                            if (callsShown) "Calls" else stripSections.firstOrNull { !everyFolder && it.section.stripId == litFolder }?.section?.let { if (it is FolderSection.InFolder) it.folder.name else OTHER_SECTION_NAME } ?: "All chats",
                             style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
@@ -675,7 +687,7 @@ fun ChatListScreen(
                 var rowWidth by remember { mutableIntStateOf(0) }
                 val across = with(LocalDensity.current) { rowWidth.toDp() }
                 val rowPlace = if (short) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).height(56.dp) else Modifier
-                Row(rowPlace.fillMaxWidth().onSizeChanged { rowWidth = it.width }.padding(start = if (short) 8.dp else 16.dp, end = 12.dp, bottom = if (short) 0.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (!callsShown || short) Row(rowPlace.fillMaxWidth().onSizeChanged { rowWidth = it.width }.padding(start = if (short) 8.dp else 16.dp, end = 12.dp, bottom = if (short) 0.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (short) OwnPicture(session, statusUi, setStatus, MaterialTheme.colorScheme.background)
                     ChatSearchField(query = query, onQueryChange = { query = it }, modifier = Modifier.weight(1f).focusRequester(searchFocus), placeholder = "Search chats")
                     UnreadButton(
@@ -705,7 +717,7 @@ fun ChatListScreen(
                     }
                 }
                 // Also during a search, which looks inside what is shown.
-                if (filter != RoomFilter.All) FilterLine(filter, onShowAll = { show(RoomFilter.All) })
+                if (filter != RoomFilter.All && !callsShown) FilterLine(filter, onShowAll = { show(RoomFilter.All) })
                 CallInProgressBar()
                 SavedLine(savedLine)
                 if (live && connection != null && rooms.isNotEmpty()) {
@@ -717,6 +729,15 @@ fun ChatListScreen(
                         onDismiss = { notifyNotices.dismiss(noticeAccount, notifyProblem.state) },
                     )
                 }
+            }
+        },
+        bottomBar = {
+            if (tabs) ListTabs(calls = callsShown, missed = missedCalls, low = short) { calls ->
+                // Chats again while they show: to the top, as other apps do.
+                if (!calls && !callsShown) scope.launch { listState.animateScrollToItem(0) }
+                focusManager.clearFocus()
+                if (calls) query = ""
+                showCalls = calls
             }
         },
         snackbarHost = { SnackbarHost(snackbar) },
@@ -735,6 +756,13 @@ fun ChatListScreen(
         ) {
             val error = load.error
             when {
+                // Typing in the sideways phone's search field looks for conversations.
+                callsShown && !searching -> CallsPage(session, rooms, now) { token ->
+                    pane?.onClose?.invoke()
+                    if (!beside) leavingFor = token
+                    onOpenRoom(token, null)
+                }
+
                 !orderKnown || (rooms.isEmpty() && !load.loaded && error == null) ->
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
@@ -1001,7 +1029,7 @@ internal fun sectionKey(section: FolderSection): String = when (section) {
 
 /**
  * The organisation's "this phone is not paired with the ERP" notice: Pair opens Settings
- * (Shift status), Not now hides it for a week. Without pairing no shift light appears and
+ * (ERP pairing), Not now hides it for a week. Without pairing no shift light appears and
  * nothing else says why.
  */
 @Composable

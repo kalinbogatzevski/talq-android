@@ -4,4 +4,7 @@
     <!-- Launcher icon: the accent with its control ink. -->
     <color name="icon_background">#21E3C8</color>
     <color name="icon_ink">#06201C</color>
+    <!-- The opening (drawable/splash_animated.xml) on the window ground. -->
+    <color name="splash_ink">#0C7D72</color>
+    <color name="splash_name">#2A221A</color>
 </resources>

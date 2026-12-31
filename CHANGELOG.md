@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.29.13
+
+- "Shift status" in Settings is now called **ERP pairing**: it is the page where this phone is paired with your organisation's ERP.
+- A log-in with a password names the app's version to your server first, so a log-in that failed can be looked up in its log.
+
+## 0.29.12
+
+- **Log in with a password.** If the browser doesn't bring you back to the app, type your name and password in the app instead.
+  They go to your server once; the app keeps only the app password the server gives it. With two-factor sign-in, use the browser
+  or type an app password.
+
+## 0.29.11
+
+- **Add a whole sticker set from the chat.** Tap a sticker somebody sent: when its set is not among yours yet, one button adds
+  all of it.
+- Signing in goes on when the server has an error for a moment.
+
+## 0.29.10
+
+- **Signing in no longer starts over.** Android may close the app, or cut it off the network, while you type your password in the
+  browser. The app now remembers the sign-in and opens your account when you come back.
+
+## 0.29.9
+
+- **A new opening**: the TalQ mark draws itself, about a second, when the app starts (Android 12 and later). With the app lock
+  on, the phone asks to unlock after it, not over it.
+
+## 0.29.8
+
+- **Calls shows the calls of your account**, made or answered on any device, not only this phone's. They are read from the
+  notices in your conversations of the last 60 days. A call nobody took says "No answer", an answered one how long it lasted.
+- Test version only: the list of calls in Android Auto is the account's too.
+
+## 0.29.7
+
+- **Your calls on a page of their own**: Chats and Calls stand under the list. Calls shows the calls made, answered, missed and
+  declined on this phone, by day; the button calls back, the name opens the conversation. A group asks first, as a call there
+  rings everyone. A number on Calls says how many missed calls are new.
+
+## 0.29.6
+
+- Test version only: TalQ in Android Auto now has two pages. **Calls** lists the latest calls made, answered or missed on this
+  phone; a tap calls back. **Chats** lets the car read a chat out, and you can write to anybody by voice, also when nothing is new.
+- Test version only: open a chat in the car to read its messages, older ones too, while parked. The microphone there records a
+  voice message with the car's own microphone, also while driving; it goes when you tap Send.
+
+## 0.29.5
+
+- **Caller names on a watch or in the car** (Settings, Notifications, Calls; off until you turn it on): for devices that
+  show "Unknown number" for a TalQ call. While a call lasts, the app keeps one hidden contact with the caller's name and
+  a made-up number, which the device looks up. It asks for access to your contacts, and never reads them.
+- A watch or a headset no longer shows a meaningless number for a TalQ call.
+
 ## 0.29.4
 
 - **Android Auto**: new messages appear on the car's screen. The car reads them out, and you answer by voice.

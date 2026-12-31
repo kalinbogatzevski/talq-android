@@ -119,7 +119,7 @@ class CallController(context: Context, private val container: AppContainer) {
 
     private val appContext = context.applicationContext
     private val scope = container.scope
-    private val telecom = CallTelecom(appContext, scope)
+    private val telecom = CallTelecom(appContext, scope, container.callerContact)
 
     /** The nearest signaling node, when the server lists several (also read by Diagnostics). */
     val nodes = NearestHpb(appContext, scope)
@@ -572,6 +572,7 @@ class CallController(context: Context, private val container: AppContainer) {
             scope = callScope,
         )
         _current.value = call
+        container.callLog.add(r.token, if (r.incoming) CallLog.Kind.ANSWERED else if (r.join) CallLog.Kind.JOINED else CallLog.Kind.PLACED)
         previous[r.token] = call
         held = false
         heldMicrophone = false

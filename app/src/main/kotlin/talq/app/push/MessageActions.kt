@@ -239,6 +239,29 @@ class MessageActions(context: Context, private val container: AppContainer) {
         session.unread(token).markSeen(scope, messageId)
     }
 
+    // ------------------------------------------------------------------ from the car's screen
+
+    /**
+     * Send what the user said in the car to [token], into topic [topicId] (0 = none). It is safe in the outbox like any other
+     * text. True once it is in the chat; false = not within [SAY_MS]: it is tried again by itself, and the room says "Not sent".
+     */
+    suspend fun say(session: TalkSession, token: String, topicId: Long, said: String): Boolean {
+        val text = said.trim()
+        if (text.isEmpty() || container.session !== session) return false
+        val ref = session.chat(token, if (topicId > 0) ChatScope.Topic(topicId) else ChatScope.All).send(text)
+        val chat = session.chat(token)
+        val id = withTimeoutOrNull(SAY_MS) { chat.sent.first { ref in it }[ref] } ?: return false
+        if (container.session === session) answered(session, token, id, topicId)
+        return true
+    }
+
+    /** The car read out the messages of [token] in topic [topicId] up to [messageId]. */
+    suspend fun heard(session: TalkSession, token: String, topicId: Long, messageId: Long) {
+        val target = MessageTarget(0L, ComposerDrafts.accountOf(session), token, topicId, messageId, canReply = false, canMarkRead = true)
+        if (!session.capabilities.readMarker || !readUpTo(target)) return
+        TalqNotifications.cancelRead(appContext, token, topicId, messageId)
+    }
+
     // ------------------------------------------------------------------ mark as read
 
     /** Mark what the notification of [target] shows as read. [done]: the receiver may go. */
@@ -318,6 +341,7 @@ class MessageActions(context: Context, private val container: AppContainer) {
         const val SESSION_MS = 20_000L
         const val SETTLE_MS = 60_000L
         const val READ_ALL_MS = 15_000L
+        const val SAY_MS = 20_000L
 
         /** A "not sent" shorter than this is not shown. */
         const val FLICKER_MS = 1_500L

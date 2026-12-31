@@ -307,8 +307,11 @@ fun SettingsScreen(
 
             SubLabel("Sounds")
             SoundsSection()
-            if (callsAvailable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            if (callsAvailable) {
                 SubLabel("Calls")
+                CallerNamesRow()
+            }
+            if (callsAvailable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     SettingRow(
                         title = "Incoming calls",
                         value = if (fullScreenCalls) "Full screen" else "Notification only",
@@ -337,7 +340,7 @@ fun SettingsScreen(
         SettingsPage("lock", "App lock", Icons.Outlined.Lock, "Ask for your fingerprint or screen lock", "lock fingerprint pin screen lock privacy") {
             AppLockSection()
         },
-        SettingsPage("shift", "Shift status", Icons.Outlined.Badge, "Who is on shift, from the organisation's ERP", "shift erp pair organisation") {
+        SettingsPage("shift", "ERP pairing", Icons.Outlined.Badge, "See who is on shift, from the organisation's ERP", "shift status erp pair organisation") {
             ShiftSection(context.appContainer.shift)
         }.takeIf { session.checked },
         SettingsPage(
@@ -470,7 +473,7 @@ fun SettingsScreen(
 }
 
 /**
- * "Shift status": the pairing with the organisation's ERP. This composable only shows the
+ * "ERP pairing": the pairing with the organisation's ERP. This composable only shows the
  * service's state and hands the approval page to the browser; every request is the
  * app-level [ShiftStatusService]'s, so leaving this screen (or the app) stops nothing.
  */

@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 private val Context.appLockDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "app_lock",
@@ -70,6 +71,15 @@ class AppLock(context: Context, private val scope: CoroutineScope) {
 
     /** The app's screens are covered and wait for the phone's lock. */
     val locked: StateFlow<Boolean> = _locked.asStateFlow()
+
+    private val _splashOver = MutableStateFlow(true)
+
+    /** The opening animation is not on the screen (any more): the lock and the first questions come after it. */
+    val splashOver: StateFlow<Boolean> = _splashOver.asStateFlow()
+
+    fun splash(on: Boolean) {
+        _splashOver.value = !on
+    }
 
     /** Counts the app's returns to the screen while locked: the lock screen asks again by itself. */
     val returns: StateFlow<Int> = _returns.asStateFlow()
@@ -178,6 +188,8 @@ class AppLock(context: Context, private val scope: CoroutineScope) {
         }
         activity.lifecycleScope.launch {
             known.first { it }
+            // Only on the start it belongs to, and never long: not every start shows the animation. Later returns wait for nothing.
+            if (_locked.value && withTimeoutOrNull(SPLASH_MILLIS) { splashOver.first { it } } == null) splash(false)
             if (!_locked.value || activity.isFinishing) return@launch
             // STARTED, not RESUMED: called from onResume, the lifecycle reaches RESUMED only after it returns.
             if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@launch
@@ -261,6 +273,7 @@ class AppLock(context: Context, private val scope: CoroutineScope) {
 
         /** One screen of the app giving way to another takes less (ProcessLifecycleOwner waits as long). */
         const val SWITCH_MILLIS = 700L
+        const val SPLASH_MILLIS = 2_500L
         val ENABLED = booleanPreferencesKey("enabled")
         val TIMEOUT = intPreferencesKey("timeoutSeconds")
     }

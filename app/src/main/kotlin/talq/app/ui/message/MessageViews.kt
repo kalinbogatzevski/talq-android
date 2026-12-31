@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +67,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -78,6 +82,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import java.time.Instant
@@ -336,8 +341,8 @@ private fun BubbleBody(
     if ((poll == null && place == null) || m.message.trim() != "{object}") MessageTextBlocks(m, session)
 }
 
-/** A sticker to draw: where its picture is, and its name for a screen reader. */
-internal class ShownSticker(val picture: String, val name: String)
+/** A sticker to draw: where its picture is, its name for a screen reader, and the set it is of. */
+internal class ShownSticker(val picture: String, val name: String, val set: String)
 
 /**
  * The sticker a message with this [referenceId] and [text] shows, or null: then it is drawn as the text it is. A set
@@ -353,7 +358,7 @@ internal fun stickerPicture(referenceId: String, text: String): ShownSticker? {
     LaunchedEffect(named.set, known, sets.isEmpty()) { if (!known && sets.isNotEmpty()) store.lookFor(named.set) }
     return remember(named, text, sets) {
         val key = store.shown(referenceId, text, sets) ?: return@remember null
-        ShownSticker(store.picture(key, sets) ?: return@remember null, store.find(key, sets)?.name.orEmpty())
+        ShownSticker(store.picture(key, sets) ?: return@remember null, store.find(key, sets)?.name.orEmpty(), key.set)
     }
 }
 
@@ -371,10 +376,23 @@ internal fun StickerPicture(sticker: ShownSticker, modifier: Modifier = Modifier
     )
 }
 
-/** A sticker of the chat, large over the darkened screen; a tap anywhere closes it. */
+/**
+ * A sticker of the chat, large over the darkened screen; a tap anywhere closes it. One of a public set that was not added
+ * here can bring the whole set to the person's own stickers.
+ */
 @Composable
 private fun StickerZoom(sticker: ShownSticker, onDismiss: () -> Unit) {
+    val store = LocalContext.current.appContainer.stickers
+    val sets by store.sets.collectAsStateWithLifecycle()
+    val added by store.added.collectAsStateWithLifecycle()
+    // All of the set is here: its sticker is on the screen.
+    val held = sets.firstOrNull { it.set.id == sticker.set }?.takeIf { it.fromCollection }
+    // Added before this look: nothing to say.
+    val offered = remember { sticker.set !in added }
     ZoomedDialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        // Darker than other dialogs: the words stand on whatever the chat shows.
+        val view = LocalView.current
+        SideEffect { (view.parent as? DialogWindowProvider)?.window?.setDimAmount(0.85f) }
         Column(
             Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClickLabel = "Close", onClick = onDismiss).padding(24.dp),
             verticalArrangement = Arrangement.Center,
@@ -391,6 +409,26 @@ private fun StickerZoom(sticker: ShownSticker, onDismiss: () -> Unit) {
                 color = Color.White,
                 modifier = Modifier.padding(top = 12.dp),
             )
+            if (held != null && offered) {
+                val count = held.set.stickers.size
+                Text(
+                    held.set.name + if (held.set.author.isBlank()) "" else " by ${held.set.author}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.8f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
+                )
+                // One place for both, so that nothing moves when it was tapped.
+                Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                    if (sticker.set in added) {
+                        Text("Added to your stickers", style = MaterialTheme.typography.titleSmall, color = Color.White)
+                    } else {
+                        Button(onClick = { store.add(sticker.set) }) {
+                            Text(if (count == 1) "Add this sticker" else "Add all $count stickers")
+                        }
+                    }
+                }
+            }
         }
     }
 }

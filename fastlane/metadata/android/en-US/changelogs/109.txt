@@ -1,0 +1,5 @@
+Log in with a password: if the browser doesn't bring you back to the app, type your name and password in the app instead.
+
+Tap a sticker somebody sent you: one button adds its whole set to your stickers.
+
+"Shift status" in Settings is now called ERP pairing.

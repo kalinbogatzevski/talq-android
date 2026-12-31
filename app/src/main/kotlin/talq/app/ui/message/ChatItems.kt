@@ -181,7 +181,7 @@ private fun foldAlbums(rows: List<ChatItem>, albumStarts: MutableSet<Long>?): Ar
     return out
 }
 
-private fun dayLabel(day: LocalDate, today: LocalDate): String {
+internal fun dayLabel(day: LocalDate, today: LocalDate): String {
     val locale = UiLocale
     return when {
         day == today -> "Today"

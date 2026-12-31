@@ -15,6 +15,16 @@ class Recorded(val file: File, val durationMillis: Long, val dataBytes: Long, va
     val peakDb: Double get() = if (peak <= 0) Double.NEGATIVE_INFINITY else 20.0 * log10(peak / 32768.0)
 }
 
+/** Where the sound comes from: 16-bit mono PCM (little endian) at [rate], already running. Used on one thread but for its making. */
+interface VoiceInput {
+    val rate: Int
+
+    /** Bytes read into [into], an even number; blocks for a moment. Negative: it is over, what was read so far is whole. */
+    fun read(into: ByteArray): Int
+
+    fun close()
+}
+
 /** A capture that could not go on; [message] is the one line for the user. */
 class VoiceRecordException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
@@ -33,7 +43,7 @@ class VoiceRecordException(message: String, cause: Throwable? = null) : Exceptio
  * [record] blocks (run it on an IO thread) until [stop] is called, then completes the header
  * (the sizes are written last) and returns. Elapsed time is counted from the samples written.
  */
-internal class VoiceRecorder(val file: File) {
+internal class VoiceRecorder(val file: File, private val open: () -> VoiceInput = ::PhoneMicrophone) {
     @Volatile private var stopping = false
 
     /** End the capture: [record] returns once the file is complete. Any thread. */
@@ -42,77 +52,51 @@ internal class VoiceRecorder(val file: File) {
     }
 
     /** The microphone permission is checked by the caller (`VoiceMessages.start`). */
-    @SuppressLint("MissingPermission")
     fun record(onElapsed: (Long) -> Unit): Recorded {
-        val rate = RATES.firstOrNull { AudioRecord.getMinBufferSize(it, CHANNEL, ENCODING) > 0 }
-            ?: throw VoiceRecordException(CANT_OPEN)
-        val chunk = rate / 10 // samples per read: 100 ms, so a stop is seen within that
-        val buffer = maxOf(AudioRecord.getMinBufferSize(rate, CHANNEL, ENCODING), chunk * 2 * 4)
-        val audio = try {
-            AudioRecord(MediaRecorder.AudioSource.MIC, rate, CHANNEL, ENCODING, buffer)
-        } catch (e: Exception) {
-            throw VoiceRecordException(CANT_OPEN, e)
-        }
+        val input = open()
+        val rate = input.rate
         try {
-            if (audio.state != AudioRecord.STATE_INITIALIZED) throw VoiceRecordException(CANT_OPEN)
-            try {
-                RandomAccessFile(file, "rw").use { out ->
-                    out.setLength(0)
-                    out.write(header(rate, 0))
-                    try {
-                        audio.startRecording()
-                    } catch (e: IllegalStateException) {
-                        throw VoiceRecordException(CANT_OPEN, e)
+            RandomAccessFile(file, "rw").use { out ->
+                out.setLength(0)
+                out.write(header(rate, 0))
+                val bytes = ByteArray(rate / 10 * 2) // 100 ms, so a stop is seen within that
+                var total = 0L
+                var peak = 0
+                var shown = 0L
+                while (!stopping) {
+                    val n = input.read(bytes)
+                    if (n < 0) break
+                    for (i in 0 until n / 2) {
+                        val s = (bytes[2 * i].toInt() and 0xff) or (bytes[2 * i + 1].toInt() shl 8)
+                        val a = if (s < 0) -s else s
+                        if (a > peak) peak = a
                     }
-                    if (audio.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw VoiceRecordException(CANT_OPEN)
-                    val samples = ShortArray(chunk)
-                    val bytes = ByteArray(chunk * 2)
-                    var total = 0L
-                    var peak = 0
-                    var shown = 0L
-                    while (!stopping) {
-                        val n = audio.read(samples, 0, chunk)
-                        if (n < 0) throw VoiceRecordException("Recording stopped: the microphone failed.")
-                        for (i in 0 until n) {
-                            val s = samples[i].toInt()
-                            val a = if (s < 0) -s else s
-                            if (a > peak) peak = a
-                            bytes[2 * i] = s.toByte()
-                            bytes[2 * i + 1] = (s shr 8).toByte()
-                        }
-                        out.write(bytes, 0, n * 2)
-                        total += n
-                        val ms = total * 1000 / rate
-                        if (ms - shown >= TICK_MILLIS) {
-                            shown = ms
-                            onElapsed(ms)
-                        }
+                    out.write(bytes, 0, n)
+                    total += n / 2
+                    val ms = total * 1000 / rate
+                    if (ms - shown >= TICK_MILLIS) {
+                        shown = ms
+                        onElapsed(ms)
                     }
-                    runCatching { audio.stop() }
-                    // The sizes, now that they are known: a header saying 0 bytes is a file that
-                    // some players read as empty.
-                    val data = total * 2
-                    out.seek(4)
-                    out.write(le32(36 + data))
-                    out.seek(40)
-                    out.write(le32(data))
-                    return Recorded(file, total * 1000 / rate, data, peak)
                 }
-            } catch (e: IOException) {
-                throw VoiceRecordException("The recording couldn't be saved.", e)
+                // The sizes, now that they are known: a header saying 0 bytes is a file that
+                // some players read as empty.
+                val data = total * 2
+                out.seek(4)
+                out.write(le32(36 + data))
+                out.seek(40)
+                out.write(le32(data))
+                return Recorded(file, total * 1000 / rate, data, peak)
             }
+        } catch (e: IOException) {
+            throw VoiceRecordException("The recording couldn't be saved.", e)
         } finally {
-            audio.release()
+            input.close()
         }
     }
 
     private companion object {
-        /** 16 kHz first (speech); every phone must offer 44.1 kHz. */
-        val RATES = intArrayOf(16_000, 44_100, 48_000)
-        const val CHANNEL = AudioFormat.CHANNEL_IN_MONO
-        const val ENCODING = AudioFormat.ENCODING_PCM_16BIT
         const val TICK_MILLIS = 200L
-        const val CANT_OPEN = "Couldn't open the microphone."
 
         fun le32(v: Long): ByteArray = byteArrayOf(v.toByte(), (v shr 8).toByte(), (v shr 16).toByte(), (v shr 24).toByte())
 
@@ -124,5 +108,52 @@ internal class VoiceRecorder(val file: File) {
                 "fmt ".toByteArray(Charsets.US_ASCII) + le32(16) + le16(1) + le16(1) + le32(rate.toLong()) +
                 le32(rate * 2L) + le16(2) + le16(16) +
                 "data".toByteArray(Charsets.US_ASCII) + le32(data)
+    }
+}
+
+/** The phone's own microphone. */
+private class PhoneMicrophone : VoiceInput {
+    override val rate = RATES.firstOrNull { AudioRecord.getMinBufferSize(it, CHANNEL, ENCODING) > 0 } ?: throw VoiceRecordException(CANT_OPEN)
+    private val audio = start()
+
+    @SuppressLint("MissingPermission")
+    private fun start(): AudioRecord {
+        val buffer = maxOf(AudioRecord.getMinBufferSize(rate, CHANNEL, ENCODING), rate / 10 * 2 * 4)
+        val audio = try {
+            AudioRecord(MediaRecorder.AudioSource.MIC, rate, CHANNEL, ENCODING, buffer)
+        } catch (e: Exception) {
+            throw VoiceRecordException(CANT_OPEN, e)
+        }
+        try {
+            if (audio.state != AudioRecord.STATE_INITIALIZED) throw VoiceRecordException(CANT_OPEN)
+            audio.startRecording()
+            if (audio.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw VoiceRecordException(CANT_OPEN)
+        } catch (e: IllegalStateException) {
+            audio.release()
+            throw VoiceRecordException(CANT_OPEN, e)
+        } catch (e: VoiceRecordException) {
+            audio.release()
+            throw e
+        }
+        return audio
+    }
+
+    override fun read(into: ByteArray): Int {
+        val n = audio.read(into, 0, into.size)
+        if (n < 0) throw VoiceRecordException("Recording stopped: the microphone failed.")
+        return n
+    }
+
+    override fun close() {
+        runCatching { audio.stop() }
+        audio.release()
+    }
+
+    private companion object {
+        /** 16 kHz first (speech); every phone must offer 44.1 kHz. */
+        val RATES = intArrayOf(16_000, 44_100, 48_000)
+        const val CHANNEL = AudioFormat.CHANNEL_IN_MONO
+        const val ENCODING = AudioFormat.ENCODING_PCM_16BIT
+        const val CANT_OPEN = "Couldn't open the microphone."
     }
 }

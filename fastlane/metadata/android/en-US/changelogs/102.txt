@@ -1,0 +1,1 @@
+Calls shows the calls of your account, made or answered on any device, not only this phone's. A call nobody took says "No answer", an answered one how long it lasted. The list of calls in Android Auto is the account's too.

@@ -166,12 +166,15 @@ fun TalqNavHost(container: AppContainer, session: TalkSession?) {
     // The conversation list's search text, one holder for both places the list is drawn (beside
     // the rooms, or as the first screen), so a resize keeps it. Emptied at sign-out.
     val listSearch = rememberSaveable { mutableStateOf("") }
+    // Whether the list shows Calls instead of Chats; one holder for both places, for the same reason.
+    val listCalls = rememberSaveable { mutableStateOf(false) }
     // The list's "+" sheet model, likewise one for both places (here: the activity's store), so a
     // resize while a request runs keeps its answer. Forgotten at sign-out.
     val newChat: NewConversationModel = viewModel(key = "new-conversation")
     LaunchedEffect(signedIn) {
         if (!signedIn) {
             listSearch.value = ""
+            listCalls.value = false
             newChat.signedOut()
         }
     }
@@ -251,6 +254,7 @@ fun TalqNavHost(container: AppContainer, session: TalkSession?) {
                 ChatListScreen(
                     session = session,
                     search = listSearch,
+                    calls = listCalls,
                     newChat = newChat,
                     selectedToken = besideToken,
                     pane = pane,
@@ -297,7 +301,7 @@ fun TalqNavHost(container: AppContainer, session: TalkSession?) {
             }
         },
     ) {
-        TalqGraph(container, shown, nav, start, tabRequest, listSearch, newChat)
+        TalqGraph(container, shown, nav, start, tabRequest, listSearch, listCalls, newChat)
     }
     }
 }
@@ -323,6 +327,7 @@ private fun TalqGraph(
     start: Any,
     tabRequest: MutableState<TabRequest?>,
     listSearch: MutableState<String>,
+    listCalls: MutableState<Boolean>,
     newChat: NewConversationModel,
 ) {
     NavHost(navController = nav, startDestination = start) {
@@ -346,6 +351,7 @@ private fun TalqGraph(
             ChatListScreen(
                 session = session,
                 search = listSearch,
+                calls = listCalls,
                 newChat = newChat,
                 onOpenRoom = { token, draftTab ->
                     if (entry.isResumed()) {

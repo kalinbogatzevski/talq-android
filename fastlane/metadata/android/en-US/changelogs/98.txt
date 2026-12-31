@@ -1,0 +1,5 @@
+Test version, for Android Auto:
+- Calls: your latest calls on this phone. Tap one to call back.
+- Chats: the car reads a chat out, and you can write to anybody by voice, also when nothing is new.
+- Open a chat to read its messages, older ones too, while parked.
+- Voice messages with the car's microphone, also while driving. They go when you tap Send.

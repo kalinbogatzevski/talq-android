@@ -345,10 +345,10 @@ class Diagnostics(private val context: Context, private val container: AppContai
         val newest = shift.statuses.value.values.maxOfOrNull { it.fetchedAtMs } ?: 0L
         val answered = if (newest > 0) ", last answer ${ago(System.currentTimeMillis() - newest)} ago" else ""
         return when (val link = shift.link.value) {
-            is ErpLink.Paired -> Check(SHIFT, "Shift status", "Paired as ${link.displayName}$answered", Health.Good)
-            is ErpLink.Pairing -> Check(SHIFT, "Shift status", "Pairing…", Health.Running)
-            ErpLink.Rejected -> Check(SHIFT, "Shift status", "The ERP no longer accepts this phone: pair it again", Health.Bad)
-            ErpLink.NotPaired -> if (container.fixedErp != null) Check(SHIFT, "Shift status", "Not paired", Health.Warn) else null
+            is ErpLink.Paired -> Check(SHIFT, "ERP", "Paired as ${link.displayName}$answered", Health.Good)
+            is ErpLink.Pairing -> Check(SHIFT, "ERP", "Pairing…", Health.Running)
+            ErpLink.Rejected -> Check(SHIFT, "ERP", "The ERP no longer accepts this phone: pair it again", Health.Bad)
+            ErpLink.NotPaired -> if (container.fixedErp != null) Check(SHIFT, "ERP", "Not paired", Health.Warn) else null
         }
     }
 
@@ -457,7 +457,7 @@ class Diagnostics(private val context: Context, private val container: AppContai
             MessageDigest.getInstance("SHA-1").digest(bytes).joinToString("") { "%02x".format(it) }
         const val CALLS = "Calls"
         const val NETWORK = "Network"
-        const val SHIFT = "Shift status"
+        const val SHIFT = "ERP pairing"
         private const val MAX_ICE_URLS = 24
         private const val PARALLEL_PROBES = 4
 

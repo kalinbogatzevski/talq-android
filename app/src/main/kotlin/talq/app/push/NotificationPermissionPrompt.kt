@@ -16,6 +16,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import talq.app.appContainer
 import talq.app.appName
 
 private const val PREFS = "talq_push"
@@ -32,7 +34,11 @@ fun NotificationPermissionPrompt() {
     val context = LocalContext.current
     var show by remember { mutableStateOf(shouldAsk(context)) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    if (!show) return
+    // Not over the opening animation, nor under the unlock prompt.
+    val lock = context.appContainer.appLock
+    val splashOver by lock.splashOver.collectAsStateWithLifecycle()
+    val locked by lock.locked.collectAsStateWithLifecycle()
+    if (!show || !splashOver || locked) return
 
     fun done() {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ASKED, true).apply()

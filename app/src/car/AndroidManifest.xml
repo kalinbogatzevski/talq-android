@@ -5,7 +5,7 @@
     <application>
         <meta-data
             android:name="androidx.car.app.minCarApiLevel"
-            android:value="1" />
+            android:value="7" />
         <service
             android:name="talq.app.car.TalqCarService"
             android:exported="true">

@@ -14,7 +14,8 @@ leave the phone; the rest is kept as it is.
 
 - **Your account**: your server's address and your login name, and the **app password** your server
   issues at sign-in (the app password encrypted). Your own password is typed in your browser; the app
-  never sees it.
+  never sees it. Only if you choose "Log in with a password" do you type it in the app: it goes to your server once,
+  over https, and is not kept.
 - **Your organisation**, only if you entered an organisation's invite code ("Use with an
   organisation"): its name, logo, colour, default theme and welcome line, its server and ERP
   addresses, the other ways in to its server that it lists and you took (see "Where data goes"), and the key
@@ -57,6 +58,8 @@ leave the phone; the rest is kept as it is.
   folders (their names, their order and, by room code, which conversations are in them), and for each
   one-to-one conversation a number made from the other person's name, by which a notification is told
   apart; and the language you chose for transcribing a conversation's voice messages, with the last two you chose.
+- **Your latest calls**: for up to 200 calls of your account, read from the call notices in your conversations on your
+  Nextcloud, the conversation's code, what became of the call, when, and how long. No names. Deleted at sign-out.
 - **What Android shows for the app**: notifications, with the message in them (for a conversation
   marked sensitive neither the message nor any name); a ringing call, with the caller's name, also
   over the lock screen; and the names and pictures of up to five recent conversations, never sensitive
@@ -273,6 +276,9 @@ Asked for when they are first needed; chats work without them:
 - **Location**: when you first tap Location to share where you are. Approximate is enough.
 - **Names of Bluetooth devices** (Android 12 and later): when you open the audio output list in a call and a
   Bluetooth device has no name there.
+- **Contacts**: when you turn on "Caller names on a watch or in the car" in Settings. The app then adds one hidden contact
+  of its own (the caller's name and a made-up number) while a call lasts, and removes it afterwards. It never reads
+  your contacts. Your watch, headset or car gets that name and number and may keep them in its list of calls.
 
 Given by Android without asking: internet, and whether there is a network; running uploads in the
 background (foreground service, data sync) and keeping a call running there (foreground service for

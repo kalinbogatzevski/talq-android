@@ -180,6 +180,7 @@ class AppContainer(context: Context) {
 
     /** The camera background in calls (Off, Blur, Image) on this phone; follows "Keep my settings in sync" when on (not the own picture). */
     val callBackgrounds = talq.app.call.CallBackgroundStore(appContext)
+    val callerContact = talq.app.call.CallerContact(appContext)
 
     /** Organisation mode (0.11.0): an invite code's server, ERP address and look. Signing out keeps it. */
     val organisation = OrganisationController(appContext, scope)
@@ -222,6 +223,10 @@ class AppContainer(context: Context) {
 
     /** The user's own picture: changed or removed from the status sheet and Settings (see [OwnPictureController]). */
     val ownPicture = OwnPictureController(appContext, scope) { onUnauthorized() }
+
+    /** The account's calls (see [talq.app.call.CallLog]), and their reading from the chats. */
+    val callLog = talq.app.call.CallLog(appContext)
+    val callHistory = talq.app.call.CallHistory(scope, callLog)
 
     /** The one call this phone can be in (see [CallController]). */
     val calls = CallController(appContext, this)
@@ -337,6 +342,7 @@ class AppContainer(context: Context) {
         scope.launch { ownPicture.run(sessionState) }
         scope.launch { drafts.run(sessionState) }
         scope.launch { stickers.run(sessionState) }
+        scope.launch { callHistory.run(sessionState) }
         scope.launch { runSilencedUnread(sessionState, notifyLevels, network) }
         network.start(::onNetworkUsable)
     }
@@ -419,6 +425,7 @@ class AppContainer(context: Context) {
         forgetKept()
         talq.app.diag.DiagStore.clearLastPush(appContext)
         calls.timeline.clear()
+        callLog.clear()
         uploads.clearAll()
         voice.stop()
         received.clearAll()
@@ -655,6 +662,7 @@ class AppContainer(context: Context) {
             // Leave a running call while the account still works (after the revoke, leaving answers 401).
             ringer.signedOut()
             calls.signedOut()
+            callHistory.signedOut()
             try {
                 pushRegistrar.onLoggedOut()
             } catch (e: CancellationException) {
@@ -743,6 +751,7 @@ class AppContainer(context: Context) {
                 typing.abort()
                 ringer.signedOut()
                 calls.abort()
+                callHistory.signedOut()
                 // Push belongs to the account that just went away.
                 dropPush()
                 voiceMessages.signedOut()

@@ -39,7 +39,7 @@ TalQ is a native client for Nextcloud Talk. It is the Android sibling of TalQ fo
 
 <b>And</b>
 <ul>
-<li>Sign in through your browser (Nextcloud Login Flow v2): the app never sees your password. Its app password is encrypted with a key in the Android Keystore and revoked when you sign out.</li>
+<li>Sign in through your browser (Nextcloud Login Flow v2), or with a password that is not kept. The app password is encrypted with a key in the Android Keystore and revoked when you sign out.</li>
 <li>App lock: your fingerprint, face or phone PIN when TalQ comes back after a while. Calls still ring.</li>
 <li>Phones, tablets and foldables, with touch, mouse and keyboard. Four themes, as on desktop (Ember, Warm, Vivid, Paper), or following the phone's light/dark setting.</li>
 <li>Use with an organisation: an invite code from your organisation sets its server and look. Optional shift status from your organisation's ERP.</li>

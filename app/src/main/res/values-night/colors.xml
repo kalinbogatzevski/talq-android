@@ -1,4 +1,6 @@
 <resources>
     <!-- Window ground before Compose draws (Vivid). -->
     <color name="window_background">#271D12</color>
+    <color name="splash_ink">#21E3C8</color>
+    <color name="splash_name">#F5EEE4</color>
 </resources>

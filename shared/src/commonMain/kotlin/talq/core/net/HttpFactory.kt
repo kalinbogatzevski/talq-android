@@ -85,6 +85,18 @@ fun newTalkHttpClient(userAgent: String = TalqCore.userAgent, route: EntryRoute?
     return if (route == null) platformHttpClient(setup) else platformEntryHttpClient(route, setup)
 }
 
+/** The client that carries a typed password ([talq.core.auth.PasswordSignIn]): no cookies, no redirects. */
+fun newPasswordHttpClient(userAgent: String = TalqCore.userAgent): HttpClient = platformHttpClient {
+    expectSuccess = false
+    followRedirects = false
+    install(UserAgent) { agent = userAgent }
+    install(HttpTimeout) {
+        connectTimeoutMillis = 15_000
+        requestTimeoutMillis = 30_000
+        socketTimeoutMillis = 30_000
+    }
+}
+
 /**
  * The client of the entry points' own checks ([EntryProber]): no cookies, no redirects, [ENTRY_CHECK_TIMEOUT_MS]
  * for everything. Never routed: a check names the entry it means.

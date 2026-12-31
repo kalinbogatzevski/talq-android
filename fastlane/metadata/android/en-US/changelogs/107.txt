@@ -1,0 +1,3 @@
+Tap a sticker somebody sent you: if you don't have its set yet, one button adds the whole set to your stickers.
+
+Signing in goes on when the server has an error for a moment.

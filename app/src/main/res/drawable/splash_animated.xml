@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The opening: the ring of the Q goes round, three typing dots light up in it, then the tail strikes and one soft wave
+  spreads. One second; it ends as the launcher icon's mark. 288dp canvas, the mark well inside the circle Android keeps.
+-->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector android:width="288dp" android:height="288dp" android:viewportWidth="108" android:viewportHeight="108">
+            <group android:name="wave" android:pivotX="54" android:pivotY="52" android:scaleX="0.5" android:scaleY="0.5">
+                <path android:name="waveLine" android:pathData="M20,52 a34,34 0 1 1 68,0 a34,34 0 1 1 -68,0" android:strokeColor="@color/splash_ink" android:strokeWidth="1.6" android:strokeAlpha="0" />
+            </group>
+            <path android:name="ring" android:pathData="M65.375,64.633 A17,17 0 1 1 42.625,39.367 A17,17 0 1 1 65.375,64.633" android:strokeColor="@color/splash_ink" android:strokeLineCap="round" android:strokeWidth="7.5" android:trimPathEnd="0" />
+            <group android:name="dotA" android:pivotX="46.8" android:pivotY="52" android:scaleX="0" android:scaleY="0">
+                <path android:pathData="M44.2,52 a2.6,2.6 0 1 1 5.2,0 a2.6,2.6 0 1 1 -5.2,0" android:fillColor="@color/splash_ink" />
+            </group>
+            <group android:name="dotB" android:pivotX="54" android:pivotY="52" android:scaleX="0" android:scaleY="0">
+                <path android:pathData="M51.4,52 a2.6,2.6 0 1 1 5.2,0 a2.6,2.6 0 1 1 -5.2,0" android:fillColor="@color/splash_ink" />
+            </group>
+            <group android:name="dotC" android:pivotX="61.2" android:pivotY="52" android:scaleX="0" android:scaleY="0">
+                <path android:pathData="M58.6,52 a2.6,2.6 0 1 1 5.2,0 a2.6,2.6 0 1 1 -5.2,0" android:fillColor="@color/splash_ink" />
+            </group>
+            <path android:name="tail" android:pathData="M61,60 L72.5,71.5" android:strokeColor="@color/splash_ink" android:strokeLineCap="round" android:strokeWidth="7.5" android:trimPathEnd="0" />
+        </vector>
+    </aapt:attr>
+    <target android:name="ring">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="trimPathEnd" android:duration="460" android:startOffset="0" android:valueFrom="0" android:valueTo="1" android:interpolator="@android:interpolator/decelerate_cubic" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="dotA">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="scaleX" android:duration="170" android:startOffset="260" android:valueFrom="0" android:valueTo="1" android:interpolator="@android:interpolator/overshoot" />
+                <objectAnimator android:propertyName="scaleX" android:duration="100" android:startOffset="630" android:valueFrom="1" android:valueTo="0" android:interpolator="@android:interpolator/linear" />
+                <objectAnimator android:propertyName="scaleY" android:duration="170" android:startOffset="260" android:valueFrom="0" android:valueTo="1" android:interpolator="@android:interpolator/overshoot" />
+                <objectAnimator android:propertyName="scaleY" android:duration="100" android:startOffset="630" android:valueFrom="1" android:valueTo="0" android:interpolator="@android:interpolator/linear" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="dotB">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="scaleX" android:duration="170" android:startOffset="360" android:valueFrom="0" android:valueTo="1" android:interpolator="@android:interpolator/overshoot" />
+                <objectAnimator android:propertyName="scaleX" android:duration="100" android:startOffset="630" android:valueFrom="1" android:valueTo="0" android:interpolator="@android:interpolator/linear" />
+                <objectAnimator android:propertyName="scaleY" android:duration="170" android:startOffset="360" android:valueFrom="0" android:valueTo="1" android:interpolator="@android:interpolator/overshoot" />
+                <objectAnimator android:propertyName="scaleY" android:duration="100" android:startOffset="630" android:valueFrom="1" android:valueTo="0" android:interpolator="@android:interpolator/linear" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="dotC">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="scaleX" android:duration="170" android:startOffset="460" android:valueFrom="0" android:valueTo="1" android:interpolator="@android:interpolator/overshoot" />
+                <objectAnimator android:propertyName="scaleX" android:duration="100" android:startOffset="630" android:valueFrom="1" android:valueTo="0" android:interpolator="@android:interpolator/linear" />
+                <objectAnimator android:propertyName="scaleY" android:duration="170" android:startOffset="460" android:valueFrom="0" android:valueTo="1" android:interpolator="@android:interpolator/overshoot" />
+                <objectAnimator android:propertyName="scaleY" android:duration="100" android:startOffset="630" android:valueFrom="1" android:valueTo="0" android:interpolator="@android:interpolator/linear" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="tail">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="trimPathEnd" android:duration="170" android:startOffset="600" android:valueFrom="0" android:valueTo="1" android:interpolator="@android:interpolator/decelerate_cubic" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="wave">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="scaleX" android:duration="310" android:startOffset="690" android:valueFrom="0.5" android:valueTo="1" android:interpolator="@android:interpolator/decelerate_cubic" />
+                <objectAnimator android:propertyName="scaleY" android:duration="310" android:startOffset="690" android:valueFrom="0.5" android:valueTo="1" android:interpolator="@android:interpolator/decelerate_cubic" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="waveLine">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="strokeAlpha" android:duration="310" android:startOffset="690" android:valueFrom="0.5" android:valueTo="0" android:interpolator="@android:interpolator/linear" />
+            </set>
+        </aapt:attr>
+    </target>
+</animated-vector>

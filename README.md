@@ -35,7 +35,8 @@ Some features show only where your server has them.
 
 - **Sign in through your browser** (Nextcloud Login Flow v2): the app never sees your password. The
   app password it gets is encrypted with a key held in the Android Keystore and revoked on the server
-  when you sign out (if the server can be reached then).
+  when you sign out (if the server can be reached then). Without a browser you can log in with name and password: the
+  app sends them to your server once and keeps only the app password.
 - **Conversations**: unread counts with mentions marked, and a grey count for what is muted; a
   presence dot (online, away, do not disturb) on one-to-one chats; sort, filter and search the list
   (the search also finds people on your server you have no chat with yet); a menu for each chat (read or unread, favourite, notifications, archive, important, call, move to a

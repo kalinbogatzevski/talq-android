@@ -39,7 +39,7 @@ data class AudioOutput(val id: String, val name: String, val kind: Kind) {
  *
  * Main thread.
  */
-class CallTelecom(context: Context, private val scope: CoroutineScope) {
+class CallTelecom(context: Context, private val scope: CoroutineScope, private val callerContact: CallerContact) {
     /** What the system tells the call. */
     interface Listener {
         /** Hung up from outside the app (a headset button, a watch, the system). */
@@ -100,7 +100,7 @@ class CallTelecom(context: Context, private val scope: CoroutineScope) {
     fun ring(name: String, token: String, listener: RingListener) {
         if (ring != null || commands != null) return
         ring = Ring(token, listener)
-        add(name, token, incoming = true, video = false)
+        add(name, incoming = true, video = false)
     }
 
     /** Answered in the app: the system's call stops ringing now, not only once the call runs. */
@@ -128,29 +128,31 @@ class CallTelecom(context: Context, private val scope: CoroutineScope) {
         }
         end(DisconnectCause.LOCAL)
         callListener = listener
-        add(peerName, token, incoming, video)
+        add(peerName, incoming, video)
     }
 
-    private fun add(peerName: String, token: String, incoming: Boolean, video: Boolean) {
+    private fun add(peerName: String, incoming: Boolean, video: Boolean) {
         _endpoints.value = emptyList()
         _endpoint.value = null
         val rings = ring != null
         val cmds = Channel<Cmd>(Channel.UNLIMITED)
         commands = cmds
         val callType = if (video) CallAttributesCompat.CALL_TYPE_VIDEO_CALL else CallAttributesCompat.CALL_TYPE_AUDIO_CALL
-        val attributes = CallAttributesCompat(
+        fun attributes(number: String?) = CallAttributesCompat(
             displayName = peerName.ifBlank { "Call" },
-            // "sip:" is what Android 8 and 8.1 accept; the token only identifies the call.
-            address = Uri.parse("sip:$token"),
+            // "sip:" is what Android 8 and 8.1 accept.
+            address = Uri.fromParts("sip", number ?: callerId(peerName), null),
             direction = if (incoming) CallAttributesCompat.DIRECTION_INCOMING else CallAttributesCompat.DIRECTION_OUTGOING,
             callType = callType,
             callCapabilities = CallAttributesCompat.SUPPORTS_SET_INACTIVE,
         )
         job = scope.launch {
+            var contact: CallerContact.Entry? = null
             try {
                 register()
+                contact = callerContact.put(peerName)
                 manager.addCall(
-                    attributes,
+                    attributes(contact?.number),
                     // Told only of what is done outside the app (a car, a headset, a watch, the system).
                     onAnswer = {
                         val r = ring
@@ -237,6 +239,8 @@ class CallTelecom(context: Context, private val scope: CoroutineScope) {
                     Log.w(TAG, "the system did not take the call (${e::class.simpleName}); routing audio here")
                     startFallback(video)
                 }
+            } finally {
+                contact?.let { callerContact.remove(it) }
             }
         }
     }
@@ -289,6 +293,15 @@ class CallTelecom(context: Context, private val scope: CoroutineScope) {
         _endpoints.value = emptyList()
         _endpoint.value = null
     }
+
+    /**
+     * The "phone number" of a call from [name], which a watch, a headset or a car may show instead of the name:
+     * Bluetooth passes the address on as the number, on one path with everything but the dialling characters taken
+     * out (0-9 * # + , ; and a capital N). With the conversation's token here a watch showed "924". So: the name,
+     * without those characters. With [CallerContact] on, its made-up number goes instead.
+     */
+    private fun callerId(name: String): String =
+        name.replace('N', 'n').filterNot { it.isDigit() || it in "*#+,;" }.trim().ifEmpty { "TalQ" }
 
     private fun register() {
         if (registered) return

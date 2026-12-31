@@ -1,0 +1,1 @@
+Signing in no longer starts over: if Android closes the app, or cuts it off the network, while you type your password in the browser, your account opens when you come back.

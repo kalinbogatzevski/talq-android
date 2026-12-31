@@ -1,5 +1,11 @@
 package talq.core.smoke
 
+import talq.core.auth.LOGIN_FLOW_MILLIS
+import talq.core.auth.LoginFlow
+import talq.core.auth.PasswordSignIn
+import talq.core.auth.LoginFlowSession
+import talq.core.TalqCore
+import talq.core.auth.PendingSignIn
 import talq.core.org.BrandPayload
 import talq.core.org.DesktopKeys
 import talq.core.org.PAYLOAD_SIZE
@@ -43,6 +49,17 @@ import talq.core.org.acceptedEntries
 import talq.core.org.entriesAwaitingTap
 import talq.core.org.toHex
 import talq.core.org.writeBrandFile
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.URI
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import talq.core.TalkError
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
@@ -84,6 +101,8 @@ object OrgCheck {
             testColours()
             testTool()
             testLogin()
+            testFailedSignIns()
+            testPasswordSignIns()
             testHello()
             if (failures == 0) 0 else 1
         } catch (e: Throwable) {
@@ -590,6 +609,20 @@ object OrgCheck {
         check("flow: other host", !orgFlowAllowed(fixed, "https://evil.example/login/v2/flow/abc", "https://cloud.example.com/login/v2/poll"))
         check("flow: other poll host", !orgFlowAllowed(fixed, "https://cloud.example.com/login/v2/flow/abc", "https://evil.example/poll"))
         check("flow: http", !orgFlowAllowed(fixed, "http://cloud.example.com/login/v2/flow/abc", "https://cloud.example.com/login/v2/poll"))
+
+    // A sign-in kept while the browser is in front.
+    val waiting = PendingSignIn(
+        "https://cloud.example.com", LoginFlowSession("https://cloud.example.com/login/v2/flow/abc", "https://cloud.example.com/login/v2/poll", "t"),
+        orgServer = null, startedAt = 1_000_000L,
+    )
+    check("kept sign-in: read back", PendingSignIn.fromJson(waiting.toJson()) == waiting)
+    val ofOrg = waiting.copy(orgServer = fixed)
+    check("kept sign-in: with an organisation", PendingSignIn.fromJson(ofOrg.toJson()) == ofOrg)
+    check("kept sign-in: incomplete", PendingSignIn.fromJson(waiting.copy(session = waiting.session.copy(pollToken = "")).toJson()) == null)
+    check("kept sign-in: rubbish", PendingSignIn.fromJson("no") == null)
+    check("kept sign-in: time left", waiting.remainingMillis(1_060_000L) == LOGIN_FLOW_MILLIS - 60_000L)
+    check("kept sign-in: over", waiting.remainingMillis(1_000_000L + LOGIN_FLOW_MILLIS) == 0L)
+    check("kept sign-in: clock went back", waiting.remainingMillis(999_999L) == 0L)
         check("flow: other port", !orgFlowAllowed(fixed, "https://cloud.example.com:8443/login", "https://cloud.example.com/poll"))
         check("flow: explicit 443", orgFlowAllowed(fixed, "https://cloud.example.com:443/login", "https://cloud.example.com/poll"))
         check("flow: user part", !orgFlowAllowed(fixed, "https://cloud.example.com@evil.example/login", "https://cloud.example.com/poll"))
@@ -598,6 +631,234 @@ object OrgCheck {
         check("server: other path", !sameServer(fixed, "https://cloud.example.com/nc"))
         check("server: http", !sameServer(fixed, "http://cloud.example.com"))
         check("server: other host", !sameServer(fixed, "https://cloud2.example.com"))
+    }
+
+    // ---------------------------------------------------------------------------- sign-ins that go wrong
+
+    /**
+     * A small sign-in server on this machine. The browser's side fails in the ways seen from real phones; the app hears
+     * about none of them (its poll just stays unanswered), so it must neither give up nor take a refusal for a yes.
+     */
+    private class SignInServer : AutoCloseable {
+        private val http = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0)
+        val url = "http://127.0.0.1:${http.address.port}"
+        private val granted = mutableSetOf<String>()
+        private var started = 0
+        @Volatile var polls = 0
+        /** The next polls end without an answer. */
+        @Volatile var cutPolls = 0
+        /** The next polls are answered with these. */
+        val pollErrors = java.util.concurrent.ConcurrentLinkedQueue<Int>()
+
+        init {
+            http.createContext("/") { e ->
+                try {
+                    answer(e)
+                } finally {
+                    e.close()
+                }
+            }
+            http.start()
+        }
+
+        @Synchronized
+        private fun answer(e: HttpExchange) {
+            val body = e.requestBody.readBytes().decodeToString()
+            when (e.requestURI.path) {
+                "/index.php/login/v2" -> {
+                    startedBy = e.requestHeaders.getFirst("User-Agent").orEmpty()
+                    val token = "t${++started}"
+                    send(e, 200, """{"poll":{"token":"$token","endpoint":"$url/login/v2/poll"},"login":"$url/login/v2/flow/$token"}""")
+                }
+                "/login/v2/poll" -> {
+                    polls++
+                    polledBy = e.requestHeaders["User-Agent"].orEmpty().joinToString("|")
+                    if (cutPolls > 0) {
+                        cutPolls--
+                        return
+                    }
+                    pollErrors.poll()?.let { return send(e, it, "") }
+                    // Handed out once, as Nextcloud does.
+                    if (granted.remove(body.substringAfter("token="))) {
+                        send(e, 200, """{"server":"$url","loginName":"u1","appPassword":"p1"}""")
+                    } else {
+                        send(e, 404, "[]")
+                    }
+                }
+                "/wrong-password" -> send(e, 303, "")
+                "/app-password-refused" -> send(e, 403, "Access forbidden")
+                // The password was right, but the connection ends before the browser has the answer.
+                "/answer-lost" -> Unit
+                "/approve" -> {
+                    granted += body
+                    send(e, 200, "")
+                }
+                "/status.php" -> {
+                    hello = e.requestHeaders["User-Agent"].orEmpty().joinToString("|") + " " + e.requestHeaders.getFirst("Authorization")
+                    send(e, if (helloFails) 500 else 200, "{}")
+                }
+                "/ocs/v2.php/core/getapppassword" -> when (basic(e).also { askedBy = e.requestHeaders["User-Agent"].orEmpty().joinToString("|") }) {
+                    "u1:right" -> ocs(e, 200, """{"apppassword":"made1"}""")
+                    "$MAIL:right" -> ocs(e, 200, """{"apppassword":"made2"}""")
+                    // This server refuses app passwords altogether.
+                    "u2:right" -> ocs(e, 403, "[]")
+                    "u1:$OWN" -> ocs(e, 403, "[]", "Password confirmation is required")
+                    // The same words for something that is no app password.
+                    "u3:right" -> ocs(e, 403, "[]", "Password confirmation is required")
+                    "u4:right" -> {
+                        e.responseHeaders.add("Location", "$url/elsewhere")
+                        send(e, 302, "")
+                    }
+                    "u5:right" -> send(e, 429, "")
+                    else -> ocs(e, 401, "[]", "Unauthorised")
+                }
+                // As Nextcloud: an app password made after signing in with an address belongs to the user id.
+                "/ocs/v2.php/cloud/user" -> when (basic(e)) {
+                    "$MAIL:right", "u1:made2" -> ocs(e, 200, """{"id":"u1"}""")
+                    else -> ocs(e, 401, "[]", "Unauthorised")
+                }
+                "/elsewhere" -> {
+                    followed = true
+                    send(e, 200, "")
+                }
+                else -> send(e, 500, "")
+            }
+        }
+
+        @Volatile var followed = false
+        @Volatile var startedBy = ""
+        @Volatile var askedBy = ""
+        @Volatile var hello = ""
+        @Volatile var helloFails = false
+        @Volatile var polledBy = ""
+
+        private fun basic(e: HttpExchange): String =
+            java.util.Base64.getDecoder().decode(e.requestHeaders.getFirst("Authorization").orEmpty().removePrefix("Basic ")).decodeToString()
+
+        private fun ocs(e: HttpExchange, status: Int, data: String, message: String = "") =
+            send(e, status, """{"ocs":{"meta":{"status":"x","statuscode":$status,"message":"$message"},"data":$data}}""")
+
+        private fun send(e: HttpExchange, status: Int, text: String) {
+            val bytes = text.encodeToByteArray()
+            e.sendResponseHeaders(status, if (bytes.isEmpty()) -1 else bytes.size.toLong())
+            if (bytes.isNotEmpty()) e.responseBody.write(bytes)
+        }
+
+        /** What the browser does. The status, or null when no answer came. */
+        fun browser(path: String, body: String = "x"): Int? {
+            val c = URI(url + path).toURL().openConnection() as HttpURLConnection
+            return try {
+                c.instanceFollowRedirects = false
+                c.requestMethod = "POST"
+                c.doOutput = true
+                c.outputStream.use { it.write(body.encodeToByteArray()) }
+                c.responseCode
+            } catch (_: java.io.IOException) {
+                null
+            } finally {
+                c.disconnect()
+            }
+        }
+
+        override fun close() = http.stop(0)
+    }
+
+    private fun testFailedSignIns() = runBlocking {
+        println("sign-ins that go wrong in the browser")
+        SignInServer().use { server ->
+            val flow = LoginFlow(server.url)
+            try {
+                for ((name, path, status) in listOf(
+                    Triple("wrong password", "/wrong-password", 303),
+                    Triple("login accepted, answer lost", "/answer-lost", null),
+                    Triple("app password refused", "/app-password-refused", 403),
+                )) {
+                    val session = flow.start()
+                    val waiting = async { runCatching { flow.await(session, intervalMillis = 20, timeoutMillis = 60_000) } }
+                    check("$name: the browser's side", server.browser(path) == status)
+                    val before = server.polls
+                    val polledOn = withTimeoutOrNull(10_000) { while (server.polls < before + 3) delay(10) } != null
+                    check("$name: the app goes on waiting", polledOn && waiting.isActive)
+                    server.browser("/approve", session.pollToken)
+                    val got = withTimeoutOrNull(10_000) { waiting.await() }?.getOrNull()
+                    check("$name: the next try signs in", got?.loginName == "u1" && got.appPassword == "p1")
+                    waiting.cancel()
+                }
+
+                // Stuck in the browser, back to the app, "Log in" again: the new sign-in is a different one.
+                val first = flow.start()
+                val second = flow.start()
+                server.browser("/approve", second.pollToken)
+                check("started again: the left one stays unanswered", flow.poll(first) == null)
+                check("started again: the new one signs in", flow.poll(second)?.loginName == "u1")
+                check("the answer is given once", flow.poll(second) == null)
+                check("the server hears the device's name, then the version", server.startedBy == TalqCore.LOGIN_DEVICE_NAME && server.polledBy == TalqCore.userAgent)
+
+                val cut = flow.start()
+                server.browser("/approve", cut.pollToken)
+                server.cutPolls = 3
+                val after = withTimeoutOrNull(10_000) { runCatching { flow.await(cut, intervalMillis = 20) }.getOrNull() }
+                check("polls without an answer: goes on, signs in", after?.loginName == "u1" && server.cutPolls == 0)
+
+                val busy = flow.start()
+                server.browser("/approve", busy.pollToken)
+                server.pollErrors += listOf(503, 429, 500)
+                val later = withTimeoutOrNull(10_000) { runCatching { flow.await(busy, intervalMillis = 20) }.getOrNull() }
+                check("the server's own errors: goes on, signs in", later?.loginName == "u1" && server.pollErrors.isEmpty())
+
+                val refused = flow.start()
+                server.pollErrors += 403
+                val no = withTimeoutOrNull(10_000) { runCatching { flow.await(refused, intervalMillis = 20) }.exceptionOrNull() }
+                check("a refused poll: ends", no is TalkError.Forbidden)
+
+                val never = flow.start()
+                val e = runCatching { flow.await(never, intervalMillis = 20, timeoutMillis = 100) }.exceptionOrNull()
+                check("never finished: ends as not in time", e is TalkError.Http && e.status == 408)
+            } finally {
+                flow.close()
+            }
+        }
+    }
+
+    private const val MAIL = "u1@example.com"
+    private const val OWN = "abcde-ABCDE-12345-fghij-FGHIJ"
+
+    private fun testPasswordSignIns() = runBlocking {
+        println("sign-ins with a password typed in the app")
+        SignInServer().use { server ->
+            val signIn = PasswordSignIn(server.url)
+            suspend fun tried(name: String, password: String) = runCatching { signIn.signIn(name, password) }
+            try {
+                val ok = tried("u1", "right").getOrNull()
+                check("password: signs in with the app password", ok?.loginName == "u1" && ok.appPassword == "made1" && ok.server == server.url)
+                val mail = tried(MAIL, "right").getOrNull()
+                check("e-mail address: the account's own login name", mail?.loginName == "u1" && mail.appPassword == "made2")
+                server.hello = ""
+                check("wrong password", tried("u1", "wrong").exceptionOrNull() is TalkError.Unauthorized)
+                check("wrong password: the server heard the version, without the password", server.hello == TalqCore.userAgent + " null")
+                check("the app password is named after the device", server.askedBy == TalqCore.LOGIN_DEVICE_NAME)
+                server.helloFails = true
+                check("no status page: signs in all the same", tried("u1", "right").getOrNull()?.appPassword == "made1")
+                check("no app passwords here: refused, nothing kept", tried("u2", "right").exceptionOrNull() is TalkError.Forbidden)
+                check("an app password typed in is used as it is", tried("u1", OWN).getOrNull()?.appPassword == OWN)
+                check("a real password is never kept as one", tried("u3", "right").exceptionOrNull() is TalkError.Forbidden)
+                val moved = tried("u4", "right").exceptionOrNull()
+                check("a redirect is not followed", moved is TalkError.Http && moved.status == 302 && !server.followed)
+                val many = tried("u5", "right").exceptionOrNull()
+                check("too many tries", many is TalkError.Http && many.status == 429)
+            } finally {
+                signIn.close()
+            }
+            val gone = PasswordSignIn(server.url)
+            server.close()
+            check("no server: a network error", runCatching { gone.signIn("u1", "right") }.exceptionOrNull() is TalkError.Network)
+            gone.close()
+        }
+        check("never over plain http", !PasswordSignIn.isSafe("http://cloud.example.com") && !PasswordSignIn.isSafe("http://localhost.example.com:80"))
+        check("over https", PasswordSignIn.isSafe("https://cloud.example.com"))
+        val plain = PasswordSignIn("http://cloud.example.com")
+        check("plain http is refused before anything is sent", runCatching { plain.signIn("a", "b") }.exceptionOrNull() is TalkError.Protocol)
+        plain.close()
     }
 
     // ---------------------------------------------------------------------------- TalQ for desktop's hello

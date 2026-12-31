@@ -44,6 +44,8 @@ sealed interface RecordingState {
         val holding: Boolean = false,
         /** Stopped and being finished and handed to the upload: takes nothing more. */
         val finishing: Boolean = false,
+        /** In the car: recorded and kept until the user says what to do with it ([VoiceMessages.stop] or [VoiceMessages.cancel]). */
+        val over: Boolean = false,
     ) : RecordingState
 }
 
@@ -88,9 +90,14 @@ class VoiceMessages(
         val roomName: String,
         val topicTitle: String,
         val recorder: VoiceRecorder,
+        /** Recorded on the car's screen: what the phone shows has no say, and [say] tells its notices. */
+        val say: ((String) -> Unit)? = null,
     ) {
         var ending: Ending? = null
         var roomWatch: Job? = null
+
+        /** Recorded, and nothing said yet about sending it (the car's screen asks). */
+        var waiting: Recorded? = null
 
         /**
          * The start room has been seen in the conversation list during this recording. Only then
@@ -112,9 +119,17 @@ class VoiceMessages(
     /**
      * Start recording for [place] ([roomName] and [topicTitle] are kept for the notice: a room that
      * is gone by then is no longer in the list). [holding]: started by touch and hold. Returns null
-     * when recording started, else the one line saying why not.
+     * when recording started, else the one line saying why not. [input] and [say]: the car's microphone and its notices.
      */
-    fun start(session: TalkSession, place: VoicePlace, roomName: String, topicTitle: String, holding: Boolean): String? {
+    fun start(
+        session: TalkSession,
+        place: VoicePlace,
+        roomName: String,
+        topicTitle: String,
+        holding: Boolean,
+        input: (() -> VoiceInput)? = null,
+        say: ((String) -> Unit)? = null,
+    ): String? {
         // Only a recording still being finished can be here (leaving its room ended it).
         if (take != null) return "The last recording is still being saved."
         if (!CallActivity.granted(appContext, Manifest.permission.RECORD_AUDIO)) return "Voice messages need the microphone."
@@ -123,8 +138,9 @@ class VoiceMessages(
         if (!dir.mkdirs()) return "No room on the phone for a recording."
         player.stop()
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date())
-        val recorder = VoiceRecorder(File(dir, "voice-message-$stamp.wav"))
-        val t = Take(session, place, roomName, topicTitle.trim(), recorder)
+        val target = File(dir, "voice-message-$stamp.wav")
+        val recorder = if (input != null) VoiceRecorder(target, input) else VoiceRecorder(target)
+        val t = Take(session, place, roomName, topicTitle.trim(), recorder, say)
         take = t
         _state.value = RecordingState.Recording(place, holding = holding)
         takeFocus()
@@ -172,6 +188,12 @@ class VoiceMessages(
         t.ending = Ending.Send(openNow)
         _state.update { s -> if (s is RecordingState.Recording) s.copy(finishing = true, holding = false) else s }
         t.recorder.stop()
+        t.waiting?.let { ended(t, Result.success(it)) }
+    }
+
+    /** The car's screen: enough said. The recording waits for [stop] (send it) or [cancel]. */
+    fun finish() {
+        take?.takeIf { it.say != null && it.ending == null }?.recorder?.stop()
     }
 
     /** Discard the recording without a word (the bin, sliding away). */
@@ -181,19 +203,19 @@ class VoiceMessages(
 
     /** A room screen for [token] came up: a recording that started in another room ends and is sent there. */
     fun roomShown(token: String) {
-        val t = take ?: return
+        val t = take?.takeIf { it.say == null } ?: return
         if (navigationEndsRecording(t.ending == null, t.place, token)) stop(VoicePlace(token, 0))
     }
 
     /** The screen of room [token] went away (not a turn of the phone): a recording that started there is sent. */
     fun roomLeft(token: String) {
-        val t = take ?: return
+        val t = take?.takeIf { it.say == null } ?: return
         if (t.place.token == token) stop(VoicePlace.NONE)
     }
 
     /** The app is leaving the front with [onScreen] open: the microphone stops, the message is sent. */
     fun appLeft(onScreen: VoicePlace) {
-        stop(onScreen)
+        if (take?.say == null) stop(onScreen)
     }
 
     /** Sign-out: nothing of the account may be sent later. Before the outgoing folder is cleared. */
@@ -210,9 +232,17 @@ class VoiceMessages(
             take = null
             _state.value = RecordingState.Idle
         }
+        t.waiting?.let { ended(t, Result.success(it)) }
     }
 
     private fun ended(t: Take, result: Result<Recorded>) {
+        val whole = result.getOrNull()
+        if (t.ending == null && whole != null && whole.durationMillis >= MIN_VOICE_MILLIS && t.say != null) {
+            t.waiting = whole
+            dropFocus()
+            _state.update { s -> if (take === t && s is RecordingState.Recording) s.copy(elapsedMillis = whole.durationMillis, over = true) else s }
+            return
+        }
         t.roomWatch?.cancel()
         if (take === t) {
             take = null
@@ -220,6 +250,7 @@ class VoiceMessages(
         }
         if (take == null) dropFocus()
         val file = t.recorder.file
+        val say = t.say ?: ::say
         val recorded = result.getOrNull()
         when (val ending = t.ending) {
             is Ending.Discard -> {
@@ -229,7 +260,7 @@ class VoiceMessages(
             null -> {
                 // Failed on its own (the microphone went away).
                 delete(file)
-                say(result.exceptionOrNull()?.message ?: "Recording failed.")
+                say(if (recorded != null) "Too short: not sent." else result.exceptionOrNull()?.message ?: "Recording failed.")
             }
             is Ending.Send -> {
                 if (recorded == null) {
@@ -237,9 +268,11 @@ class VoiceMessages(
                     say(result.exceptionOrNull()?.message ?: "Recording failed.")
                     return
                 }
-                // Under a second is a mis-click: dropped without a word, before anything is said.
+                // Under a second is a mis-click: dropped without a word, before anything is said (in the car nothing
+                // else shows that it did not go).
                 if (recorded.durationMillis < MIN_VOICE_MILLIS) {
                     delete(file)
+                    t.say?.invoke("Too short: not sent.")
                     return
                 }
                 // A recording with no bytes is a failed capture; one that never rose off digital

@@ -1,0 +1,3 @@
+- New: your calls on a page of their own, next to Chats at the bottom. Calls made, answered, missed and declined on this phone, by day.
+- The button calls back; the name opens the chat. A group asks first, because it rings everyone.
+- Test version: also has TalQ's own screen for Android Auto, with Calls, Chats and voice messages.

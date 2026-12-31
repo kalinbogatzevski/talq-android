@@ -17,6 +17,7 @@ import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import talq.core.auth.PendingSignIn
 import talq.core.model.CredentialStore
 import talq.core.model.Credentials
 
@@ -77,6 +78,29 @@ class KeystoreCredentialStore(context: Context) : CredentialStore {
         store.edit { it[LAST_SERVER] = url }
     }
 
+    /**
+     * A sign-in that waits for the user in the browser, sealed like the password: its token fetches an app password.
+     * Null when there is none, or when it cannot be read (it is only good for minutes: the user signs in again).
+     */
+    suspend fun pendingSignIn(): PendingSignIn? {
+        val sealed = store.data.first()[PENDING] ?: return null
+        val plain = try {
+            withContext(Dispatchers.Default) { decrypt(sealed) }
+        } catch (e: UnreadableSecretException) {
+            return null
+        }
+        return PendingSignIn.fromJson(plain)
+    }
+
+    suspend fun keepPendingSignIn(pending: PendingSignIn) {
+        val sealed = withContext(Dispatchers.Default) { encrypt(pending.toJson()) }
+        store.edit { it[PENDING] = sealed }
+    }
+
+    suspend fun dropPendingSignIn() {
+        store.edit { it.remove(PENDING) }
+    }
+
     private fun key() = keystoreKey(KEY_ALIAS)
 
     /** base64(iv) ":" base64(ciphertext + tag). The Keystore picks the IV. */
@@ -120,5 +144,6 @@ class KeystoreCredentialStore(context: Context) : CredentialStore {
         val LOGIN = stringPreferencesKey("login_name")
         val PASSWORD = stringPreferencesKey("app_password_sealed")
         val LAST_SERVER = stringPreferencesKey("last_server")
+        val PENDING = stringPreferencesKey("pending_sign_in_sealed")
     }
 }

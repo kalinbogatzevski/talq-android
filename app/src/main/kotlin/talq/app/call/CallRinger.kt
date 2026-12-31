@@ -110,6 +110,7 @@ class CallRinger(context: Context, private val container: AppContainer) {
             if (!calls.busyWith(token)) {
                 if (current?.token == token) stopRinging()
                 calls.timeline.step(if (inCall) "call push while in a call: not ringing" else "call push while another call rings")
+                container.callLog.add(token, CallLog.Kind.MISSED)
                 if (room?.isOneToOne == false) offerJoin(Ringing(nid, token, name, "", oneToOne = false))
                 else {
                     CallNotifications.showMissed(appContext, nid, token, name, busy = true)
@@ -203,7 +204,10 @@ class CallRinger(context: Context, private val container: AppContainer) {
      */
     fun decline(nid: Long, done: () -> Unit = {}) {
         val ring = _ringing.value?.takeIf { it.nid == nid }
-        if (ring != null) stopRinging(cause = DisconnectCause.REJECTED)
+        if (ring != null) {
+            stopRinging(cause = DisconnectCause.REJECTED)
+            container.callLog.add(ring.token, CallLog.Kind.DECLINED)
+        }
         // A group call: declined here only. Dismissing the server's notification would reach this
         // phone too (a delete push) and take the Join notification down with it.
         if (ring?.oneToOne == false) {
@@ -261,6 +265,7 @@ class CallRinger(context: Context, private val container: AppContainer) {
         if (!answered) {
             container.calls.unprepare(ring.token)
             container.calls.ringOver(ring.token, DisconnectCause.LOCAL)
+            container.callLog.add(ring.token, CallLog.Kind.MISSED)
         }
         when {
             answered -> Unit
@@ -343,7 +348,12 @@ class CallRinger(context: Context, private val container: AppContainer) {
                     }
                     when (state) {
                         // A group call that is over leaves nothing (the server tells of missed group calls itself).
-                        NotificationState.Missed -> return if (_ringing.value?.oneToOne == false) stopRinging() else missed(ring)
+                        NotificationState.Missed -> return if (_ringing.value?.oneToOne == false) {
+                            stopRinging()
+                            container.callLog.add(ring.token, CallLog.Kind.MISSED)
+                        } else {
+                            missed(ring)
+                        }
                         NotificationState.Gone, NotificationState.Forbidden -> return stopRinging()
                         NotificationState.Ringing, null -> Unit
                     }
@@ -404,6 +414,7 @@ class CallRinger(context: Context, private val container: AppContainer) {
     private fun missed(ring: Ringing) {
         val now = _ringing.value?.takeIf { it.nid == ring.nid } ?: ring
         stopRinging(cause = DisconnectCause.MISSED)
+        container.callLog.add(now.token, CallLog.Kind.MISSED)
         // A group call may still be running: offer it, don't call it missed.
         if (now.oneToOne == false) offerJoin(now) else CallNotifications.showMissed(appContext, now.nid, now.token, now.callerName, busy = false)
     }
