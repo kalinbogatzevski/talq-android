@@ -7,8 +7,8 @@ own place, draft, unread count and notification level.
 
 <a href="https://play.google.com/store/apps/details?id=io.github.kalinbogatzevski.talq"><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Get it on Google Play" height="80"></a>
 
-Chat, topics, folders, files, polls, voice messages, notifications, and one-to-one and group
-calls. See `CHANGELOG.md` for what each version does.
+Chat, topics, folders, files, stickers, polls, voice messages, notifications, and one-to-one and
+group calls. See `CHANGELOG.md` for what each version does.
 
 **What you need:** an account on a Nextcloud server with the Talk app (TalQ is tested with Talk 24
 and 25). Calls also need the server's Talk High Performance Backend: without it chat works, but
@@ -75,6 +75,9 @@ Some features show only where your server has them.
   files" view per conversation.
 - **Videos play inside the chat**, right in their message and without downloading first, with a button
   for full screen. The screen stays on while one plays.
+- **Stickers**: a few sets come with the app, more are in the
+  [public collection](https://github.com/kalinbogatzevski/talq-stickers), and your server can have its own.
+  Tap a sticker somebody sent to see it large and to add its whole set. Other Talk apps show its emoji.
 - **Polls**: ask a question and vote; the card in the chat shows how the poll stands, and who won when
   it ends.
 - **Notifications** through your server's web push: on phones with Google Play services
@@ -94,6 +97,11 @@ Some features show only where your server has them.
   off or in another app. Calls need a Nextcloud with Talk's high-performance backend (an external
   signaling server); without one the call buttons do not show. Where the server names several, the
   phone uses the one that answers fastest.
+- **Your calls** on a page of their own, under the list: made, answered and missed with your account, on any
+  device, by day. The button calls back, the name opens the conversation.
+- **On your watch and in your car**: answer or decline with a headset button or a watch, and, if you turn it on,
+  let a device that shows "Unknown number" have the caller's name. With Android Auto, new messages are read out
+  and answered by voice.
 - **Use with an organisation (optional)**: an organisation's invite code sets its server, its name,
   logo, colour and default theme, and the ERP address for shift status. A code cannot be guessed or
   forged: the settings come from a file that only the code opens and only the developer can sign.
