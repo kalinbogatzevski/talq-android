@@ -1,5 +1,6 @@
 package talq.app.ui.chatlist
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import talq.core.model.TopicView
 import androidx.compose.ui.draw.rotate
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -232,6 +233,17 @@ fun ChatListScreen(
     val topicsUnder = container.appearance.topicView.collectAsStateWithLifecycle().value == TopicView.List
     var unfoldedRooms by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var foldedOpen by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    // The chats of the other accounts among them (AllAccounts.kt), with two accounts or more.
+    val accounts by container.accounts.all.collectAsStateWithLifecycle()
+    val here by container.slot.collectAsStateWithLifecycle()
+    val several = accounts.size > 1
+    val wantsAll by container.accounts.together.collectAsStateWithLifecycle()
+    val together = several && wantsAll
+    val otherLists by container.others.lists.collectAsStateWithLifecycle()
+    LifecycleResumeEffect(several) {
+        if (several) container.others.watch(true)
+        onPauseOrDispose { if (several) container.others.watch(false) }
+    }
     val serverRooms by session.rooms.rooms.collectAsStateWithLifecycle()
     val load by session.rooms.state.collectAsStateWithLifecycle()
     val start by container.saved.collectAsStateWithLifecycle()
@@ -402,13 +414,18 @@ fun ChatListScreen(
     val litFolder = storedFolder.takeIf { id -> stripSections.any { it.section.stripId == id } } ?: ALL_FOLDERS
     // "Archived" is of all folders, as its row under "All".
     val everyFolder = searching || filter == RoomFilter.Archived
-    val shownFolder = if (inStrip && filter != RoomFilter.Archived) litFolder else ALL_FOLDERS
+    val shownFolder = if (inStrip && !together && filter != RoomFilter.Archived) litFolder else ALL_FOLDERS
     val shown = remember(found, shownFolder, searching, folderUi.state) {
         if (shownFolder == ALL_FOLDERS || searching) found
         else found.filter { folderOf(folderUi.state, it.token) == shownFolder }
     }
-    val sections = remember(shown, folderUi.state, folderUi.grouped, searching, filtering, mutedShown, inStrip) {
-        if (folderUi.grouped && !inStrip) {
+    val everybody = remember(together, shown, mutedShown, otherLists, accounts, here, sort, filter, needle) {
+        if (!together) null else allRooms(
+            accounts, here, shown, mutedShown, otherLists, sort, filter,
+        ) { needle.isEmpty() || searchFold(it.displayName).contains(needle) }
+    }
+    val sections = remember(shown, folderUi.state, folderUi.grouped, searching, filtering, mutedShown, inStrip, together) {
+        if (folderUi.grouped && !inStrip && !together) {
             buildRoomSections(shown, folderUi.state, countMuted = false, searching = searching, filterActive = filtering) {
                 mutedShown[it.token] ?: 0
             }
@@ -420,7 +437,7 @@ fun ChatListScreen(
     val shownArchived = if (shownFolder == ALL_FOLDERS || searching) foundArchived else emptyList()
     // The one line in place of the rows: a search that found nothing, or nothing in what is shown.
     val nothing: String? = when {
-        shown.isNotEmpty() || shownArchived.isNotEmpty() -> null
+        shown.isNotEmpty() || shownArchived.isNotEmpty() || !everybody.isNullOrEmpty() -> null
         searching -> "No conversations match \"${query.trim()}\""
         filter != RoomFilter.All -> emptyLine(filter) + if (shownFolder != ALL_FOLDERS && found.isNotEmpty()) " in this folder" else ""
         shownFolder != ALL_FOLDERS -> "No conversations in this folder"
@@ -474,12 +491,14 @@ fun ChatListScreen(
         pairShown -> "pair"
         listError != null -> "error"
         nothing != null -> "x:nomatch"
+        everybody != null -> everybody.firstOrNull()?.key
         sections == null -> shown.firstOrNull()?.token
         else -> sections.firstOrNull()?.let { sectionKey(it.section) }
     } ?: if (drawn && shownArchived.isNotEmpty()) "x:archived" else null
     // The first conversation the list draws (in folders: the first one of the first open folder).
     val topRoom: String? = when {
         !drawn -> null
+        everybody != null -> everybody.firstOrNull()?.key
         sections == null -> shown.firstOrNull()?.token
         else -> sections.firstOrNull { !it.closed && it.members.isNotEmpty() }?.members?.first()?.token
     }
@@ -491,7 +510,7 @@ fun ChatListScreen(
     // frame), never against a finger or a fling. Scrolled further down: nothing moves. Saved, so
     // coming back to the list (or turning the phone) compares with what was shown before.
     val shownTop = rememberSaveable(saver = TopRow.Saver) { TopRow() }
-    val rowsDrawn = remember(shown, sections) { rowKeys(shown, sections) }
+    val rowsDrawn = remember(shown, sections, everybody) { everybody?.map { it.key } ?: rowKeys(shown, sections) }
     SideEffect {
         // In "Unread" the first one also goes because it was read. What moves up then is no arrival.
         val readAway = filter == RoomFilter.Unread && !searching
@@ -610,11 +629,13 @@ fun ChatListScreen(
                         FolderSection.Other -> StripFolder("", OTHER_SECTION_NAME, OtherFolderIcon, rows.rollup, rows.members.any { it.token in unsent })
                     }
                 },
-                shown = if (everyFolder) ALL_FOLDERS else litFolder,
+                shown = if (everyFolder || together) ALL_FOLDERS else litFolder,
                 openIn = selectedToken?.let { folderOf(folderUi.state, it) },
                 onPick = { id ->
                     // Its conversations open with their names; the same folder again puts them away.
-                    val again = pane.over && id == litFolder && !searching
+                    val again = pane.over && id == litFolder && !searching && !together
+                    // A folder is one account's.
+                    container.accounts.setTogether(false)
                     container.appearance.setShownFolder(id)
                     query = ""
                     showCalls = false
@@ -714,6 +735,16 @@ fun ChatListScreen(
                     if (short) {
                         IconButton(enabled = session.checked, onClick = newConversation) { Icon(Icons.Outlined.Edit, contentDescription = "New conversation", tint = colors.textSecondary) }
                         IconButton(onClick = onOpenSettings) { Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = colors.textSecondary) }
+                    }
+                }
+                if (several && !callsShown) AccountTabs(
+                    container.accounts, accounts, here, together,
+                    loud = { slot -> if (slot == here) counted.sumOf { if (it.isArchived || !live) 0 else roomFolderMember(it, countMuted = false, mutedPart = mutedOf[it.token] ?: 0).unread } else loudIn(otherLists[slot]) },
+                ) { slot ->
+                    val why = if (slot == null || slot == here) null else container.changeTo(slot)
+                    if (why != null) say(why) else {
+                        container.accounts.setTogether(slot == null)
+                        listState.requestScrollToItem(0)
                     }
                 }
                 // Also during a search, which looks inside what is shown.
@@ -836,6 +867,7 @@ fun ChatListScreen(
                             rail = rail,
                             draft = draftLines[room.token]?.text,
                             notSent = failed?.let { drafts.preview(it.text) },
+                            account = if (together) accounts.firstOrNull { it.slot == here } else null,
                             onClick = {
                                 focusManager.clearFocus()
                                 pane?.onClose?.invoke()
@@ -883,7 +915,26 @@ fun ChatListScreen(
                         if (under != null) ListTopicRows(under, onPicked = { pane?.onClose?.invoke() })
                         }
                     }
-                    if (sections == null) {
+                    if (everybody != null) {
+                        items(everybody, key = { it.key }) { row ->
+                            val from = row.from
+                            if (from == null) roomItem(row.room) else {
+                                fun open(topicId: Long) {
+                                    focusManager.clearFocus()
+                                    pane?.onClose?.invoke()
+                                    container.openIn(from.account.slot, row.room.token, topicId)?.let(say)
+                                }
+                                RoomRow(
+                                    from.session, row.room, now,
+                                    hasTopics = row.room.lastMessageTopicId != 0L, shift = ShiftState.Unknown, mutedCount = row.muted,
+                                    selected = false, rail = rail, draft = null, notSent = null, account = from.account,
+                                    onClick = { open(0L) }, onOpenTopic = { open(it) },
+                                    // Its menu is its own account's to work with.
+                                    onLongClick = { say("Open it first: it is in the account ${container.accounts.shortName(from.account)}") },
+                                )
+                            }
+                        }
+                    } else if (sections == null) {
                         items(shown, key = { it.token }) { room ->
                             // Only here: in folders the rows would slide across the headers.
                             Box(if (slide) Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null) else Modifier) { roomItem(room) }
@@ -1112,6 +1163,8 @@ private fun RoomRow(
     rail: Boolean,
     draft: String?,
     notSent: String?,
+    /** In the one list of all accounts: whose it is. */
+    account: talq.app.data.Account? = null,
     onClick: () -> Unit,
     onOpenTopic: (topicId: Long) -> Unit,
     onLongClick: () -> Unit,
@@ -1210,6 +1263,10 @@ private fun RoomRow(
                 size = 52.dp,
             )
         }
+        // At the top: the shift light has the corner below. "Not sent" goes before it.
+        if (rail && account != null && notSent == null) {
+            Box(Modifier.align(Alignment.TopStart).offset(x = (-4).dp, y = (-2).dp).clip(RoundedCornerShape(5.dp)).background(ground).padding(2.dp).size(12.dp).clip(RoundedCornerShape(3.dp)).background(accountHue(context.appContainer.accounts.all.value, account)))
+        }
         if (rail && notSent != null) {
             // "Not sent:" of the whole row: it waits for the user.
             Box(
@@ -1262,6 +1319,10 @@ private fun RoomRow(
                             modifier = Modifier.size(14.dp),
                         )
                     }
+                }
+                if (account != null) {
+                    Spacer(Modifier.width(8.dp))
+                    AccountTag(context.appContainer.accounts.shortName(account), accountHue(context.appContainer.accounts.all.value, account))
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(

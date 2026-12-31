@@ -4,12 +4,22 @@ import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import talq.app.data.Account
 import talq.core.TalkError
+import talq.core.model.Room
 import talq.core.repo.TalkSession
 
 /**
@@ -18,6 +28,57 @@ import talq.core.repo.TalkSession
  * on the screen meanwhile takes that session over ([take]). They reach their server by its own address only. Main thread.
  */
 class OtherAccounts(private val container: AppContainer) {
+    /** The conversations of an account that is not on the screen. [session] may be closed by now: it names pictures and people. */
+    class Listed(val account: Account, val session: TalkSession, val rooms: List<Room>)
+
+    private val _lists = MutableStateFlow<Map<String, Listed>>(emptyMap())
+
+    /** The other accounts' conversations by slot, as last known; kept up to date while [watch] is on. */
+    val lists: StateFlow<Map<String, Listed>> = _lists.asStateFlow()
+
+    private var watching: Job? = null
+    private var watchers = 0
+
+    /** A list that shows them is on the screen, or no more (counted: the wide and the narrow layout take turns). */
+    fun watch(on: Boolean) {
+        watchers = (watchers + if (on) 1 else -1).coerceAtLeast(0)
+        if (watchers == 0) {
+            watching?.cancel()
+            watching = null
+        } else if (watching == null) {
+            watching = container.scope.launch {
+                combine(container.accounts.all, container.slot) { all, here -> all.map { it.slot } - here }.distinctUntilChanged().collectLatest { slots ->
+                    coroutineScope { for (slot in slots) launch { follow(slot) } }
+                }
+            }
+        }
+    }
+
+    private suspend fun follow(slot: String): Unit = coroutineScope {
+        var followed: TalkSession? = null
+        var rooms: Job? = null
+        while (true) {
+            val session = session(slot)
+            if (session != null && session !== followed) {
+                followed = session
+                rooms?.cancel()
+                rooms = launch { session.rooms.rooms.collect { if (session.rooms.state.value.loaded) show(slot, session, it) } }
+            }
+            session?.rooms?.refresh()
+            if (session?.rooms?.state?.value?.error is TalkError.Unauthorized) container.refusedElsewhere(slot)
+            delay(FOLLOW_MILLIS)
+        }
+    }
+
+    /** What [slot]'s list is from now on; also of the account that has just left the screen, so that its rows stay. */
+    fun show(slot: String, session: TalkSession, rooms: List<Room>) {
+        val account = container.accounts.of(slot) ?: return
+        _lists.update { it + (slot to Listed(account, session, rooms)) }
+    }
+
+    /** Signed out: nothing of it is shown any more. */
+    fun forget(slot: String) = _lists.update { it - slot }
+
     private class Open(val session: TalkSession) {
         var closing: Job? = null
         var levels: Job? = null
@@ -38,8 +99,10 @@ class OtherAccounts(private val container: AppContainer) {
             withContext(Dispatchers.Default) { TalkSession.open(stored) }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: TalkError.Unauthorized) {
+            container.refusedElsewhere(slot)
+            return@withLock null
         } catch (e: TalkError) {
-            // A refused password shows when the account is opened; nothing of it is deleted from here.
             Log.w(TAG, "another account could not be opened (${e::class.simpleName})")
             return@withLock null
         } catch (e: Exception) {
@@ -95,5 +158,6 @@ class OtherAccounts(private val container: AppContainer) {
     private companion object {
         const val TAG = "TalqAccounts"
         const val IDLE_MILLIS = 60_000L
+        const val FOLLOW_MILLIS = 20_000L
     }
 }

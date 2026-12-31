@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.31.0
+
+- **The chats of all accounts in one list.** With two accounts or more, tabs stand above the list: All, and one for each account
+  with its unread number. "All" has everybody's chats in one order, each with a small coloured tag of its account; a tap opens a
+  chat in its own account. Folders belong to one account, so they show on its own tab.
+
 ## 0.30.1
 
 "Surva", the Bulgarian New Year greeting.

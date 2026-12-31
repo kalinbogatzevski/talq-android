@@ -194,6 +194,8 @@ fun TalqNavHost(container: AppContainer, session: TalkSession?) {
         val link = pending
         if (checked && link != null) {
             container.pendingDeepLink.value = null
+            // Of another account than the one that came in the end: its conversation is not this one's, also with the same token.
+            if (link.slot != null && link.slot != container.slot.value) return@LaunchedEffect
             // A conversation in a closed folder opens that folder (desktop does so for a chat that
             // is opened), so it is in view when the list is back. Only for one the list shows ("Show"
             // may hide it: it opens all the same); after a cold start from a notification the list has

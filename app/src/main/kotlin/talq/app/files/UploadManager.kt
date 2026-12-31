@@ -459,6 +459,13 @@ class UploadManager(
         notice.value = null
     }
 
+    /** [forget] for an account that is not on the screen: the files of the one there go on. */
+    fun forgetOther(key: String) {
+        val account = key.substringAfter('|') + "@" + key.substringBefore('|')
+        remove(records.value.filter { it.account == account }.mapTo(HashSet()) { it.id })
+        trays.dropWhere { it.account == key }
+    }
+
     /** The account is gone (sign-out): nothing of it may be sent later. */
     fun clearAll() {
         watchers.values.forEach { it.cancel() }

@@ -567,6 +567,13 @@ class AppContainer(context: Context) {
         return null
     }
 
+    /** Opens conversation [token] of the account in [slot], in its topic [topicId] (0 = none). Null, or why not. */
+    fun openIn(slot: String, token: String, topicId: Long = 0L): String? {
+        val why = changeTo(slot)
+        if (why == null) pendingDeepLink.value = DeepLink(token, topicId.takeIf { it > 0 }, null, slot)
+        return why
+    }
+
     /** One more account: the sign-in screen comes, the account there now stays signed in. Null, or why not. */
     fun addAccount(): String? {
         if (accounts.all.value.size >= Accounts.MOST) return "At most ${Accounts.MOST} accounts"
@@ -594,7 +601,10 @@ class AppContainer(context: Context) {
     private val outgoing = ArrayList<TalkSession>()
 
     private fun leave(to: String) {
-        session?.let { outgoing += it }
+        session?.let {
+            outgoing += it
+            if (it.rooms.state.value.loaded) others.show(_slot.value, it, it.rooms.rooms.value)
+        }
         check?.cancel()
         changed = true
         calls.accountLeft()
@@ -606,6 +616,76 @@ class AppContainer(context: Context) {
         savedAsked = false
         savedRead = false
         startAccount = CompletableDeferred()
+        // Where a tap wanted to go in the account that leaves is of no use in the one that comes.
+        if (pendingDeepLink.value?.slot != to) pendingDeepLink.value = null
+    }
+
+    /**
+     * The server of an account that is not on the screen refuses its password: revoked there, the phone may be lost. Asked once
+     * more, then everything of it goes from here, as it does for the one on the screen ([wipeStored]).
+     */
+    fun refusedElsewhere(slot: String) {
+        scope.launch {
+            mutex.withLock { settle {
+                val account = accounts.of(slot) ?: return@settle
+                if (slot == _slot.value) return@settle
+                val stored = try {
+                    credentialStore.load(slot)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    return@settle // a busy Keystore says nothing about the password
+                }
+                if (stored != null && !refuses(stored)) return@settle
+                ringer.accountGone(slot)
+                pushRegistrar.onOtherLost(slot, account.key)
+                others.close(slot)
+                others.forget(slot)
+                try {
+                    credentialStore.clear(slot)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "a refused account could not be cleared", e)
+                }
+                val key = account.key
+                if (key.isNotEmpty()) {
+                    uploads.forgetOther(key)
+                    playedVoice.forget(key)
+                    transcriptLanguages.forget(key)
+                    notifyLevels.forget(key)
+                    debugLog.forget(key)
+                    roomTabs.forget(key)
+                    drafts.forget(key)
+                }
+                if (slot.isEmpty()) {
+                    shift.signedOut()
+                    settingsSync.forgetSidecars()
+                }
+                accounts.remove(slot)
+                // Not kept per account: what the other one still needs is loaded again.
+                received.clearAll()
+                clearImages()
+                android.widget.Toast.makeText(
+                    appContext, "${account.shownName} was signed out: ${account.host} no longer accepts this phone", android.widget.Toast.LENGTH_LONG,
+                ).show()
+            } }
+        }
+    }
+
+    /** The server says no to [stored], for sure. */
+    private suspend fun refuses(stored: Credentials): Boolean = withContext(Dispatchers.Default) {
+        val client = TalkClient(stored, newTalkHttpClient(route = null), null)
+        try {
+            withTimeoutOrNull(REVOKE_MILLIS) { client.currentUser() }
+            false
+        } catch (_: TalkError.Unauthorized) {
+            true
+        } catch (_: TalkError) {
+            false
+        } finally {
+            client.close()
+        }
     }
 
     /** The account that left the screen stops working; nothing of it is deleted. Under [mutex]. */
@@ -630,6 +710,7 @@ class AppContainer(context: Context) {
     private fun next() {
         changed = true
         others.close(_slot.value)
+        others.forget(_slot.value)
         accounts.remove(_slot.value)
         val next = accounts.all.value.firstOrNull()
         _slot.value = next?.slot ?: ""

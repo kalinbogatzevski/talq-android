@@ -28,6 +28,17 @@ class Accounts(context: Context) {
     private val _all = MutableStateFlow(read())
     val all: StateFlow<List<Account>> = _all.asStateFlow()
 
+    private val _together = MutableStateFlow(prefs.getBoolean(TOGETHER, true))
+
+    /** The list shows the chats of all accounts, not only of the one on the screen. Of this phone alone. */
+    val together: StateFlow<Boolean> = _together.asStateFlow()
+
+    fun setTogether(on: Boolean) {
+        if (_together.value == on) return
+        prefs.edit().putBoolean(TOGETHER, on).apply()
+        _together.value = on
+    }
+
     /** The slot the app opens with. */
     var current: String
         get() = prefs.getString(CURRENT, "").orEmpty().takeIf { slot -> slot.isEmpty() || _all.value.any { it.slot == slot } } ?: ""
@@ -65,8 +76,10 @@ class Accounts(context: Context) {
 
     /** The files of an added account's slot that nobody has any more. */
     fun forgetFiles(slot: String) {
-        if (slot.isEmpty() || of(slot) != null) return
-        dirOf(appContext, slot).deleteRecursively()
+        if (of(slot) != null) return
+        // The first one's stand among the app's own: what the stores of one account keep there, by name.
+        if (slot.isEmpty()) for (name in KEPT) File(appContext.filesDir, name).deleteRecursively()
+        else dirOf(appContext, slot).deleteRecursively()
         appContext.deleteSharedPreferences(prefsOf("call_log", slot))
     }
 
@@ -96,11 +109,26 @@ class Accounts(context: Context) {
         Account(slot, server, prefs.getString("login@$slot", "").orEmpty(), prefs.getString("user@$slot", "").orEmpty(), prefs.getString("name@$slot", "").orEmpty())
     }
 
+    /** What a tab or a tag calls [account]: the first name, with the server where two would be called the same. */
+    fun shortName(account: Account): String {
+        val first = account.shownName.substringBefore(' ')
+        val same = _all.value.filter { it.slot != account.slot && it.shownName.substringBefore(' ') == first }
+        return when {
+            same.isEmpty() -> first
+            same.none { it.shownName == account.shownName } -> account.shownName
+            else -> first + " · " + account.host
+        }
+    }
+
     companion object {
         const val MOST = 5
+
+        /** What an account's files are called ([SavedListStore], [UnsentStore], [MessageStore]). */
+        private val KEPT = listOf("list.sealed", "unsent.json", "messages")
         private const val SLOTS = "slots"
         private const val CURRENT = "current"
         private const val ADDING = "adding"
+        private const val TOGETHER = "together"
         private const val FIRST = "first"
         private val FIELDS = listOf("server", "login", "user", "name")
 

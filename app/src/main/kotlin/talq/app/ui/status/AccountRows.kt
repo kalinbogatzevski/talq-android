@@ -52,7 +52,9 @@ fun AccountRows(onLeft: () -> Unit = {}) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = !shown, role = Role.Button, onClickLabel = "Change to this account") { tried(container.changeTo(account.slot)) }
+                    .clickable(enabled = !shown, role = Role.Button, onClickLabel = "Change to this account") {
+                        tried(container.changeTo(account.slot).also { why -> if (why == null) container.accounts.setTogether(false) })
+                    }
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

@@ -51,6 +51,9 @@ interface PushRegistrar {
      */
     fun onSessionLost() {}
 
+    /** The server of the account in [slot], which is not on the screen, refuses it: its registration and its notifications go. */
+    fun onOtherLost(slot: String, account: String) {}
+
     /** After a sign-out another account of the phone takes the screen: pushes are wanted from now on, before it is open. */
     fun onNextAccount() {}
 

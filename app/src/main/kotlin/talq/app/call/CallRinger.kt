@@ -303,6 +303,12 @@ class CallRinger(context: Context, private val container: AppContainer) {
     /** A call rings in the account in [slot], or is offered in it. */
     fun uses(slot: String): Boolean = _ringing.value?.slot == slot || (joinNid != 0L && joinSlot == slot)
 
+    /** The account in [slot] is signed out while another one is on the screen. */
+    fun accountGone(slot: String) {
+        if (_ringing.value?.slot == slot) stopRinging()
+        if (joinSlot == slot) clearJoin()
+    }
+
     /** Another account comes on the screen: a call that rings goes on ringing, in its own account. */
     fun accountLeft() = busyReplied.clear()
 

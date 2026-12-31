@@ -47,7 +47,7 @@ Some features show only where your server has them.
   when you sign out (if the server can be reached then). Without a browser you can log in with name and password: the
   app sends them to your server once and keeps only the app password.
 - **Several accounts**, up to five, on one server or on different ones: all stay signed in, messages of every account pop
-  up and calls ring, and a tap opens the right one. Change between them, or add one, from your picture.
+  up and calls ring, and a tap opens the right one. The chats of all in one list, or one account at a time.
 - **Conversations**: unread counts with mentions marked, and a grey count for what is muted; a
   presence dot (online, away, do not disturb) on one-to-one chats; sort, filter and search the list
   (the search also finds people on your server you have no chat with yet); a menu for each chat (read or unread, favourite, notifications, archive, important, call, move to a

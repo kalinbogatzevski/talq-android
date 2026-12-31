@@ -253,6 +253,16 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         forgetOnPhone()
     }
 
+    override fun onOtherLost(slot: String, account: String) {
+        if (account.isNotEmpty()) prefs.edit().apply { ACCOUNT_PREFIXES.forEach { remove(it + account) } }.apply()
+        try {
+            UnifiedPush.unregister(appContext, instanceOf(slot))
+        } catch (e: Exception) {
+            Log.w(TAG, "distributor unregister failed", e)
+        }
+        TalqNotifications.cancelAll(appContext, slot)
+    }
+
     override fun onNextAccount() {
         loggingOut = false
     }

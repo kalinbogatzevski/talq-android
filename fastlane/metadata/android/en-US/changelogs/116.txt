@@ -1,0 +1,1 @@
+All chats in one list: with two accounts or more, tabs stand above the list. "All" has everybody's chats in one order, each with a small coloured tag of its account; a tap opens a chat in its own account.
