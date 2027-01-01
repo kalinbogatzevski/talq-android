@@ -48,8 +48,8 @@ object CallNotifications {
                 .setName("Incoming calls")
                 .setDescription("Rings while someone calls you")
                 .setSound(sounds.uriOf(sounds.ring.value, ring = true), sounds.attributes(ring = true))
-                .setVibrationEnabled(true)
-                .setVibrationPattern(longArrayOf(0, 800, 600, 800, 600))
+                .setVibrationPattern(sounds.ringVibration.value.pattern)
+                .setVibrationEnabled(sounds.ringVibration.value.pattern != null)
                 .setShowBadge(false)
                 .build(),
         )

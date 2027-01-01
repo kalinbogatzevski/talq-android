@@ -9,6 +9,8 @@ import android.media.Ringtone
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.service.notification.NotificationListenerService
 import android.util.Log
 import androidx.annotation.RawRes
@@ -38,6 +40,26 @@ sealed interface Sound {
 
     /** A sound picked from the phone's own list. */
     data class Picked(val uri: String, val title: String) : Sound
+}
+
+/**
+ * How the phone vibrates for a kind of notification. [pattern]: pause, buzz, pause, buzz in milliseconds; null = the app
+ * asks for none. Android still gives a short buzz of its own then when the phone is set to vibrate and the alert has a
+ * sound, so "never" is not something an app can promise.
+ */
+enum class Vibration(val label: String, val pattern: LongArray?) {
+    PhoneOnly("Only when the phone is set to vibrate", null),
+    Short("Short", longArrayOf(0, 400)),
+    Long("Long", longArrayOf(0, 700, 300, 700)),
+
+    /** Incoming calls: over and over, as the ringtone, until the call is answered or stops. */
+    Ring("On", longArrayOf(0, 800, 600, 800, 600)),
+    ;
+
+    companion object {
+        val messages = listOf(PhoneOnly, Short, Long)
+        val calls = listOf(Ring, PhoneOnly)
+    }
 }
 
 /** What a sound from settings sync did here ([SoundStore.storeMessage], [SoundStore.storeRing]). */
@@ -95,7 +117,8 @@ object Tones {
  * (the old one is deleted): version 0 keeps the ids every earlier version used, so nothing
  * changes for anyone who never picks a sound. The cost of a pick made here: Android's own settings
  * for that channel (importance, vibration) start again from the app's defaults. A sound that comes
- * from settings sync keeps them instead ([storeMessage]).
+ * from settings sync keeps them instead ([storeMessage]), and so does another vibration ([setMessageVibration]),
+ * which is fixed with the channel too and stays on this phone.
  */
 class SoundStore(context: Context) {
     private val app = context.applicationContext
@@ -103,6 +126,10 @@ class SoundStore(context: Context) {
     private val _message = MutableStateFlow(read(KEY_MESSAGE))
     private val _ring = MutableStateFlow(read(KEY_RING))
     private val _group = MutableStateFlow(readGroup())
+    private val _messageVibration = MutableStateFlow(readMessageVibration())
+    private val _ringVibration = MutableStateFlow(
+        if (prefs.getString(KEY_RING_VIBRATION, null) == Vibration.PhoneOnly.name) Vibration.PhoneOnly else Vibration.Ring,
+    )
 
     /**
      * "Chat sound" ([makeChatChannel]) and the resume sweep ([dropUnchangedChatChannels]) take turns on this lock. The
@@ -120,6 +147,10 @@ class SoundStore(context: Context) {
 
     /** The Group sound; null = "Same as direct messages" (never picked, picked, or a kind this build does not know). */
     val group: StateFlow<Sound?> = _group.asStateFlow()
+
+    /** How both message alerts vibrate (one of [Vibration.messages]), and how a call does ([Vibration.calls]). */
+    val messageVibration: StateFlow<Vibration> = _messageVibration.asStateFlow()
+    val ringVibration: StateFlow<Vibration> = _ringVibration.asStateFlow()
 
     /** The Group sound follows the Direct one. */
     val groupFollows: Boolean get() = _group.value == null
@@ -224,6 +255,83 @@ class SoundStore(context: Context) {
     }
 
     /**
+     * Picks the vibration of both message alerts: their channels are made anew with it and with everything else the
+     * person set for them, but for what Android lets no app carry over ([losesOnVibration]).
+     */
+    fun setMessageVibration(vibration: Vibration) {
+        if (!remakes(vibration, ring = false)) return
+        val plan = planMessageChannels(versions(), MessageSoundPick.Vibration, groupFollows)
+        val old = oldChannels(plan)
+        copyChannels(old, listOf(versioned(directBase, plan.versions.m), versioned(BASE_OTHER, plan.versions.other)), vibration)
+        prefs.edit().putString(KEY_MESSAGE_VIBRATION, vibration.name).apply()
+        storeVersions(plan.versions)
+        _messageVibration.value = vibration
+        delete(old)
+    }
+
+    /** [setMessageVibration] for incoming calls. */
+    fun setRingVibration(vibration: Vibration) {
+        if (!remakes(vibration, ring = true)) return
+        val version = prefs.getInt(KEY_RING_VERSION, 0) + 1
+        val old = listOf(ringChannel)
+        copyChannels(old, listOf(versioned(BASE_RING, version)), vibration)
+        prefs.edit().putString(KEY_RING_VIBRATION, vibration.name).putInt(KEY_RING_VERSION, version).apply()
+        _ringVibration.value = vibration
+        delete(old)
+    }
+
+    /** Whether "Use" on [vibration] makes these alerts anew: another one, or the same after it was switched off in Android. */
+    fun remakes(vibration: Vibration, ring: Boolean): Boolean =
+        vibration != (if (ring) _ringVibration.value else _messageVibration.value) || turnedOffInAndroid(ring)
+
+    /** The app asks for a vibration, and the person switched it off on Android's own page for (one of) these alerts. */
+    fun turnedOffInAndroid(ring: Boolean): Boolean {
+        if ((if (ring) _ringVibration.value else _messageVibration.value).pattern == null) return false
+        val manager = NotificationManagerCompat.from(app)
+        return (if (ring) listOf(ringChannel) else listOf(directChannel, otherChannel))
+            .any { manager.getNotificationChannelCompat(it)?.shouldVibrate() == false }
+    }
+
+    /** What another vibration cannot carry over for these alerts, as one line; null = nothing is lost. */
+    fun losesOnVibration(ring: Boolean): String? {
+        val ids = if (ring) listOf(ringChannel) else listOf(directChannel, otherChannel)
+        val manager = NotificationManagerCompat.from(app)
+        val phoneOnly = ids.mapNotNull { manager.getNotificationChannelCompat(it) }.any {
+            it.canBypassDnd() || it.lockscreenVisibility != NotificationListenerService.Ranking.VISIBILITY_NO_OVERRIDE
+        }
+        val lines = listOfNotNull(
+            "What the lock screen shows, and Do not disturb, start again from the phone's defaults for this.".takeIf { phoneOnly },
+            "Chats lose their own settings.".takeIf { !ring && anyConversationUnder(manager, ids) },
+        )
+        return lines.joinToString(" ").ifEmpty { null }
+    }
+
+    /** Makes channels [new] (pairwise for [old]) as the old ones are, with [vibration]. One never made is made when first needed. */
+    private fun copyChannels(old: List<String>, new: List<String>, vibration: Vibration) {
+        val manager = NotificationManagerCompat.from(app)
+        for ((from, id) in old.zip(new)) {
+            val channel = manager.getNotificationChannelCompat(from) ?: continue
+            manager.createNotificationChannel(
+                copyOf(channel, id)
+                    .setVibrationPattern(vibration.pattern)
+                    .setVibrationEnabled(vibration.pattern != null)
+                    .setSound(channel.sound, channel.audioAttributes)
+                    .build(),
+            )
+        }
+    }
+
+    /** A new channel [id] with [channel]'s name, importance, badge and lights. */
+    private fun copyOf(channel: NotificationChannelCompat, id: String) =
+        NotificationChannelCompat.Builder(id, channel.importance)
+            // Android refuses a channel without a name; the app's own code renames it when it next makes it.
+            .setName(channel.name?.takeIf { it.isNotEmpty() } ?: id)
+            .setDescription(channel.description)
+            .setShowBadge(channel.canShowBadge())
+            .setLightsEnabled(channel.shouldShowLights())
+            .setLightColor(channel.lightColor)
+
+    /**
      * Settings sync's setter. A sound equal to the one in effect is still STORED (left unset, the sync
      * would find the same "change" at every cycle), without making the channels anew.
      *
@@ -310,13 +418,7 @@ class SoundStore(context: Context) {
         }
         for ((channel, id) in channels.zip(new)) {
             if (channel == null) continue
-            val builder = NotificationChannelCompat.Builder(id, channel.importance)
-                // Android refuses a channel without a name; the app's own code renames it when it next makes it.
-                .setName(channel.name?.takeIf { it.isNotEmpty() } ?: id)
-                .setDescription(channel.description)
-                .setShowBadge(channel.canShowBadge())
-                .setLightsEnabled(channel.shouldShowLights())
-                .setLightColor(channel.lightColor)
+            val builder = copyOf(channel, id)
                 // The pattern first: setting one switches vibration on, and the person may have turned it off.
                 .setVibrationPattern(channel.vibrationPattern)
                 .setVibrationEnabled(channel.shouldVibrate())
@@ -598,6 +700,22 @@ class SoundStore(context: Context) {
         }
     }
 
+    /**
+     * Until one is picked: [Vibration.Short] on a phone the app is new on, and what it always was where an earlier version
+     * made its channels already. Decided once, before this start makes any channel, and stored.
+     */
+    private fun readMessageVibration(): Vibration {
+        val stored = prefs.getString(KEY_MESSAGE_VIBRATION, null)
+        Vibration.messages.firstOrNull { it.name == stored }?.let { return it }
+        val new = try {
+            NotificationManagerCompat.from(app).notificationChannelsCompat.isEmpty()
+        } catch (_: RuntimeException) {
+            false
+        }
+        return (if (new) Vibration.Short else Vibration.PhoneOnly)
+            .also { prefs.edit().putString(KEY_MESSAGE_VIBRATION, it.name).apply() }
+    }
+
     private fun read(key: String): Sound {
         val kind = prefs.getString("${key}_kind", null)
         val value = prefs.getString("${key}_value", null).orEmpty()
@@ -655,6 +773,8 @@ class SoundStore(context: Context) {
         const val KEY_OTHER_VERSION = "other_channel_version"
         const val KEY_RING_VERSION = "ring_channel_version"
         const val KEY_DIRECT_BASE = "direct_channel"
+        const val KEY_MESSAGE_VIBRATION = "message_vibration"
+        const val KEY_RING_VIBRATION = "ring_vibration"
         const val BASE_OTHER = "messages"
         const val BASE_MENTIONS = "mentions"
         const val BASE_DIRECT = "direct"
@@ -670,6 +790,15 @@ class SoundStore(context: Context) {
         /** The name of a chat's own channel while the chat is marked sensitive or not in the list ([nameChatChannels]). */
         const val PRIVATE_NAME = "Private conversation"
     }
+}
+
+/** One round of [vibration] for the picker's preview; the phone's own vibration settings still decide whether it is felt. */
+fun previewVibration(context: Context, vibration: Vibration, store: SoundStore, ring: Boolean) {
+    val vibrator = context.getSystemService(Vibrator::class.java) ?: return
+    vibrator.cancel()
+    val pattern = vibration.pattern ?: return
+    @Suppress("DEPRECATION") // its successor needs Android 13
+    vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1), store.attributes(ring))
 }
 
 /** Plays one sound at a time for the picker's preview. */

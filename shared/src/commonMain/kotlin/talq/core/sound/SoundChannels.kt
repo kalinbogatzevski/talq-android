@@ -16,6 +16,9 @@ enum class MessageSoundPick {
 
     /** "Same as direct messages" for "Group and other messages". */
     GroupSame,
+
+    /** Another vibration for both message alerts (Android fixes it with the channel, as it does the sound). */
+    Vibration,
 }
 
 /**
@@ -46,6 +49,7 @@ data class MessageChannelPlan(
  *   so the Other id does not move with m.
  * - A Group sound of its own, or "Same as direct messages" after one: only Other (o pinned, then +1).
  * - "Same as direct messages" while it already follows: nothing is made anew (the choice is still stored).
+ * - Another vibration: both, whether or not the Group sound follows (o moves only when it is stored).
  */
 fun planMessageChannels(now: MessageChannelVersions, pick: MessageSoundPick, groupFollows: Boolean): MessageChannelPlan =
     when (pick) {
@@ -63,6 +67,8 @@ fun planMessageChannels(now: MessageChannelVersions, pick: MessageSoundPick, gro
             } else {
                 MessageChannelPlan(MessageChannelVersions(now.m, now.other + 1), remakeDirect = false, remakeOther = true)
             }
+        MessageSoundPick.Vibration ->
+            MessageChannelPlan(MessageChannelVersions(now.m + 1, now.o?.plus(1)), remakeDirect = true, remakeOther = true)
     }
 
 /** A channel's id at [version]: version 0 is the bare [base], the id every release before the first pick used. */

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.31.1
+
+- **Choose how the phone vibrates.** Settings > Notifications has two new rows under the sounds: for messages "Short", "Long" or
+  only when the phone is set to vibrate, and for calls on, or only when the phone is set to vibrate. Picking one lets the phone
+  vibrate that way once. What you have now stays until you pick; on a new phone messages start with "Short".
+
 ## 0.31.0
 
 - **The chats of all accounts in one list.** With two accounts or more, tabs stand above the list: All, and one for each account

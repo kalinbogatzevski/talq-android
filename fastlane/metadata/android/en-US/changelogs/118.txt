@@ -1,0 +1,1 @@
+Choose how the phone vibrates: Settings > Notifications, under the sounds. For messages "Short", "Long" or only when the phone is set to vibrate; calls have their own row. Picking one lets the phone vibrate that way once. Nothing changes until you pick.

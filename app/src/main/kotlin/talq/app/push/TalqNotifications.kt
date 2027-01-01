@@ -329,27 +329,30 @@ object TalqNotifications {
         val manager = NotificationManagerCompat.from(context)
         val sounds = context.appContainer.sounds
         // [sound] null: the phone's default, untouched (a channel at version 0, made before any sound was picked for it).
-        fun channel(id: String, name: String, description: String, sound: Sound?) {
+        // [vibration] null: not asked for.
+        fun channel(id: String, name: String, description: String, sound: Sound?, vibration: LongArray?) {
             val builder = NotificationChannelCompat.Builder(id, NotificationManagerCompat.IMPORTANCE_HIGH)
                 .setName(name)
                 .setDescription(description)
                 // The launcher may show a dot or a count for these (its choice).
                 .setShowBadge(true)
             if (sound != null) builder.setSound(sounds.uriOf(sound, ring = false), sounds.attributes(ring = false))
+            if (vibration != null) builder.setVibrationPattern(vibration).setVibrationEnabled(true)
             manager.createNotificationChannel(builder.build())
         }
+        val vibration = sounds.messageVibration.value.pattern
         // Both as loud as messages always were. Never a lower importance here: Android takes it over for a
         // channel the user has not touched, and a direct message must not stop popping up with an update.
         channel(
             sounds.directChannel, "Direct messages and mentions", "One-to-one chats, your name, and answers to you",
-            sounds.message.value.takeIf { sounds.messagePicked },
+            sounds.message.value.takeIf { sounds.messagePicked }, vibration,
         )
         // Renaming an existing channel keeps what the person set for it; only its sound is fixed at creation.
         channel(
             sounds.otherChannel, "Group and other messages", "Group chats, @all, reactions, invitations and reminders",
-            sounds.otherSound.takeIf { sounds.otherPicked },
+            sounds.otherSound.takeIf { sounds.otherPicked }, vibration,
         )
-        channel(CHANNEL_CALLS, "Missed calls", "Calls you did not answer, and calls that came while you were in another call", null)
+        channel(CHANNEL_CALLS, "Missed calls", "Calls you did not answer, and calls that came while you were in another call", null, null)
     }
 
     /**

@@ -79,6 +79,8 @@ object SoundCheck {
         val v4 = step("V4 then Same as direct messages: o=4, Other only", v3, MessageSoundPick.GroupSame, false, v(3, 4), false, true)
         step("V5 then a Direct pick (follows, o stored): m=4, o=5, both", v4, MessageSoundPick.Direct, true, v(4, 5), true, true)
         step("V6 Same as direct messages while following, o absent: nothing made", v(1, null), MessageSoundPick.GroupSame, true, v(1, null), false, false)
+        step("Vibration, no o: both, o still absent", v(0, null), MessageSoundPick.Vibration, true, v(1, null), true, true)
+        step("Vibration beside a Group sound of its own: both", v(3, 4), MessageSoundPick.Vibration, false, v(4, 5), true, true)
     }
 
     /**
@@ -114,6 +116,7 @@ object SoundCheck {
                     MessageSoundPick.Direct -> follows
                     MessageSoundPick.GroupOwn -> false
                     MessageSoundPick.GroupSame -> true
+                    MessageSoundPick.Vibration -> follows
                 }
                 walk(plan.versions, followsAfter, made + newDirect + newOther, here, depth - 1)
             }

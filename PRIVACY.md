@@ -288,7 +288,7 @@ phone calls, microphone and camera); managing its own calls with the phone's cal
 headsets, cars, and a regular phone call putting a TalQ call on hold); showing an incoming call over
 the lock screen (Android 14 and later let you take that away); changing the audio output; keeping the
 phone awake briefly while a notification is handled, and turning the screen off at your ear during a
-call; asking for your fingerprint, face or screen lock for App lock (Android checks it; the app only
+call; letting the phone vibrate when you try out a vibration in Settings; asking for your fingerprint, face or screen lock for App lock (Android checks it; the app only
 learns whether it passed); setting the unread count on Honor and Huawei home screens. Added by libraries: restarting
 scheduled background work after the phone restarts, and a permission of the app's own that keeps
 messages from other apps away from its internal parts.

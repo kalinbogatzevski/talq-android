@@ -33,12 +33,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import talq.app.appContainer
 import talq.app.sound.Sound
 import talq.app.sound.SoundPreview
 import talq.app.sound.SoundStore
 import talq.app.sound.Tones
+import talq.app.sound.Vibration
+import talq.app.sound.previewVibration
 import talq.app.theme.TalqTheme
 
 /** Which sound a picker is for. */
@@ -67,6 +70,7 @@ fun SoundsSection() {
     SoundRow(SoundFor.Direct.title, store.labelOf(message, ring = false)) { picking = SoundFor.Direct }
     SoundRow(SoundFor.Group.title, group?.let { store.labelOf(it, ring = false) } ?: SAME_AS_DIRECT) { picking = SoundFor.Group }
     SoundRow(SoundFor.Ring.title, store.labelOf(ring, ring = true)) { picking = SoundFor.Ring }
+    VibrationRows(store)
     picking?.let { target ->
         // Read once when the picker opens: whether chats lose settings of their own is a look at Android's channels.
         val chatsLose = remember(target) {
@@ -93,6 +97,80 @@ fun SoundsSection() {
     }
 }
 
+/** How messages and calls vibrate; "Off in Android's settings" where the person switched it off on Android's own page. */
+@Composable
+private fun VibrationRows(store: SoundStore) {
+    val messages by store.messageVibration.collectAsStateWithLifecycle()
+    val calls by store.ringVibration.collectAsStateWithLifecycle()
+    var messagesOff by remember { mutableStateOf(false) }
+    var callsOff by remember { mutableStateOf(false) }
+    // The ring: true for calls, false for messages.
+    var picking by remember { mutableStateOf<Boolean?>(null) }
+    // Read again on every return: the person may just have been on Android's page.
+    LifecycleResumeEffect(messages, calls, picking) {
+        messagesOff = store.turnedOffInAndroid(ring = false)
+        callsOff = store.turnedOffInAndroid(ring = true)
+        onPauseOrDispose { }
+    }
+    val off = "Off in Android's settings"
+    SoundRow("Vibrate for messages", if (messagesOff) off else messages.label, "Choose a vibration") { picking = false }
+    SoundRow("Vibrate for calls", if (callsOff) off else calls.label, "Choose a vibration") { picking = true }
+    picking?.let { ring ->
+        VibrationPicker(
+            title = if (ring) "Vibrate for calls" else "Vibrate for messages",
+            choices = if (ring) Vibration.calls else Vibration.messages,
+            current = if (ring) calls else messages,
+            ring = ring,
+            onUse = {
+                picking = null
+                if (ring) store.setRingVibration(it) else store.setMessageVibration(it)
+            },
+            onCancel = { picking = null },
+        )
+    }
+}
+
+/** Picking one lets the phone vibrate that way once; "Use" keeps it. */
+@Composable
+private fun VibrationPicker(
+    title: String,
+    choices: List<Vibration>,
+    current: Vibration,
+    ring: Boolean,
+    onUse: (Vibration) -> Unit,
+    onCancel: () -> Unit,
+) {
+    val context = LocalContext.current
+    val store = context.appContainer.sounds
+    var chosen by remember { mutableStateOf(current) }
+    val loses = remember { store.losesOnVibration(ring) }
+    DisposableEffect(Unit) { onDispose { previewVibration(context, Vibration.PhoneOnly, store, ring) } }
+    ZoomedAlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(title) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                for (choice in choices) {
+                    Choice(choice.label, chosen == choice) {
+                        chosen = choice
+                        previewVibration(context, choice, store, ring)
+                    }
+                }
+                if (loses != null && store.remakes(chosen, ring)) {
+                    Text(
+                        loses,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TalqTheme.colors.textMuted,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onUse(chosen) }) { Text("Use") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
+    )
+}
+
 /**
  * The line under a picker's choices: which of Android's settings a new sound resets (the alert is made anew), and,
  * with [chatsLose], that chats with settings of their own under it lose them. The caller passes [chatsLose] only for a
@@ -106,9 +184,9 @@ private fun pickNote(target: SoundFor, store: SoundStore, chatsLose: Boolean): S
 }
 
 @Composable
-private fun SoundRow(title: String, value: String, onClick: () -> Unit) {
+private fun SoundRow(title: String, value: String, clickLabel: String = "Choose a sound", onClick: () -> Unit) {
     // The sound under its name: beside it, a long name and a long sound squeezed each other to three lines on a phone.
-    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Choose a sound", onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp)) {
+    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = clickLabel, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp)) {
         Text(title, style = MaterialTheme.typography.bodyLarge)
         Text(value, style = MaterialTheme.typography.bodyMedium, color = TalqTheme.colors.textSecondary)
     }
