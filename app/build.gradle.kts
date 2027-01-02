@@ -41,8 +41,8 @@ android {
         applicationId = "io.github.kalinbogatzevski.talq"
         minSdk = 26
         targetSdk = 36
-        versionCode = 117
-        versionName = "0.31.1"
+        versionCode = 123
+        versionName = "0.31.4"
         // The build with the car's screen says so in its name ("0.29.5-car"): it goes out beside a build without it.
         if (providers.gradleProperty("talq.car").orNull == "true") versionNameSuffix = "-car"
         // The release's codename, shown on "About this release" and on the list's chip; it changes with each release

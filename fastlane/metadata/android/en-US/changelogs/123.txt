@@ -1,0 +1,3 @@
+A reaction is not counted on the app's icon any more: the number is about messages only. Android's settings for TalQ have "Reactions" on their own.
+
+Unread messages keep their notification, and the icon its number, after an update of the app or a restart of the phone. They come back without a sound. What you swiped away, opened or read stays away.

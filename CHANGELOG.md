@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.31.4
+
+- **Unread messages keep their notification, and the icon its number, after an update or a restart.** Android takes an app's
+  notifications down when the app is updated or the phone restarts. TalQ now asks the server what is still waiting and puts it back
+  without a sound. What you swiped away, opened or read does not come back, nor do calls and messages older than three days. Some
+  phones do not let an app start by itself: there they are back with the next message, or when you open TalQ.
+
+## 0.31.3
+
+- **On Xiaomi phones and tablets too, a reaction is not counted on the app's icon.** 0.31.2 left the number to Android's own
+  setting, which Xiaomi's system does not follow.
+
+## 0.31.2
+
+- **A reaction is not counted on the app's icon any more.** You are still told that somebody reacted to your message, with the
+  same sound, but the number on the icon is about messages only, as in the app itself. Android's settings for TalQ have
+  "Reactions" on their own now, so you can silence them or turn them off. Two cases
+  still count: a chat with its own sound, which keeps it for reactions too, and a phone where you chose what the lock screen shows
+  of group messages, until you choose it for "Reactions" too.
+
 ## 0.31.1
 
 - **Choose how the phone vibrates.** Settings > Notifications has two new rows under the sounds: for messages "Short", "Long" or

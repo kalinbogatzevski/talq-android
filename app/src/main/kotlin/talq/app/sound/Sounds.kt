@@ -168,6 +168,48 @@ class SoundStore(context: Context) {
     val otherChannel: String get() = versioned(BASE_OTHER, versions().other)
     val ringChannel: String get() = versioned(BASE_RING, prefs.getInt(KEY_RING_VERSION, 0))
 
+    /**
+     * The channel for reactions: the Other alert without a number on the app's icon, which Android decides per channel.
+     * It shares the Other channel's version and is made anew with it, so its id is never used twice either.
+     */
+    val reactionChannel: String get() = versioned(BASE_REACTIONS, versions().other)
+
+    /**
+     * Makes [reactionChannel] when it is not there, as the Other channel is at that moment (its sound, importance and
+     * vibration), so reactions go on as they were. From then on it has settings of its own on Android's page.
+     * Call it after the Other channel was made.
+     */
+    fun ensureReactionChannel() {
+        val manager = NotificationManagerCompat.from(app)
+        val id = reactionChannel
+        if (manager.getNotificationChannelCompat(id) != null) return
+        val other = manager.getNotificationChannelCompat(otherChannel) ?: return
+        manager.createNotificationChannel(
+            copyOf(other, id)
+                .setName("Reactions")
+                .setDescription("Somebody reacted to your message. Not counted on the app's icon.")
+                .setShowBadge(false)
+                // The pattern first: setting one switches vibration on, and the person may have turned it off.
+                .setVibrationPattern(other.vibrationPattern)
+                .setVibrationEnabled(other.shouldVibrate())
+                .setSound(other.sound, other.audioAttributes)
+                .build(),
+        )
+    }
+
+    /**
+     * Whether reactions may leave the Other alert for [reactionChannel]. Not while the person has chosen what the lock
+     * screen shows of Other and not for the reactions' own: a reaction quotes the user's message, and no app can copy that
+     * choice to a channel it makes. A choice made for the reactions' own always counts. False when it cannot be known.
+     */
+    fun reactionsOnTheirOwn(): Boolean {
+        val manager = NotificationManagerCompat.from(app)
+        val other = manager.getNotificationChannelCompat(otherChannel) ?: return false
+        val own = manager.getNotificationChannelCompat(reactionChannel) ?: return false
+        val none = NotificationListenerService.Ranking.VISIBILITY_NO_OVERRIDE
+        return own.lockscreenVisibility != none || other.lockscreenVisibility == none
+    }
+
     /** A Direct sound was picked: the Direct channel carries it. Before that it has the phone's default. */
     val messagePicked: Boolean get() = prefs.getInt(KEY_MESSAGE_VERSION, 0) > 0
 
@@ -186,9 +228,18 @@ class SoundStore(context: Context) {
         edit.apply()
     }
 
-    /** The ids [plan] makes anew, as they stand before it is stored. */
-    private fun oldChannels(plan: MessageChannelPlan): List<String> =
-        listOfNotNull(directChannel.takeIf { plan.remakeDirect }, otherChannel.takeIf { plan.remakeOther })
+    /** The ids [plan] makes anew, as they stand before it is stored; [newChannels] has the new ones in the same order. */
+    private fun oldChannels(plan: MessageChannelPlan): List<String> = listOfNotNull(
+        directChannel.takeIf { plan.remakeDirect },
+        otherChannel.takeIf { plan.remakeOther },
+        reactionChannel.takeIf { plan.remakeOther },
+    )
+
+    private fun newChannels(plan: MessageChannelPlan): List<String> = listOfNotNull(
+        versioned(directBase, plan.versions.m).takeIf { plan.remakeDirect },
+        versioned(BASE_OTHER, plan.versions.other).takeIf { plan.remakeOther },
+        versioned(BASE_REACTIONS, plan.versions.other).takeIf { plan.remakeOther },
+    )
 
     /**
      * Whether a message sound / ringtone is STORED (picked here, or taken from settings sync). Until then
@@ -262,7 +313,7 @@ class SoundStore(context: Context) {
         if (!remakes(vibration, ring = false)) return
         val plan = planMessageChannels(versions(), MessageSoundPick.Vibration, groupFollows)
         val old = oldChannels(plan)
-        copyChannels(old, listOf(versioned(directBase, plan.versions.m), versioned(BASE_OTHER, plan.versions.other)), vibration)
+        copyChannels(old, newChannels(plan), vibration)
         prefs.edit().putString(KEY_MESSAGE_VIBRATION, vibration.name).apply()
         storeVersions(plan.versions)
         _messageVibration.value = vibration
@@ -294,7 +345,7 @@ class SoundStore(context: Context) {
 
     /** What another vibration cannot carry over for these alerts, as one line; null = nothing is lost. */
     fun losesOnVibration(ring: Boolean): String? {
-        val ids = if (ring) listOf(ringChannel) else listOf(directChannel, otherChannel)
+        val ids = if (ring) listOf(ringChannel) else listOf(directChannel, otherChannel, reactionChannel)
         val manager = NotificationManagerCompat.from(app)
         val phoneOnly = ids.mapNotNull { manager.getNotificationChannelCompat(it) }.any {
             it.canBypassDnd() || it.lockscreenVisibility != NotificationListenerService.Ranking.VISIBILITY_NO_OVERRIDE
@@ -351,11 +402,7 @@ class SoundStore(context: Context) {
         // holds are judged on those alone.
         val plan = planMessageChannels(versions(), MessageSoundPick.Direct, groupFollows)
         val old = oldChannels(plan)
-        val new = listOfNotNull(
-            versioned(directBase, plan.versions.m).takeIf { plan.remakeDirect },
-            versioned(BASE_OTHER, plan.versions.other).takeIf { plan.remakeOther },
-        )
-        val made = remakeChannels(old, new, uriOf(sound, ring = false), uriOf(_message.value, ring = false), ring = false)
+        val made = remakeChannels(old, newChannels(plan), uriOf(sound, ring = false), uriOf(_message.value, ring = false), ring = false)
         if (made != SyncedSound.Stored) return made
         write(KEY_MESSAGE, sound)
         storeVersions(plan.versions)
@@ -446,8 +493,8 @@ class SoundStore(context: Context) {
 
     /** The message channels a new Group sound ([group]) or Direct sound would make anew, as they stand now. */
     fun channelsRemadeBy(group: Boolean): List<String> = when {
-        group -> listOf(otherChannel)
-        groupFollows -> listOf(directChannel, otherChannel)
+        group -> listOf(otherChannel, reactionChannel)
+        groupFollows -> listOf(directChannel, otherChannel, reactionChannel)
         else -> listOf(directChannel)
     }
 
@@ -776,6 +823,7 @@ class SoundStore(context: Context) {
         const val KEY_MESSAGE_VIBRATION = "message_vibration"
         const val KEY_RING_VIBRATION = "ring_vibration"
         const val BASE_OTHER = "messages"
+        const val BASE_REACTIONS = "reactions"
         const val BASE_MENTIONS = "mentions"
         const val BASE_DIRECT = "direct"
         const val BASE_RING = "call_ring"

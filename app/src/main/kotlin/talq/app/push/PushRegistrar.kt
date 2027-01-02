@@ -46,6 +46,13 @@ interface PushRegistrar {
     suspend fun onLoggedOut()
 
     /**
+     * Put up again, without a sound, what the server still has for the user: an update of the app and a restart of the
+     * phone take every notification down. [everyAccount]: also of the accounts that are not on the screen. False: a
+     * server could not be asked.
+     */
+    suspend fun putBackWaiting(everyAccount: Boolean): Boolean = true
+
+    /**
      * The session ended without a sign-out (the server revoked the app password). The server
      * can no longer be told; clean up what is on the phone.
      */

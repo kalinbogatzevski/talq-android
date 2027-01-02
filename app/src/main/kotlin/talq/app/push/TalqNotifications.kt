@@ -54,6 +54,9 @@ enum class Alert {
 
     /** It sounds, also when it is up already: the sound [Later] held back. */
     Now,
+
+    /** No sound at all: it was up before the phone or the app started again. */
+    Never,
 }
 
 /** What [TalqNotifications.openChatSound] did. */
@@ -95,6 +98,8 @@ data class NotificationContent(
     val aboutChat: Boolean = false,
     /** The user asked to be reminded of a message. */
     val reminder: Boolean = false,
+    /** Somebody reacted to a message of the user's: nothing to read, so the app's icon does not count it. */
+    val reaction: Boolean = false,
     /**
      * False while it is not known which topic the message is in (the push does not say, and
      * the message has not been asked yet or could not be): [threadId] 0 then does not mean
@@ -155,11 +160,30 @@ object TalqNotifications {
     private const val EXTRA_TOPIC = "talq.topic"
     private const val EXTRA_REMINDER = "talq.reminder"
     private const val EXTRA_CHAT = "talq.chat"
+    private const val EXTRA_REACTION = "talq.reaction"
+
+    /** Xiaomi's launcher ignores the channel's "no badge" and takes the number 0 for "not given", which counts as 1. This one it reads. */
+    private const val EXTRA_XIAOMI_COUNT = "miui.messageCount"
     private const val EXTRA_TOPIC_UNKNOWN = "talq.topicUnknown"
     private const val EXTRA_MESSAGE = "talq.message"
 
     /** On an item that shows the user's own reply on its way (or not sent): the text's outbox key. */
     private const val EXTRA_REPLY = "talq.reply"
+
+    /** On the intent of a tap: which notification it was. */
+    private const val EXTRA_TAPPED = "talq.tapped"
+    private const val EXTRA_TAPPED_SLOT = "talq.tappedSlot"
+
+    /**
+     * The user has opened a notification ([intent] is its tap): it does not come back ([TakenDown]). Any app can start
+     * the activity that gets it, so only an intent of ours counts.
+     */
+    fun tapped(context: Context, intent: Intent) {
+        val nid = intent.getLongExtra(EXTRA_TAPPED, 0L)
+        val slot = intent.getStringExtra(EXTRA_TAPPED_SLOT).orEmpty()
+        if (nid <= 0 || !DeepLink.isOurs(context, intent) || context.appContainer.accounts.of(slot) == null) return
+        TakenDown.add(context, slot, listOf(nid))
+    }
 
     /** The message view that is on screen right now. [bucket]: null = whole chat, 0 = General, else a topic id. */
     data class OpenChat(val token: String, val bucket: Long?) {
@@ -197,6 +221,7 @@ object TalqNotifications {
                 )
         }
         if (gone.isEmpty()) return
+        TakenDown.add(context, slot, gone.map { it.id.toLong() })
         gone.forEach { platform.cancel(it.tag, it.id) }
         pruneSummaries(context, gone.map { it.id }.toSet(), slot)
     }
@@ -324,6 +349,11 @@ object TalqNotifications {
         return manager.getNotificationChannelCompat(parent)
     }
 
+    /** The chat with [shortcut] has a channel of its own under [kind]'s alert, made through "Chat sound" or by Android itself. */
+    private fun setApart(context: Context, kind: NotificationKind, shortcut: String?): Boolean =
+        shortcut != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            context.appContainer.sounds.hasChatChannel(channelId(context, kind), shortcut)
+
     /** Idempotent; cheap enough to call before every notification. */
     fun ensureChannels(context: Context) {
         val manager = NotificationManagerCompat.from(context)
@@ -349,9 +379,10 @@ object TalqNotifications {
         )
         // Renaming an existing channel keeps what the person set for it; only its sound is fixed at creation.
         channel(
-            sounds.otherChannel, "Group and other messages", "Group chats, @all, reactions, invitations and reminders",
+            sounds.otherChannel, "Group and other messages", "Group chats, @all, invitations and reminders",
             sounds.otherSound.takeIf { sounds.otherPicked }, vibration,
         )
+        sounds.ensureReactionChannel()
         channel(CHANNEL_CALLS, "Missed calls", "Calls you did not answer, and calls that came while you were in another call", null, null)
     }
 
@@ -425,6 +456,7 @@ object TalqNotifications {
         val slot = content.slot ?: here(context)
         if (content.aboutChat && slot == here(context) && openChat?.covers(content.token, content.threadId, content.topicKnown) == true) {
             // Being read right now. Also takes down the first, undetailed version of it.
+            TakenDown.add(context, slot, listOf(content.nid))
             cancel(context, listOf(content.nid), slot)
             return
         }
@@ -439,9 +471,28 @@ object TalqNotifications {
             return
         }
 
-        val channel = channelId(context, content.kind)
+        // A reaction is judged as any other message above; what it then goes through is the alert the icon does not count.
+        // Not in a chat with settings of its own under the Other alert (made here or by Android): they are found through
+        // that alert, and such a chat would lose them for reactions (one set to Silent would make a sound). Nor while the
+        // Other alert hides its text on the lock screen and the reactions' own does not (reactionsOnTheirOwn).
+        val sounds = context.appContainer.sounds
+        val asReaction = content.reaction && content.kind == NotificationKind.Other && !setApart(context, NotificationKind.Other, shortcut)
+        val reaction = asReaction && sounds.reactionsOnTheirOwn()
+        val channel = if (reaction) sounds.reactionChannel else channelId(context, content.kind)
+        val reactionLevel = if (asReaction) manager.getNotificationChannelCompat(sounds.reactionChannel)?.importance else null
+        if (reactionLevel == NotificationManagerCompat.IMPORTANCE_NONE) {
+            // Reactions alone are switched off. Its first version, not known to be one yet, may be up on the other alert.
+            cancel(context, listOf(content.nid), slot)
+            return
+        }
+        // Silent when either of the two alerts is: the Other one turned down after the reactions' own was made, or the
+        // reactions' own while they go through the Other one.
+        val quiet = asReaction && ((reactionLevel != null && reactionLevel < NotificationManagerCompat.IMPORTANCE_DEFAULT) ||
+            alertState(context, content.kind, shortcut) == AlertState.Silent)
         val group = if (content.token.isEmpty()) (if (slot.isEmpty()) GROUP_OTHER else "$GROUP_OTHER@$slot") else groupPrefix(slot) + content.token
         val open = openIntent(context, content.token, content.threadId, content.messageId, slot)
+            .putExtra(EXTRA_TAPPED, content.nid).putExtra(EXTRA_TAPPED_SLOT, slot)
+            .let { DeepLink.sign(context, it) }
         val tap = PendingIntent.getActivity(
             context, requestCode(content.nid), open,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -462,18 +513,21 @@ object TalqNotifications {
             .setShowWhen(true)
             .setAutoCancel(true)
             .setOnlyAlertOnce(alert != Alert.Now)
-            .setSilent(alert == Alert.Later)
+            .setSilent(alert == Alert.Later || alert == Alert.Never || quiet)
             .setContentIntent(tap)
+            .setDeleteIntent(WaitingReceiver.swiped(context, content.nid, slot))
             .setSubText(accountLine(context, slot).takeIf { whose.isEmpty() })
             .setGroup(group)
             .setCategory(if (content.kind == NotificationKind.Call) NotificationCompat.CATEGORY_CALL else NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
-            .setNumber(badgeNumber(context, slot, group, content.nid.toInt(), roomUnread))
+            .setNumber(if (content.reaction) 0 else badgeNumber(context, slot, group, content.nid.toInt(), roomUnread))
             .addExtras(
                 Bundle().apply {
                     putLong(EXTRA_TOPIC, content.threadId)
                     putBoolean(EXTRA_CHAT, content.aboutChat)
+                    putBoolean(EXTRA_REACTION, content.reaction)
+                    if (content.reaction) putInt(EXTRA_XIAOMI_COUNT, 0)
                     putBoolean(EXTRA_REMINDER, content.reminder)
                     putBoolean(EXTRA_TOPIC_UNKNOWN, !content.topicKnown)
                     putLong(EXTRA_MESSAGE, content.messageId)
@@ -545,7 +599,10 @@ object TalqNotifications {
         if (roomUnread <= 1) return 1
         val others = try {
             context.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty()
-                .filter { it.tag == itemTag(slot) && it.id != id && it.notification.group == group }
+                .filter {
+                    it.tag == itemTag(slot) && it.id != id && it.notification.group == group &&
+                        !it.notification.extras.getBoolean(EXTRA_REACTION, false)
+                }
                 .sumOf { maxOf(1, it.notification.number) }
         } catch (_: RuntimeException) {
             0
@@ -643,6 +700,7 @@ object TalqNotifications {
                     (topicId == null || (!extras.getBoolean(EXTRA_TOPIC_UNKNOWN, false) && extras.getLong(EXTRA_TOPIC, 0L) == topicId))
                 )
         }
+        TakenDown.add(context, slot, read.map { it.id.toLong() })
         val manager = NotificationManagerCompat.from(context)
         read.forEach { manager.cancel(it.tag, it.id) }
         pruneSummaries(context, read.map { it.id }.toSet(), slot)
@@ -684,6 +742,7 @@ object TalqNotifications {
 
     /** Everything of the account in [slot]; with one account on the phone everything of the app, as ever. */
     fun cancelAll(context: Context, slot: String) {
+        TakenDown.clear(context, slot)
         val manager = NotificationManagerCompat.from(context)
         if (context.appContainer.accounts.others(slot).isEmpty()) return manager.cancelAll()
         val active = try {

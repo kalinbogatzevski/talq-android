@@ -28,6 +28,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- After a restart of the phone the waiting notifications are put up again. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- The vibration picker lets the phone vibrate the way it was picked (ui/settings/SoundsSection.kt). -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- "Caller names on a watch or in the car" (call/CallerContact.kt): asked for when that setting is turned on.
@@ -189,6 +191,16 @@
         <receiver
             android:name=".push.MessageActionReceiver"
             android:exported="false" />
+
+        <!-- After an update or a restart Android has taken the notifications down: the waiting ones come back. Also a swipe. -->
+        <receiver
+            android:name=".push.WaitingReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- WorkManager's foreground service, given the type Android 14+ asks for. -->
         <service

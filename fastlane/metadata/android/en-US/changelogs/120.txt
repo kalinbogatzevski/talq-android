@@ -1,0 +1,1 @@
+A reaction is not counted on the app's icon any more: the number is about messages only. You are still told that somebody reacted, with the same sound. Android's settings for TalQ have "Reactions" on their own now, so you can silence them or turn them off.

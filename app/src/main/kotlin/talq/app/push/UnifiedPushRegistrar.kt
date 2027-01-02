@@ -3,6 +3,8 @@ package talq.app.push
 import android.content.Context
 import android.os.PowerManager
 import android.util.Log
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -12,6 +14,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.unifiedpush.android.connector.FailedReason
@@ -35,6 +39,7 @@ import talq.core.model.TalkNotification
 import talq.core.model.mentionsByName
 import talq.core.repo.TalkSession
 import java.time.OffsetDateTime
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Push through UnifiedPush: a distributor holds the connection, the server's notifications app
@@ -102,7 +107,112 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
 
     override suspend fun onLoggedIn() {
         loggingOut = false
+        // TalQ has started, or changed the account: what was up before may be gone.
+        val first = !askedEveryone && ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        if (first) askedEveryone = true
+        container.scope.launch { putBackWaiting(everyAccount = first) }
         setUp()
+    }
+
+    // ------------------------------------------------------------------ after a restart
+
+    /** The other accounts have been asked in this process (only once, and only when the user opened the app). */
+    private var askedEveryone = false
+    private val puttingBack = Mutex()
+
+    /** What came back without a sound, as `slot:nid`; a push about one of them says that nobody has been told of it yet. */
+    private val cameBack: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** What a push is about in this process: that one shows it, with its sound. */
+    private val pushed: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * Android takes an app's notifications down when the app is updated or stopped and when the phone restarts, and the
+     * number on the icon goes with them. The server still has what nobody has read: that is put up again, without a
+     * sound. Not what the user took down here ([TakenDown]), what has been read, calls, and what is older than
+     * [WAITING_MILLIS]. False: a server could not be asked.
+     */
+    override suspend fun putBackWaiting(everyAccount: Boolean): Boolean = puttingBack.withLock {
+        container.restoreIfUnreachable()
+        val session = awaitSession() ?: return@withLock container.sessionState.value is SessionState.SignedOut
+        val slot = container.slot.value
+        if (gone(session)) return@withLock true
+        var done = false
+        val list = waiting(session, slot)
+        if (list != null) {
+            done = true
+            if (list.isNotEmpty()) withTimeoutOrNull(ROOMS_TIMEOUT_MS) { reloadRooms(session).join() }
+            for (one in comingBack(list, session)) {
+                if (gone(session)) break
+                val push = pushOf(one.detail)
+                if (!(push.isTalk && aboutHiddenRoom(push))) showNotification(push, slot, one)
+            }
+        }
+        if (everyAccount) for (other in container.accounts.others(slot)) done = putBackOther(other) && done
+        done
+    }
+
+    private suspend fun putBackOther(account: Account): Boolean {
+        val session = container.others.session(account.slot)
+            ?: return container.accounts.of(account.slot) == null || account.slot == container.slot.value
+        val list = waiting(session, account.slot) ?: return false
+        if (list.isNotEmpty()) withTimeoutOrNull(ROOMS_TIMEOUT_MS) { session.rooms.refresh() }
+        for (one in comingBack(list, session)) {
+            val push = pushOf(one.detail)
+            if (push.isTalk && container.debugLog.hidesToken(account.key, push.objectId.substringBefore('/'))) continue
+            showOther(account, push, one)
+        }
+        return true
+    }
+
+    /**
+     * One that comes back. [newest]: of the messages of its conversation that do; that one carries what is left of the
+     * unread number, the older ones count as one each (all of them together are the number on the icon).
+     */
+    private class Waiting(val detail: TalkNotification, val newest: Boolean)
+
+    private fun comingBack(list: List<TalkNotification>, session: TalkSession): List<Waiting> {
+        val unread = list.filterNot { isRead(it, session) }
+        fun room(one: TalkNotification) = one.roomToken.ifEmpty { one.objectId.substringBefore('/') }
+        val newest = unread.filter { it.objectType == "chat" && "reaction" !in it.subjectRichParameters }.groupBy(::room).mapValues { it.value.last().id }
+        return unread.map { Waiting(it, newest[room(it)] == it.id) }
+    }
+
+    /** What the server of [session] still has and this phone does not show, the oldest first; null: it did not answer. */
+    private suspend fun waiting(session: TalkSession, slot: String): List<TalkNotification>? {
+        val taken = TakenDown.of(appContext, slot)
+        val all = try {
+            withTimeoutOrNull(FETCH_TIMEOUT_MS) { session.client.notifications() } ?: return null
+        } catch (e: TalkError) {
+            Log.w(TAG, "the waiting notifications could not be fetched: ${e::class.simpleName}")
+            return null
+        }
+        // What the server has dropped needs no remembering; it lists only its newest ones.
+        val oldest = all.minOfOrNull { it.id } ?: 0L
+        TakenDown.forget(appContext, slot, taken.filter { id -> id >= oldest && all.none { it.id == id } })
+        val since = System.currentTimeMillis() - WAITING_MILLIS
+        return all.filter {
+            it.app in TALK_APPS && it.objectType != "call" && parseTime(it.datetime) >= since && mayComeBack(it.id, slot)
+        }.sortedBy { it.id }
+    }
+
+    private fun mayComeBack(nid: Long, slot: String): Boolean =
+        nid !in TakenDown.of(appContext, slot) && "$slot:$nid" !in pushed && !TalqNotifications.isUp(appContext, nid, slot)
+
+    /** The message it is about is behind the read marker (a reaction is about an old one, a reminder too). */
+    private fun isRead(one: TalkNotification, session: TalkSession): Boolean {
+        if (one.objectType != "chat" || "reaction" in one.subjectRichParameters) return false
+        val message = one.messageId.takeIf { it > 0 } ?: one.objectId.split('/').getOrNull(1)?.toLongOrNull() ?: return false
+        val room = session.rooms.room(one.roomToken.ifEmpty { one.objectId.substringBefore('/') }) ?: return false
+        return room.lastReadMessage >= message
+    }
+
+    private fun pushOf(one: TalkNotification) = PushPayload.Notify(one.id, one.app, one.subject, one.objectType, one.objectId)
+
+    /** A push is about to be told: if it came back silently a moment ago, it starts afresh, with its sound. */
+    private fun pushComes(nid: Long, slot: String) {
+        pushed.add("$slot:$nid")
+        if (cameBack.remove("$slot:$nid")) TalqNotifications.cancel(appContext, listOf(nid), slot)
     }
 
     override fun retry() {
@@ -526,6 +636,7 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         // A push can start the process while it has no network of its own; a start-up that
         // failed for that reason gets another go now that something is happening.
         container.restoreIfUnreachable()
+        if (payload is PushPayload.Notify) pushComes(payload.nid, slot)
         when (payload) {
             is PushPayload.Activation -> container.scope.launch { activate(payload.token, slot) }
             // The user's own debug-log room is shown nowhere: nothing about it rings or shows (its level is "never" and its
@@ -549,6 +660,7 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
             // Deletes mean something was read elsewhere: the number on the icon follows. A
             // ringing call whose notification goes was answered or dismissed elsewhere.
             is PushPayload.Delete -> {
+                TakenDown.add(appContext, slot, payload.nids)
                 TalqNotifications.cancel(appContext, payload.nids)
                 container.scope.launch { container.ringer.stop(payload.nids, slot) }
                 recountAfterRead()
@@ -568,6 +680,7 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         // Signed out here: its server has not heard of that yet.
         val account = container.accounts.of(slot) ?: return
         val payload = PushPayload.parse(content) ?: return
+        if (payload is PushPayload.Notify) pushComes(payload.nid, slot)
         when (payload) {
             is PushPayload.Activation -> container.scope.launch { activateOther(payload.token, slot) }
             is PushPayload.Notify -> {
@@ -579,6 +692,7 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
                 }
             }
             is PushPayload.Delete -> {
+                TakenDown.add(appContext, slot, payload.nids)
                 TalqNotifications.cancel(appContext, payload.nids, slot)
                 container.scope.launch { container.ringer.stop(payload.nids, slot) }
             }
@@ -600,23 +714,26 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
     /**
      * [showNotification] for an account that is not on the screen: at once what the push says, then what its server says. The
      * rules are the same (never means never, the user's own actions show nothing); only the number on the icon is not worked out.
+     * [waiting]: as in [showNotification].
      */
-    private suspend fun showOther(account: Account, push: PushPayload.Notify) {
+    private suspend fun showOther(account: Account, push: PushPayload.Notify, waiting: Waiting? = null) {
         fun signedOut() = container.accounts.of(account.slot) == null
         fun drop() = TalqNotifications.cancel(appContext, listOf(push.nid), account.slot)
         val gate = container.gate
         val early = describe(push, null, null, account).let { it.copy(topicKnown = it.threadId > 0 || !it.aboutChat) }
-        if (!early.aboutChat || gate.quick(early.token, early.threadId, null, account.key) == NotificationGate.Quick.Show) {
+        if (waiting == null &&
+            (!early.aboutChat || gate.quick(early.token, early.threadId, null, account.key) == NotificationGate.Quick.Show)
+        ) {
             TalqNotifications.show(appContext, early)
         }
         val session = container.others.session(account.slot)
         if (session == null) {
             // It may have come on the screen this moment: then it is told as that one's.
-            if (account.slot == container.slot.value) showNotification(push, account.slot)
+            if (account.slot == container.slot.value) showNotification(push, account.slot, waiting)
             return
         }
-        val reload = container.scope.launch { withTimeoutOrNull(ROOMS_TIMEOUT_MS) { session.rooms.refresh() } }
-        val detail = try {
+        val reload = if (waiting != null) null else container.scope.launch { withTimeoutOrNull(ROOMS_TIMEOUT_MS) { session.rooms.refresh() } }
+        val detail = waiting?.detail ?: try {
             withTimeoutOrNull(FETCH_TIMEOUT_MS) { session.client.notification(push.nid) }
         } catch (_: TalkError.NotFound) {
             return drop()
@@ -625,7 +742,7 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
             null
         }
         if (signedOut() || (detail != null && byTheUser(detail, session))) return drop()
-        reload.join()
+        reload?.join()
         var content = describe(push, detail, session, account)
         var topicKnown = content.threadId > 0 || !session.supportsTopics
         var message: ChatMessage? = null
@@ -647,8 +764,15 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
             if (content.topicTitle.isEmpty() && !content.sensitive) content = content.copy(topicTitle = verdict.topic?.title.orEmpty())
         }
         val unread = session.rooms.room(content.token)?.takeIf { it.notificationLevel != NotificationLevel.NEVER }?.unreadMessages ?: 0
-        TalqNotifications.show(appContext, content, unread, container.messageActions.offered(session, content))
+        if (waiting != null && !comesBack(push.nid, account.slot)) return
+        TalqNotifications.show(
+            appContext, content, if (waiting?.newest == false) 0 else unread, container.messageActions.offered(session, content),
+            alert = if (waiting != null) Alert.Never else Alert.Once,
+        )
     }
+
+    /** Asked again right before it is put up: a push may have come, or the user has read it, while its details were fetched. */
+    private fun comesBack(nid: Long, slot: String): Boolean = mayComeBack(nid, slot).also { if (it) cameBack.add("$slot:$nid") }
 
     /**
      * [payload] is about the user's own debug-log room (its object id is the token, or `token/message`): the stored one,
@@ -786,29 +910,32 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
         if (soundPending.remove(content.nid)) TalqNotifications.show(appContext, content, alert = Alert.Now)
     }
 
-    /** [slot]: the account it is for; it was the one on the screen when it came. */
-    private suspend fun showNotification(push: PushPayload.Notify, slot: String) {
+    /**
+     * [slot]: the account it is for; it was the one on the screen when it came. [waiting]: no push came, the server's own
+     * list has it ([putBackWaiting]); the conversation list is fresh then, and it makes no sound.
+     */
+    private suspend fun showNotification(push: PushPayload.Notify, slot: String, waiting: Waiting? = null) {
         // Any real notification proves the subscription works.
-        if (_status.value != PushStatus.Active && !loggingOut) succeed()
+        if (waiting == null && _status.value != PushStatus.Active && !loggingOut) succeed()
 
         val session = awaitSession()
         // Another account came on the screen meanwhile: told as that of an account behind it.
-        if (slot != container.slot.value) return container.accounts.of(slot)?.let { showOther(it, push) } ?: Unit
-        if (gone(session)) return notNow(push, slot)
+        if (slot != container.slot.value) return container.accounts.of(slot)?.let { showOther(it, push, waiting) } ?: Unit
+        if (gone(session)) return notNow(push, slot, waiting)
         // Whether an unread message of the conversation names the user already; null = the list is not there yet.
         var namedBefore: Boolean? = null
         // The conversation's newest messages, loaded alongside (one run per room at a time): a tap
         // on this notification then opens on them instead of a spinner. Not for the one on screen.
-        if (session != null) {
+        if (session != null && waiting == null) {
             val early = describe(push, null, session)
             namedBefore = session.rooms.room(early.token)?.unreadMentionDirect
             if (early.aboutChat && TalqNotifications.openChat?.token != early.token) session.prefetchChat(early.token)
         }
         // The conversation list, reloaded alongside: it says whether the conversation is muted
         // and is what the number on the app icon is counted from.
-        val roomsReload = session?.let { reloadRooms(it) }
-        var detail: TalkNotification? = null
-        if (session != null) {
+        val roomsReload = session?.takeIf { waiting == null }?.let { reloadRooms(it) }
+        var detail: TalkNotification? = waiting?.detail
+        if (session != null && waiting == null) {
             try {
                 detail = withTimeoutOrNull(FETCH_TIMEOUT_MS) { session.client.notification(push.nid) }
             } catch (e: CancellationException) {
@@ -816,18 +943,18 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
             } catch (_: TalkError.NotFound) {
                 // Already read or dismissed elsewhere: nothing to show.
                 withTimeoutOrNull(ROOMS_TIMEOUT_MS) { roomsReload?.join() }
-                return notNow(push, slot)
+                return notNow(push, slot, waiting)
             } catch (e: Exception) {
                 Log.w(TAG, "notification ${push.nid} could not be fetched", e)
             }
         }
-        if (gone(session)) return notNow(push, slot)
+        if (gone(session)) return notNow(push, slot, waiting)
         // The user's own message or reaction (written on another device of the account) never makes a sound or a
         // card. Talk does not notify an author of their own post; this holds should a server or a bridge ever do.
         if (detail != null && session != null && byTheUser(detail, session)) {
             Log.i(TAG, "notification ${push.nid} not shown: it is about the user's own action")
             withTimeoutOrNull(ROOMS_TIMEOUT_MS) { roomsReload?.join() }
-            return notNow(push, slot)
+            return notNow(push, slot, waiting)
         }
         // Named or one-to-one is known now; whether it answers the user, only with the message. What was taken down
         // meanwhile (muted elsewhere, read, swiped off) does not come back for its sound.
@@ -868,7 +995,7 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
             kind = kindOf(push, detail, session, content.token, message, named = message == null && named),
         )
         // The requests above take seconds; signing out meanwhile empties the stored levels.
-        if (gone(session)) return notNow(push, slot)
+        if (gone(session)) return notNow(push, slot, waiting)
         if (content.aboutChat) {
             // Never means never: a muted conversation or topic shows nothing, whatever this is
             // about (the server still sends reactions for a muted topic).
@@ -877,21 +1004,25 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
                 // topic must never fire, so this one is not shown; the icon number still counts it
                 // when it is not muted.
                 Log.i(TAG, "notification ${push.nid} not shown: its topic could not be found out and the conversation has a muted topic")
-                return notNow(push, slot)
+                return notNow(push, slot, waiting)
             }
             val verdict = container.gate.check(session, content.token, content.threadId)
-            if (verdict.blocked || gone(session)) return notNow(push, slot)
+            if (verdict.blocked || gone(session)) return notNow(push, slot, waiting)
             val title = verdict.topic?.title.orEmpty()
             if (content.topicTitle.isEmpty() && !content.sensitive) content = content.copy(topicTitle = title)
         }
         soundNow(content)
         // Count first (briefly), so the number this notification carries includes its message.
         if (session != null) withTimeoutOrNull(RECOUNT_TIMEOUT_MS) { container.badge.refreshNow(session) }
-        if (gone(session)) return notNow(push, slot)
+        if (gone(session)) return notNow(push, slot, waiting)
         val roomUnread = container.badge.roomCount(content.token)
             ?: session?.rooms?.room(content.token)?.takeIf { it.notificationLevel != NotificationLevel.NEVER }?.unreadMessages
             ?: 0
-        TalqNotifications.show(appContext, content, roomUnread, container.messageActions.offered(session, content))
+        if (waiting != null && !comesBack(push.nid, slot)) return
+        TalqNotifications.show(
+            appContext, content, if (waiting?.newest == false) 0 else roomUnread, container.messageActions.offered(session, content),
+            alert = if (waiting != null) Alert.Never else Alert.Once,
+        )
         container.badge.request()
     }
 
@@ -907,11 +1038,11 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
     }
 
     /** The account of [push] left the screen while its details were fetched: told as one behind it. Else it is not shown ([dropped]). */
-    private suspend fun notNow(push: PushPayload.Notify, slot: String) {
+    private suspend fun notNow(push: PushPayload.Notify, slot: String, waiting: Waiting? = null) {
         val account = if (slot == container.slot.value) null else container.accounts.of(slot)
         if (account == null) return dropped(push, slot)
         soundPending.remove(push.nid)
-        showOther(account, push)
+        showOther(account, push, waiting)
     }
 
     /** Not shown after all: take the first, undetailed version down too, and count. */
@@ -1056,6 +1187,7 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
             isGroup = !oneToOne,
             aboutChat = aboutChat,
             reminder = reminder,
+            reaction = aboutChat && "reaction" in subjectObjects,
             kindKnown = detail != null || !aboutChat || kind == NotificationKind.Direct,
             sensitive = sensitive,
             slot = other?.slot ?: container.slot.value,
@@ -1125,6 +1257,10 @@ class UnifiedPushRegistrar(context: Context, private val container: AppContainer
 
         /** `talk` also matches the server's `spreed` and `admin_notification_talk` apps. */
         private const val APP_TYPES = "talk"
+        private val TALK_APPS = setOf("spreed", "talk", "admin_notification_talk")
+
+        /** Older ones do not come back after a restart. */
+        private const val WAITING_MILLIS = 3L * 24 * 60 * 60 * 1000
 
         private const val SESSION_TIMEOUT_MS = 15_000L
         private const val FETCH_TIMEOUT_MS = 8_000L

@@ -78,6 +78,15 @@ data class DeepLink(
             }
         }
 
+        /** Puts the secret on an intent of ours that is no deep link; [isOurs] then knows it. */
+        internal fun sign(context: Context, intent: Intent): Intent = intent.putExtra(EXTRA_SECRET, installSecret(context))
+
+        /** [intent] carries the secret, so this app made it. */
+        internal fun isOurs(context: Context, intent: Intent): Boolean {
+            val given = intent.getStringExtra(EXTRA_SECRET) ?: return false
+            return java.security.MessageDigest.isEqual(given.toByteArray(), installSecret(context).toByteArray())
+        }
+
         /** In the account on the screen now. */
         fun toIntent(context: Context, token: String, threadId: Long? = null, messageId: Long? = null): Intent =
             DeepLink(token, threadId, messageId, context.appContainer.slot.value).toIntent(context)
@@ -88,8 +97,7 @@ data class DeepLink(
          */
         fun fromIntent(context: Context, intent: Intent?): DeepLink? {
             if (intent?.action != ACTION_OPEN) return null
-            val given = intent.getStringExtra(EXTRA_SECRET) ?: return null
-            if (!java.security.MessageDigest.isEqual(given.toByteArray(), installSecret(context).toByteArray())) return null
+            if (!isOurs(context, intent)) return null
             val token = intent.getStringExtra(EXTRA_TOKEN)?.takeIf { it.isNotEmpty() } ?: return null
             return DeepLink(
                 token = token,

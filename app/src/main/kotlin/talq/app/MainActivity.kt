@@ -33,6 +33,7 @@ import java.time.Instant
 import talq.app.ui.about.OpeningScreen
 import talq.app.whatsnew.WhatsNewScreen
 import talq.app.nav.DeepLink
+import talq.app.push.TalqNotifications
 import talq.app.net.NetLink
 import talq.app.nav.TalqRoot
 import talq.app.theme.ThemedSystemBars
@@ -238,6 +239,7 @@ class MainActivity : ComponentActivity() {
         if (intent == null) return
         // Reopened from the recents list: the intent is the old one, don't jump again.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        TalqNotifications.tapped(this, intent)
         // Organisation mode's link: it only offers a code, for the screen in front
         // to look up and show as a card. Kept nowhere else; never logged.
         val data = intent.data

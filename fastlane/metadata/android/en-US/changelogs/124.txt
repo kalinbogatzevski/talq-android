@@ -1,0 +1,1 @@
+Unread messages keep their notification, and the icon its number, after an update of the app or a restart of the phone. They come back without a sound. What you swiped away, opened or read stays away.
